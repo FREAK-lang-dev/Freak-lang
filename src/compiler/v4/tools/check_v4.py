@@ -18529,9 +18529,6 @@ NATIVE_LISTS_REJECTED = (
      "Meiya remembers the field you already moved"),
     ("tier3_list_push_type", "task main() -> int {\n    pilot xs: List<int> = [1]\n    xs.push(\"a\")\n    give back 0\n}\n",
      "list push type mismatch"),
-    ("tier3_list_temporary_receiver", "task make() -> List<int> { give back [1] }\n"
-     "task main() -> int { give back make().length() }\n",
-     "list method receiver must be a place"),
     ("tier3_list_untyped_empty", "task main() -> int {\n    pilot xs = []\n    give back 0\n}\n",
      "empty list literal needs type context"),
     # Later rows: list operators, moved list captures. Lists inside other
@@ -18594,12 +18591,6 @@ NATIVE_NESTED_LISTS_REJECTED = (
     ("tier3_nested_list_task_value", "task count(xs: List<int>) -> int { give back xs.length() }\n"
      "task main() -> int {\n    pilot held = (count, 1)\n    pilot f = held.0\n    pilot xs: List<int> = [1]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
      "Meiya refuses a use of an unavailable list binding"),
-    # The owned-temporary fence covers list leaves too: projecting a list
-    # slot out of a temporary would move it (a scalar slot is native, as
-    # is a discarded route literal: NATIVE_DROPS_NOW_NATIVE).
-    ("tier3_nested_list_temporary_projection", "shape Bag { items: List<int>, n: int }\n"
-     "task make() -> Bag { give back Bag { items: [1], n: 2 } }\ntask main() -> int {\n    pilot xs = make().items\n    give back xs.length()\n}\n",
-     "native projections of temporaries that own words are not yet supported: make ( ) . items"),
     ("tier3_nested_list_move_capture", "shape Bag { items: List<int>, n: int }\n"
      "task main() -> int {\n    pilot b = Bag { items: [1], n: 2 }\n    pilot f = move |k: int| {\n        give back k + b.n\n    }\n"
      "    give back f(1)\n}\n",
@@ -18796,17 +18787,6 @@ NATIVE_MAPS_REJECTED = (
     ("tier3_map_equality", "task main() -> int {\n    pilot a: Map<int, int> = {1: 2}\n    pilot b: Map<int, int> = {1: 2}\n"
      "    if a == b { give back 1 }\n    give back 0\n}\n",
      "native map and set operators are not yet supported"),
-    # Lookups, method arguments and entry stores do not wire control flow yet
-    # (literal entries do, like list elements).
-    ("tier3_map_lookup_key_control", "task side() -> bool { give back true }\n"
-     "task main() -> int {\n    pilot m: Map<bool, int> = {true: 1}\n    give back m[false or side()]\n}\n",
-     "control flow inside a map key is not yet supported"),
-    ("tier3_map_set_value_control", "task side() -> bool { give back true }\n"
-     "task main() -> int {\n    pilot mut m: Map<int, bool> = Map::new()\n    m.set(1, false and side())\n    give back m.length()\n}\n",
-     "control flow inside a map value is not yet supported"),
-    ("tier3_map_store_value_control", "task side() -> bool { give back true }\n"
-     "task main() -> int {\n    pilot mut m: Map<int, bool> = Map::new()\n    m[1] = false and side()\n    give back m.length()\n}\n",
-     "control flow inside a map value is not yet supported"),
     ("tier3_map_key_type", "task main() -> int {\n    pilot m: Map<word, int> = {\"a\": 1}\n    m.set(1, 2)\n    give back 0\n}\n",
      "map key type mismatch"),
     ("tier3_map_untyped_new", "task main() -> int {\n    pilot m = Map::new()\n    give back 0\n}\n",
@@ -19801,16 +19781,6 @@ NATIVE_DYN_OWNED_REJECTED = (
     ("tier3_dyn_owned_list_read", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot xs: List<Holder> = [Holder { u: make(1) }]\n"
      "    pilot y = xs[0]\n    give back y.u.power()\n}\n",
      "native reads of dyn values out of list elements are not yet supported; lend the element: xs [ 0 ]"),
-    # A carrier drops one box and an error word: not an aggregate that holds a
-    # box, not an owned error of another type, and list glue drops no carrier box.
-    ("tier3_dyn_owned_maybe_holder", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n"
-     "    pilot m: maybe<Holder> = some(Holder { u: make(1) })\n    give back 0\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: Holder"),
-    ("tier3_dyn_owned_result_error", NATIVE_DYN_OWNED_UNIT + "shape Fault { why: word }\ntask load(k: int) -> result<dyn Unit, Fault> {\n"
-     "    if k < 0 { give back err(Fault { why: word_from_int(k) }) }\n    give back ok(make(k))\n}\ntask main() -> int {\n    pilot r = load(1)\n    give back 0\n}\n",
-     "native maybe/result values that hold dyn values are not yet supported: result<dyn Unit,Fault>"),
-    ("tier3_dyn_owned_maybe_list", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot xs: List<maybe<dyn Unit>> = [some(make(1)), nobody]\n    give back 0\n}\n",
-     "native lists of maybe/result values holding dyn values are not yet supported: List<maybe<dyn Unit>>"),
     # An entry keeps its box: a move would leave a hole another key text could
     # reach, and get would need a clone. No dyn value is hashable.
     ("tier3_dyn_owned_map_entry_move", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot mut m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
@@ -19832,10 +19802,6 @@ NATIVE_DYN_OWNED_REJECTED = (
      "native closures with word-bearing aggregate parameters or results are not yet supported: closure[Callable,borrow](h:Holder)->int"),
     ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = total\n    pilot us: List<dyn Unit> = [make(1)]\n    pilot n = g(us)\n    give back n + us.length()\n}\n",
      "Meiya refuses a use of an unavailable list binding"),
-    # Projecting a dyn slot out of a temporary would move its box out.
-    ("tier3_dyn_owned_temporary_projection", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit, n: int }\n"
-     "task hold() -> Holder { give back Holder { u: make(1), n: 2 }\n}\ntask main() -> int {\n    pilot u = hold().u\n    give back u.power()\n}\n",
-     "native projections of temporaries that own words are not yet supported: hold ( ) . u"),
     # Meiya keeps moves of owned dyn values single-owner.
     ("tier3_dyn_owned_use_after_move", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot a = make(2)\n"
      "    pilot n = consume(a)\n    give back n + consume(a)\n}\n",
@@ -19902,6 +19868,23 @@ def check_v4_native_dyn_owned_module(module_text: str, triple: str) -> int:
     return probes
 
 
+# Parts of temporaries, and control flow inside operands.
+NATIVE_TEMPORARIES_EXPECTED = (
+    "1\npq\npq\n2\nx2\n6\nx3\n2\npq!\n<pq>\npqpq\n2\nab\ninner\npq\nc\ntwo!\n2\npq/7\nyes\n3\nab\n"
+    "c\npq/4\nmatched\npq\n"
+)
+NATIVE_TEMPORARIES_ORDER_EXPECTED = (
+    "make 1\n1\nmake 2\nace n2\nmake 3\nh3\nmake 4\nace n4\nmake 5\nace n5\nb6a7\nnoisy x\nnoisy y\n"
+    "x.a8y.\nmake 9\nnoisy z\nmake 10\nn9z.n10\nneg-3\nmake 11\nmake 12\n2\na0b10\na1b11\na2b12\n"
+    "p1t4\nnone\nmake 13\n4\ngh\nmake 14\nn14\n"
+)
+NATIVE_OPERAND_FLOW_EXPECTED = (
+    "at 7\nat 1\nat 0\nyes 1\nyes 0\n5\n10\nat 1\nat 0\np1p0\n7\nat 0\np0!\nnone\nat 7\nat -1\n"
+    "none\nat 4\nat 0\nat 6\nat 7\nat 8\nat 0\nat 0\n5\nabw5cdw3\n14\nw9w19\n0\nshown 1\nat 9\n"
+    "shown 2\nshown 8\n17\nat 4\nat 2\nabck4k4<3>\nnone\n"
+)
+
+
 def check_v4_native_shapes() -> None:
     """Tier 3 shapes: build and run natively; check layouts on all targets."""
     from concurrent.futures import ThreadPoolExecutor
@@ -19960,6 +19943,9 @@ def check_v4_native_shapes() -> None:
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
         ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n1\n"),
         ("word_append", "word_append_native.fk", NATIVE_WORD_APPEND_EXPECTED),
+        ("temporaries", "temporaries_native.fk", NATIVE_TEMPORARIES_EXPECTED),
+        ("temporaries_order", "temporaries_order_native.fk", NATIVE_TEMPORARIES_ORDER_EXPECTED),
+        ("operand_flow", "operand_flow_native.fk", NATIVE_OPERAND_FLOW_EXPECTED),
     )
 
     def check_program(stem: str, file_name: str, expected) -> tuple[int, int]:
@@ -20110,12 +20096,8 @@ def check_v4_native_shapes() -> None:
     abi_probes = sum(count for _, count in counts)
     rejected_cases = (
         # Word fields, partial moves and slot stores are native (drops row,
-        # examples/drops_native.fk), and so is a scalar slot projected out
-        # of a word temporary (NATIVE_DROPS_NOW_NATIVE); projecting a word
-        # slot out of a temporary would move it and stays named.
-        ("tier3_shape_word_temporary_projection", "shape Named { name: word, n: int }\ntask make(t: word, n: int) -> Named { give back Named { name: t, n: n } }\n"
-         "task main() -> int { give back make(\"x\", 1).name.length() }\n",
-         "native projections of temporaries that own words are not yet supported: make ( x , 1 ) . name"),
+        # examples/drops_native.fk), and so is any part of a word temporary
+        # (examples/temporaries_native.fk).
         ("tier3_shape_word_use_after_move", "shape Named { name: word, n: int }\ntask make(t: word, n: int) -> Named { give back Named { name: t, n: n } }\n"
          "task main() -> int {\n    pilot a = make(\"x\", 1)\n    pilot b = a\n    give back a.n\n}\n",
          "Meiya remembers the field you already moved"),
@@ -20155,19 +20137,11 @@ def check_v4_native_shapes() -> None:
         ("tier3_route_duplicate_tag", "route Dup { A = 1, B = 1 }\n"
          "task main() -> int {\n    pilot d = Dup::A\n    give back 0\n}\n",
          "native route discriminants must be distinct: Dup::A and Dup::B are both 1"),
-        ("tier3_method_temporary_lend", "shape P { x: int }\nimpl P {\n    task peek(lend self) -> int { give back self.x }\n}\n"
-         "task main() -> int { give back P { x: 1 }.peek() }\n",
-         "lend receiver must be a place"),
         ("tier3_method_value_to_lend_self", "shape P { x: int }\nimpl P {\n    task peek(lend self) -> int { give back self.x }\n}\n"
          "task main() -> int { pilot p = P { x: 1 }\n give back P::peek(p) }\n",
          "unsupported native conversion: P to lend P"),
         # Operator doctrines (tier 3). Index and IndexMut on a type without
         # built-in elements are calls, never places.
-        ("tier3_operator_temporary_lend", "shape P { x: int }\ndoctrine Copy {\n}\nimpl Copy for P {\n}\n"
-         "doctrine Add { task add(lend self, other: Self) -> Self }\n"
-         "impl Add for P { task add(lend self, other: P) -> P { give back P { x: self.x + other.x } } }\n"
-         "task main() -> int { pilot a = P { x: 1 }\n pilot b = a + a + a\n give back b.x }\n",
-         "lend receiver must be a place"),
         ("tier3_operator_ord_int", "shape P { x: int }\ndoctrine Ord { task compare(self, other: Self) -> int }\n"
          "impl Ord for P { task compare(self, other: P) -> int { give back 0 } }\n"
          "task main() -> int { pilot a = P { x: 1 }\n pilot b = P { x: 2 }\n if a < b { give back 1 }\n give back 0 }\n",
@@ -20378,9 +20352,6 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
      "root pilot type is not supported yet", "mir", "bootstrap"),
     ("tier3_parity_list_global", 'pilot xs = [1, 2]\nsay xs.length()\n',
      "root pilot type is not supported yet", "mir", "bootstrap"),
-    ("tier3_parity_const_word_slot", 'shape B {\n owner: word\n rank: int\n}\n'
-     'fixed pilot BADGE: B = B { owner: "x", rank: 2 }\ntask main() -> int { give back BADGE.rank }\n',
-     "native projections of temporaries that own words are not yet supported", "codegen", "strict"),
     # A loop over a global array copies it, so a write to it in the body is refused.
     ("tier3_parity_global_array_write_in_loop", 'pilot mut grid: [int; 2] = [1, 2]\nfor each x in grid {\n grid[1] = 9\n say x\n}\n',
      "for each over a global array cannot write it in the loop body", "mir", "bootstrap"),
@@ -23712,26 +23683,7 @@ def check_v4_native_drops() -> None:
         ran = run_with_heartbeat([str(native_exe)], label=f"V4 {stem} execute", timeout_seconds=10, memory_limit_mb=128)
         if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != expected:
             raise RuntimeError(f"V4 now-native drops case {stem} ran wrong: exit={ran.returncode} stdout={ran.stdout!r}")
-    rejected_cases = (
-        # An element projected out of a temporary array moves its words, so
-        # a chain through it stays named even when the last slot is scalar.
-        ("tier3_drop_temporary_index_projection", "task trio(k: int) -> [(word, int); 2] { give back [(\"a\" + \"b\", k), (\"c\" + \"d\", k + 1)] }\n"
-         "task main() -> int {\n    pilot i = 1\n    say trio(5)[i].1\n    give back 0\n}\n",
-         "native projections of temporaries that own words are not yet supported: trio ( 5 ) [ i ]"),
-    )
-    for stem, text, reason in rejected_cases:
-        rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
-        rejected_source.write_text(text, encoding="utf-8")
-        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
-        output.unlink(missing_ok=True)
-        rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
-            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
-        )
-        if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
-            raise RuntimeError(f"V4 drops case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
-    print(f"V4 native drops: sites={len(sites)} ordered={len(ordered)} try=moved now-native={len(NATIVE_DROPS_NOW_NATIVE)} "
-          f"rejections={len(rejected_cases)}")
+    print(f"V4 native drops: sites={len(sites)} ordered={len(ordered)} try=moved now-native={len(NATIVE_DROPS_NOW_NATIVE)}")
 
 
 # Tier 3 patterns: when over tuples, fixed arrays and route payloads (nested,
