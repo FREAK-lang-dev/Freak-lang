@@ -3998,7 +3998,11 @@ task cli_std_marker_bytes_value(bytes: ByteBuffer) -> word {
     give back contents
 }
 
+-- Record whether the bounded descriptor read completed independently of the
+-- diagnostic token returned for its bytes (an empty marker is still observed).
+pilot cli_payload_marker_inspection_complete = false
 task cli_payload_marker_value(payload_dir: word, marker_name: word) -> word {
+    cli_payload_marker_inspection_complete = false
     if payload_dir == "" { give back "missing" }
     if cli_payload_is_resolution_error(payload_dir) { give back "resolution-error" }
     pilot marker = cli_host_path_join(payload_dir, marker_name)
@@ -4027,6 +4031,7 @@ task cli_payload_marker_value(payload_dir: word, marker_name: word) -> word {
     }
     pilot bytes: ByteBuffer = fs::result_bytes(read)
     fs::result_release(read)
+    cli_payload_marker_inspection_complete = true
     give back cli_std_marker_bytes_value(bytes)
 }
 
