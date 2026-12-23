@@ -51,13 +51,6 @@ RUNTIME_BUILD_ROOT = ROOT / "build" / "v4_smoke"
 RUNNER_RETAINED_MEMORY_LIMIT_MB = 256
 RUNNER_PEAK_RETAINED_BYTES = 0
 C_ARRAY_HANDLE_RESOURCE_LIMIT = 1024
-# Stops a runaway Clang while it compiles a runtime smoke, which can hold the
-# whole V4 compiler as one C file. It bounds Clang, not V4: the need grows with
-# the size of the crates. The largest case is the -O2 probe of
-# tests/v4_int_inline_runtime_bench.py on macOS: over 1,040 MB with 5,712 tasks,
-# against 430 MB on Linux. Raise it when the crates outgrow it in proportion;
-# a jump without such growth is a bug to find.
-RUNTIME_SMOKE_COMPILE_MEMORY_LIMIT_MB = 1536
 C_ARRAY_HANDLE_RESOURCE_FIXTURES = frozenset(
     {
         "extern_literal_syntax_smoke.fk",
@@ -17626,6 +17619,7 @@ def compile_runtime_smoke(
     fixture: Path,
     c_source: str,
     extra_cflags: tuple[str, ...] = (),
+    memory_limit_mb: int = 1024,
 ) -> tuple[Path, bool]:
     suffix = ".exe" if sys.platform.startswith("win") else ""
     c_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.fk.c"
@@ -17660,7 +17654,7 @@ def compile_runtime_smoke(
     compiled = run_with_heartbeat(
         compile_cmd,
         label=f"runtime compile: {rel(fixture)}",
-        memory_limit_mb=RUNTIME_SMOKE_COMPILE_MEMORY_LIMIT_MB,
+        memory_limit_mb=memory_limit_mb,
     )
     if compiled.returncode != 0:
         print(f"runtime compile failed: {rel(fixture)}")
