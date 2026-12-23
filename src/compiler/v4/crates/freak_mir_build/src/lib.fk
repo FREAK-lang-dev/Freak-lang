@@ -17,14 +17,14 @@ pilot v4_mir_counted_building: bool = false
 -- ===================================================================
 -- freak_mir_build - stateless V4 HIR+TY to Built-MIR construction
 -- ===================================================================
--- Depends on freak_span, freak_diag, freak_lex, freak_parse, freak_hir,
--- freak_resolve, freak_ty, and freak_mir.
+-- Depends on freak_span, freak_diag, freak_hir, freak_resolve, freak_ty,
+-- and freak_mir.
 -- Owns source-facing lowering policy and request-scoped construction
 -- scratch only. Persistent Built-MIR storage and snapshot formats stay
 -- in freak_mir.
--- Direct span, diagnostic, lexer, parser, and token-kind calls are a
--- transitional compatibility boundary pinned by an exact shrinking
--- allowlist in check_v4.py; new syntax dependencies are forbidden.
+-- Reads no lexer, parser or token kind: how an expression is written is
+-- freak_hir's answer (its source forms). Direct span and diagnostic calls
+-- are pinned by an exact allowlist in check_v4.py.
 
 pilot v4_mir_loop_break_targets = 0
 pilot v4_mir_loop_continue_targets = 0
