@@ -12709,9 +12709,7 @@ EXECUTABLE_SMOKES = [
      # signature and rebuild the same module.
      {'name': 'generic instance module restore and execution',
       'fixture': 'generic_instance_snapshot_smoke.fk',
-      # 136, not 128: this peaks at 130 MB while TY and MIR build still read
-      # parser tokens. Back to 128 once they ask HIR instead (125 MB).
-      'memory_limit_mb': 136,
+      'memory_limit_mb': 128,
       'timeout': 60,
       'expect_mode': 'line',
       'expect_unique': True,
