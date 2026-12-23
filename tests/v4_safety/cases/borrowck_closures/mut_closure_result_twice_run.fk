@@ -1,0 +1,27 @@
+-- Reading a `mut` closure's result borrows the closure for the call only.
+-- bible: 1.8
+-- expect: run
+-- stdout: 6
+-- stdout: ab!!
+-- stdout: 4
+
+task main() -> int {
+    pilot total = 0
+    pilot step = mut |w: int| {
+        total += w
+        give back total
+    }
+    pilot one = step(1)
+    pilot two = step(4)
+    say one + two
+    pilot log = "a" + "b"
+    pilot shout = mut |_| {
+        log = log + "!"
+        give back log.length()
+    }
+    pilot n = shout()
+    n = shout()
+    say log
+    say n
+    give back 0
+}

@@ -9575,6 +9575,7 @@ task v4_borrowck_rvalue_word_local_move_count_depth(mir_id: int, body_id: int, v
         pilot count = 0
         pilot child_id = 0
         repeat until child_id >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+            if kind == v4_mir_rvalue_closure and v4_mir_closure_capture_moved_local(mir_id, body_id, value, child_id) == local_id and local_id >= 0 { count += 1 }
             pilot child_moves = v4_borrowck_rvalue_word_local_move_count_depth(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child_id), local_id, false, depth + 1)
             if child_moves < 0 { give back child_moves }
             count += child_moves
@@ -9699,6 +9700,10 @@ task v4_borrowck_mention_rvalue(mir_id: int, body_id: int, value: int, depth: in
     if v4_mir_rvalue_is_aggregate_kind(kind) {
         pilot child = 0
         repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) or v4_borrowck_mention_failed {
+            if kind == v4_mir_rvalue_closure {
+                pilot captured = v4_mir_closure_capture_local(mir_id, body_id, value, child)
+                if captured >= 0 { out = out + word_from_int(captured) + "," }
+            }
             out = out + v4_borrowck_mention_rvalue(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child), depth + 1)
             child += 1
         }
@@ -10376,6 +10381,10 @@ task v4_borrowck_drop_plan_walk(mir_id: int, body_id: int, stmt_id: int, value: 
     if v4_mir_rvalue_is_aggregate_kind(kind) {
         pilot child_id = 0
         repeat until child_id >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+            if kind == v4_mir_rvalue_closure {
+                pilot captured = v4_mir_closure_capture_moved_local(mir_id, body_id, value, child_id)
+                if v4_borrowck_drop_plan_slot_of(captured) >= 0 and not v4_borrowck_drop_plan_record(mir_id, body_id, stmt_id, v4_mir_closure_capture(mir_id, body_id, value, child_id), captured, conditional, false) { give back false }
+            }
             if not v4_borrowck_drop_plan_walk(mir_id, body_id, stmt_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child_id), false, conditional, depth + 1) { give back false }
             child_id += 1
         }
@@ -10808,11 +10817,12 @@ task v4_borrowck_drop_plan_body(mir_id: int, body_id: int) -> bool {
     if not v4_borrowck_drop_plan_fill(count * 2, "-1") { give back false }
     v4_borrowck_drop_plan_cells_at = array_len(v4_borrowck_drop_plan_fixed)
     if not v4_borrowck_drop_plan_fill(8, "0") { give back false }
-    -- Parameters arrive initialized; every other local starts empty (2).
+    -- Parameters and value captures arrive initialized; every other local
+    -- starts empty (2).
     v4_borrowck_drop_plan_pool_len = 0
     pilot slot = 0
     repeat until slot >= count {
-        if v4_borrowck_drop_plan_at(v4_borrowck_drop_plan_slot_cell(slot, 0)) < v4_mir_body_callable_param_count(mir_id, body_id) {
+        if v4_mir_body_local_arrives_live(mir_id, body_id, v4_borrowck_drop_plan_at(v4_borrowck_drop_plan_slot_cell(slot, 0))) {
             if not v4_borrowck_drop_plan_put(v4_borrowck_drop_plan_entry, v4_borrowck_drop_plan_pool_len, word_from_int(slot)) or not v4_borrowck_drop_plan_put(v4_borrowck_drop_plan_entry, v4_borrowck_drop_plan_pool_len + 1, "1") { give back false }
             v4_borrowck_drop_plan_pool_len = v4_borrowck_drop_plan_pool_len + 2
         }

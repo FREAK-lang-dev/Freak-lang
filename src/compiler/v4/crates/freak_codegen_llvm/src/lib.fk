@@ -3223,13 +3223,14 @@ task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
             pilot initial_value = "0"
             if v4_mir_scalar_sum_kind(mir_id, v4_mir_local_ty(mir_id, body_id, local_id)) != "" or local_ty != "i64" { initial_value = "zeroinitializer" }
             -- An aggregate parameter's storage already holds the caller's copy.
-            if not aggregate_param { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_store_text(local_ty, initial_value, v4_codegen_llvm_local_slot(local_id))) }
+            -- So does a capture's environment slot.
+            if not aggregate_param and not v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id) { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_store_text(local_ty, initial_value, v4_codegen_llvm_local_slot(local_id))) }
             -- Meiya's plan gives a runtime drop flag only to a local that some
             -- drop site finds initialized on some paths and moved on others.
             if v4_mir_runtime_local_has_flag(mir_id, body_id, local_id) {
                 v4_codegen_llvm_fragment_push(parts, "  " + v4_codegen_llvm_word_flag_slot(local_id) + " = alloca i1\n")
                 pilot initialized = "false"
-                if local_id < v4_mir_body_callable_param_count(mir_id, body_id) { initialized = "true" }
+                if v4_mir_body_local_arrives_live(mir_id, body_id, local_id) { initialized = "true" }
                 v4_codegen_llvm_fragment_push(parts, "  store i1 " + initialized + ", ptr " + v4_codegen_llvm_word_flag_slot(local_id) + "\n")
             }
         }
@@ -3530,6 +3531,7 @@ task v4_codegen_llvm_word_leaf_count(mir_id: int, type_text: word, depth: int) -
     if v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back 1 }
     -- An owned dyn value owns one erased box (v4_codegen_llvm_is_owned_dyn).
     if v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back 1 }
+    if v4_mir_type_is_owned_closure(type_text) { give back 1 }
     pilot parts = v4_codegen_llvm_sum_part_count(mir_id, type_text)
     if parts > 0 {
         pilot held = v4_codegen_llvm_word_leaf_count(mir_id, v4_codegen_llvm_sum_part_type(mir_id, type_text, 1), depth + 1)
@@ -3626,6 +3628,7 @@ task v4_codegen_llvm_drop_glue_at(mir_id: int, type_text: word, address: word, c
     if v4_codegen_llvm_is_map(mir_id, type_text) { give back v4_codegen_llvm_map_drop_lines(mir_id, type_text, address, "", cond, temp) }
     if v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back v4_codegen_llvm_shared_drop_lines(mir_id, type_text, address, cond, temp) }
     if v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back v4_codegen_llvm_dyn_drop_lines(address, cond, temp) }
+    if v4_mir_type_is_owned_closure(type_text) { give back v4_codegen_llvm_closure_drop_lines(address, cond, temp) }
     -- A carrier (a list element) releases its word field in place.
     pilot sum_field = v4_codegen_llvm_sum_owned_word_field(mir_id, type_text)
     if sum_field != "" and not v4_codegen_llvm_sum_is_deep(mir_id, type_text) and v4_codegen_llvm_sum_handle_field(mir_id, type_text) == "" {
@@ -6021,7 +6024,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         -- before the list and Shared gates: a vtable drop entry may be the
         -- only drop of a list or Shared holding type, and records its helpers.
         pilot dyn_lines = ""
-        if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id) }
+        if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id) + v4_codegen_llvm_closure_module_lines(mir_id) }
         -- Map helpers clone and drop their values, so they too record the
         -- list, clone and Shared helpers they name before the glue is drained.
         pilot map_lines = ""
@@ -9831,6 +9834,7 @@ task v4_codegen_llvm_closure_records(mir_id: int) -> word {
         pilot count = v4_mir_body_closure_capture_count(mir_id, body)
         if count >= 0 {
             v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_closure_env_type(mir_id, body))
+            if v4_codegen_llvm_closure_env_header(mir_id, body) > 0 { v4_codegen_llvm_fragment_push(parts, "\tptr") }
             pilot capture = 0
             repeat until capture >= count {
                 pilot local = v4_mir_body_closure_capture_local(mir_id, body, capture)
@@ -9846,6 +9850,82 @@ task v4_codegen_llvm_closure_records(mir_id: int) -> word {
     pilot out = word_join(parts)
     array_release(parts)
     give back out
+}
+
+-- A OneShot environment starts with its drop entry: the function that
+-- releases the values its move captures own, or null when they own nothing.
+-- The closure value is owned storage (v4_mir_type_is_owned_closure), so
+-- Meiya's plan drops it where it was never called; its one call hands the
+-- captures to the body, whose own plan drops them.
+task v4_codegen_llvm_closure_env_header(mir_id: int, closure_body: int) -> int {
+    if v4_mir_type_is_owned_closure(v4_mir_body_signature(mir_id, closure_body)) { give back 1 }
+    give back 0
+}
+
+task v4_codegen_llvm_closure_env_owns(mir_id: int, closure_body: int) -> bool {
+    pilot capture = 0
+    repeat until capture >= v4_mir_body_closure_capture_count(mir_id, closure_body) {
+        pilot local = v4_mir_body_closure_capture_local(mir_id, closure_body, capture)
+        if v4_mir_local_mode(mir_id, closure_body, local) == v4_ty_param_mode_value and v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_local_ty(mir_id, closure_body, local), 0) > 0 { give back true }
+        capture += 1
+    }
+    give back false
+}
+
+task v4_codegen_llvm_closure_env_drop_symbol(mir_id: int, closure_body: int) -> word {
+    pilot env_ty = v4_codegen_llvm_closure_env_type(mir_id, closure_body)
+    give back "@" + v4_slice(env_ty, 1, env_ty.length()).replace("freak.closure.env.", "freak.closure.env.drop.")
+}
+
+-- Release a closure value in place: its environment's drop entry runs.
+task v4_codegen_llvm_closure_drop_lines(address: word, cond: word, temp: word) -> word {
+    pilot out = "  " + temp + ".fn.pair = load " + v4_codegen_llvm_closure_value_type() + ", ptr " + address + "\n"
+    pilot env = temp + ".fn.env"
+    out = out + "  " + env + " = extractvalue " + v4_codegen_llvm_closure_value_type() + " " + temp + ".fn.pair, 1\n"
+    if cond != "" {
+        out = out + "  " + temp + ".fn.live = select i1 " + cond + ", ptr " + env + ", ptr null\n"
+        env = temp + ".fn.live"
+    }
+    give back out + "  call void @freak.closure.release(ptr " + env + ")\n"
+}
+
+-- The drop entry of each emitted OneShot environment that owns something,
+-- and the one helper that calls them.
+task v4_codegen_llvm_closure_module_lines(mir_id: int) -> word {
+    pilot open = "{" + "\nentry:\n"
+    pilot close = "}" + "\n"
+    pilot parts = v4_codegen_llvm_fragment_new()
+    pilot any = false
+    pilot body = v4_codegen_llvm_next_emitted_body(mir_id, 0)
+    repeat until body >= v4_mir_body_count(mir_id) {
+        if v4_mir_body_is_closure(mir_id, body) and v4_codegen_llvm_closure_env_header(mir_id, body) > 0 {
+            any = true
+            if v4_codegen_llvm_closure_env_owns(mir_id, body) {
+                pilot env_ty = v4_codegen_llvm_closure_env_type(mir_id, body)
+                v4_codegen_llvm_fragment_push(parts, "define internal void " + v4_codegen_llvm_closure_env_drop_symbol(mir_id, body) + "(ptr %env) " + open)
+                pilot capture = 0
+                repeat until capture >= v4_mir_body_closure_capture_count(mir_id, body) {
+                    pilot local = v4_mir_body_closure_capture_local(mir_id, body, capture)
+                    pilot held = v4_mir_local_ty(mir_id, body, local)
+                    if v4_mir_local_mode(mir_id, body, local) == v4_ty_param_mode_value and v4_codegen_llvm_word_leaf_count(mir_id, held, 0) > 0 {
+                        pilot at = "%c" + word_from_int(capture)
+                        v4_codegen_llvm_fragment_push(parts, "  " + at + " = getelementptr inbounds " + env_ty + ", ptr %env, i32 0, i32 " + word_from_int(capture + 1) + "\n")
+                        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_drop_glue_at(mir_id, held, at, "", at, 0))
+                    }
+                    capture += 1
+                }
+                v4_codegen_llvm_fragment_push(parts, "  ret void\n" + close)
+            }
+        }
+        body = v4_codegen_llvm_next_emitted_body(mir_id, body + 1)
+    }
+    if any {
+        v4_codegen_llvm_fragment_push(parts, "define internal void @freak.closure.release(ptr %env) " + open)
+        v4_codegen_llvm_fragment_push(parts, "  %gone = icmp eq ptr %env, null\n  br i1 %gone, label %done, label %held\nheld:\n")
+        v4_codegen_llvm_fragment_push(parts, "  %fn = load ptr, ptr %env\n  %empty = icmp eq ptr %fn, null\n  br i1 %empty, label %done, label %drop\ndrop:\n")
+        v4_codegen_llvm_fragment_push(parts, "  call void %fn(ptr %env)\n  br label %done\ndone:\n  ret void\n" + close)
+    }
+    give back v4_codegen_llvm_fragment_finish(parts)
 }
 
 -- One environment slot per closure expression in the creating body.
@@ -9864,7 +9944,7 @@ task v4_codegen_llvm_closure_env_slots(mir_id: int, body_id: int) -> word {
 -- copy or move capture) or the captured storage the slot points to.
 task v4_codegen_llvm_closure_capture_slot_lines(mir_id: int, body_id: int, local_id: int) -> word {
     pilot slot = v4_codegen_llvm_local_slot(local_id)
-    pilot index = word_from_int(local_id - v4_mir_body_callable_param_count(mir_id, body_id))
+    pilot index = word_from_int(local_id - v4_mir_body_callable_param_count(mir_id, body_id) + v4_codegen_llvm_closure_env_header(mir_id, body_id))
     pilot address = "getelementptr inbounds " + v4_codegen_llvm_closure_env_type(mir_id, body_id) + ", ptr %env, i32 0, i32 " + index
     if v4_mir_local_mode(mir_id, body_id, local_id) == v4_ty_param_mode_value { give back "  " + slot + " = " + address + "\n" }
     give back "  " + slot + ".env = " + address + "\n  " + slot + " = load ptr, ptr " + slot + ".env\n"
@@ -9878,9 +9958,15 @@ task v4_codegen_llvm_collect_closure_lines(parts: int, mir_id: int, body_id: int
     pilot env = v4_codegen_llvm_closure_env_slot(body_id, rvalue_id)
     pilot env_ty = v4_codegen_llvm_closure_env_type(mir_id, closure_body)
     pilot prefix = "%closure." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
+    pilot header = v4_codegen_llvm_closure_env_header(mir_id, closure_body)
+    if header > 0 {
+        pilot drop_symbol = "null"
+        if v4_codegen_llvm_closure_env_owns(mir_id, closure_body) { drop_symbol = v4_codegen_llvm_closure_env_drop_symbol(mir_id, closure_body) }
+        v4_codegen_llvm_fragment_push(parts, "  store ptr " + drop_symbol + ", ptr " + env + "\n")
+    }
     pilot capture_id = 0
     repeat until capture_id >= v4_mir_closure_capture_count(mir_id, body_id, rvalue_id) {
-        pilot index = word_from_int(capture_id)
+        pilot index = word_from_int(capture_id + header)
         pilot local = v4_mir_closure_capture_local(mir_id, body_id, rvalue_id, capture_id)
         pilot slot = prefix + ".slot." + index
         v4_codegen_llvm_fragment_push(parts, "  " + slot + " = getelementptr inbounds " + env_ty + ", ptr " + env + ", i32 0, i32 " + index + "\n")
@@ -9893,6 +9979,7 @@ task v4_codegen_llvm_collect_closure_lines(parts: int, mir_id: int, body_id: int
             pilot value_ty = v4_codegen_llvm_type(v4_mir_local_ty(mir_id, body_id, local))
             v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".value." + index + " = load " + value_ty + ", ptr " + address + "\n")
             v4_codegen_llvm_fragment_push(parts, "  store " + value_ty + " " + prefix + ".value." + index + ", ptr " + slot + "\n")
+            v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_move_clear_line(mir_id, body_id, v4_mir_closure_capture(mir_id, body_id, rvalue_id, capture_id)))
         }
         capture_id += 1
     }
@@ -9921,9 +10008,7 @@ task v4_codegen_llvm_closure_call_prelude(mir_id: int, body_id: int, rvalue_id: 
     give back v4_codegen_llvm_closure_call_code(body_id, rvalue_id) + " = extractvalue " + pair + " " + value + ", 0\n  " + v4_codegen_llvm_closure_call_env(body_id, rvalue_id) + " = extractvalue " + pair + " " + value + ", 1\n  "
 }
 
--- Closure types: declared parameter types, an inferred return type, and no
--- words in the contract yet (a word parameter or result needs a closure
--- ownership contract for the value that crosses).
+-- Closure types: declared parameter types and an inferred return type.
 task v4_codegen_llvm_native_closure_type_error(type_text: word) -> word {
     if v4_codegen_llvm_active_owned_mir < 0 { give back "native closures need the owned value path" }
     pilot mir_id = v4_codegen_llvm_active_owned_mir
@@ -9943,15 +10028,12 @@ task v4_codegen_llvm_native_closure_type_error(type_text: word) -> word {
             allow_void = false
             if part == v4_ty_unknown { give back "native closure parameters need declared types: " + type_text }
         }
-        -- A plain word parameter or result crosses like a task's: the callee
-        -- owns a word parameter and its drop plan releases it, and the caller
-        -- owns a word result. Word-bearing aggregates are not lifted yet.
-        -- So does a box or handle: one owned dyn pair or one counted reference.
-        pilot single_owner: bool = v4_codegen_llvm_is_owned_dyn(mir_id, part) or v4_codegen_llvm_is_shared_handle(mir_id, part)
-        if part != v4_ty_word and not single_owner and (v4_codegen_llvm_task_pointer_contains_word(part, 0) or v4_codegen_llvm_type_owns_words(mir_id, part)) { give back "native closures with word-bearing aggregate parameters or results are not yet supported: " + type_text }
+        -- An owned parameter or result crosses like a task's: the callee owns
+        -- the parameter and its drop plan releases it, and the caller owns
+        -- the result.
         if v4_ty_is_closure_type(part) { give back "native closures inside other types are not yet supported: " + type_text }
         pilot error = ""
-        if v4_codegen_llvm_is_shared_handle(mir_id, part) { error = v4_codegen_llvm_native_shared_slot_error(mir_id, part, 1) } else if not v4_codegen_llvm_is_owned_dyn(mir_id, part) { error = v4_codegen_llvm_native_type_error_depth(part, allow_void, 1) }
+        if v4_codegen_llvm_is_shared_handle(mir_id, part) { error = v4_codegen_llvm_native_shared_slot_error(mir_id, part, 1) } else if not v4_codegen_llvm_is_owned_dyn(mir_id, part) { error = v4_codegen_llvm_native_type_error_depth(part, allow_void, 0) }
         if error != "" { give back error }
         param += 1
     }
@@ -10004,10 +10086,10 @@ task v4_codegen_llvm_native_closure_rvalue_error(mir_id: int, body_id: int, rval
         if outer < 0 or inner < 0 or capture < 0 or capture >= rvalue_id { give back "invalid native closure capture: " + name }
         if v4_mir_local_name(mir_id, closure_body, inner) != name or v4_mir_local_ty(mir_id, closure_body, inner) != capture_ty or v4_mir_local_mode(mir_id, closure_body, inner) != v4_codegen_llvm_capture_local_mode(capture_kind) { give back "invalid native closure environment: " + text }
         pilot owns: bool = v4_codegen_llvm_type_is_word_handle(capture_ty) or v4_codegen_llvm_type_owns_words(mir_id, capture_ty)
-        if owns and (capture_kind == v4_mir_rvalue_capture_copy or capture_kind == v4_mir_rvalue_capture_move) { give back "native closure captures that move words are not yet supported: " + name }
-        -- A dyn capture changes only the value in its box: replacing the whole
-        -- pair through a loan is refused (native_dyn_body_error).
-        if owns and capture_kind == v4_mir_rvalue_capture_borrow_mut and not v4_codegen_llvm_is_owned_dyn(mir_id, capture_ty) { give back "native mutable closure captures of words are not yet supported: " + name }
+        if owns and capture_kind == v4_mir_rvalue_capture_copy { give back "native closure captures that copy owned values are not yet supported: " + name }
+        -- A `mut` capture writes its owner's storage through the slot like a
+        -- `lend mut` parameter: a store releases the old value in place. A
+        -- dyn capture changes only the value in its box (native_dyn_body_error).
         error = v4_codegen_llvm_native_type_error(capture_ty, false)
         if error != "" { give back error }
         capture_id += 1
@@ -11460,10 +11542,8 @@ task v4_codegen_llvm_drop_rows_lines(mir_id: int, body_id: int, first: int, labe
 -- The plan must cover exactly the locals whose type has drop glue, every
 -- move out of a word-owning aggregate place, and every store into a
 -- word-owning slot; anything else stays refused by name.
--- A value capture lives in the closure environment, which has no drop
--- flag: body entry would reset an owned local's slot. Every capture local
--- Runtime MIR owns (scalar sums included) is refused until environments own
--- values.
+-- A `copy` environment is Copy, so it cannot own a value: every copy capture
+-- Runtime MIR owns (scalar sums included) is refused.
 task v4_codegen_llvm_closure_capture_owned_error(mir_id: int, body: int) -> word {
     pilot value = 0
     repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
@@ -11472,7 +11552,8 @@ task v4_codegen_llvm_closure_capture_owned_error(mir_id: int, body: int) -> word
             pilot capture_id = 0
             repeat until closure_body < 0 or capture_id >= v4_mir_closure_capture_count(mir_id, body, value) {
                 pilot inner = v4_mir_body_closure_capture_local(mir_id, closure_body, capture_id)
-                if v4_mir_runtime_local_owned(mir_id, closure_body, inner) { give back "native closure captures that move or copy owned values are not yet supported: " + v4_mir_local_name(mir_id, closure_body, inner) }
+                pilot kind = v4_mir_rvalue_kind(mir_id, body, v4_mir_closure_capture(mir_id, body, value, capture_id))
+                if kind == v4_mir_rvalue_capture_copy and v4_mir_runtime_local_owned(mir_id, closure_body, inner) { give back "native closure captures that copy owned values are not yet supported: " + v4_mir_local_name(mir_id, closure_body, inner) }
                 capture_id += 1
             }
         }
