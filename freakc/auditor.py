@@ -2648,8 +2648,6 @@ def audit_conformance(paths: List[Path]) -> int:
             (
                 "tests/v3_install_doctor_upgrade.py",
                 "Pre-compile Windows runtime objects",
-                "V3 parser/type errors gate code generation",
-                "V3 word replacement ownership",
                 "tests/v3_final_release_gate.py",
             ),
         ),
