@@ -67,6 +67,7 @@ V4_ONLY_PATTERNS: tuple[str, ...] = (
     "freak-conformance-audit.md",
     ".github/workflows/v4-ci.yml",
     ".github/workflows/v4-locked-bootstrap.yml",
+    ".github/workflows/v4-previous.yml",
     "formal/*",
     ".github/workflows/formal.yml",
 )

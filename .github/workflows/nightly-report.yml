@@ -6,7 +6,7 @@ name: Nightly report
 # morning instead of in the next release.
 on:
   workflow_run:
-    workflows: ["CI", "V4 CI"]
+    workflows: ["CI", "V4 CI", "V4 from the previous V4"]
     types: [completed]
 
 permissions:
