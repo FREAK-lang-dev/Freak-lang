@@ -455,7 +455,7 @@ are not yet supported`; the projection would move out of the temporary),
 repeat fills through a program's own `Cloneable` impl (the slots after the
 first would need its `clone`, so `native repeat fills through a Cloneable impl
 are not yet supported`),
-aggregates owning more than 256 words (drop glue is unrolled per leaf), and
+aggregates owning more than 1024 words (drop glue is unrolled per leaf), and
 `result<word, word>` carriers inside route payloads. Projections of call results (`f(x).y`, `f(x).0`, `f(x)[i]`) lower
 through the sealed MIR `Project` / `ProjectIndex` unary facts with bounds
 checks. Program: `examples/agg_abi_native.fk` (exact output, exit 42); the
@@ -1168,7 +1168,7 @@ guard (`Meiya refuses to move out of a SharedMut guard`) or out of a view
 name: handles in a result's `Err`, a handle in `Ok` beside an owned error
 other than a word, lists of carriers of handles, `maybe`/`result` payloads in
 a box when they hold a handle, `dyn` value or loan themselves, views of a payload whose loan
-is not an address (`Shared<word>`), payloads owning more than 256 words (the
+is not an address (`Shared<word>`), payloads owning more than 1024 words (the
 drop helper releases each one), `Shared::new` of a value that is already an
 owned `dyn D` (share the concrete value), whole stores through an erased
 guard, moves out of map entries, `move` captures, a borrow not bound by its
