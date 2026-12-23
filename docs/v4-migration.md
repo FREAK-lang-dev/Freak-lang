@@ -1002,6 +1002,8 @@ task main() {
 
 **`==` between two lists.** V4 refuses it when it builds the program (`native
 list operators are not yet supported`). Compare the lengths, then the elements.
+Maps, sets, `maybe` and `result` have no `==` either. A shape has one through
+its own `impl Eq`, whatever its fields hold.
 
 <!-- check: {"name": "missing-list-equality", "v4": {"refuses": ["native list operators are not yet supported"]}, "v35": {"stdout": ["true"]}} -->
 ```fk
@@ -1127,6 +1129,9 @@ V4 only:
 - `done` as a block closer (bible 1.2)
 - `uint` and `tiny` bindings and their conversions (section 7)
 - `lend` / `lend mut` parameters and arguments (section 16)
+- `.clone()` on lists, `maybe`, `result` and any type with a `Cloneable` impl,
+  and `[value; N]` fills that clone through it
+- a part or a method of a value just made: `make().name`, `make().tags[0]`
 - item annotations such as `@deprecated` kept on tasks, and `@link_name` on
   extern members linked as the C symbol, as V3.5 does
 
