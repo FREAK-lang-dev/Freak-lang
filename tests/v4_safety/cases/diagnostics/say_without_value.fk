@@ -1,0 +1,11 @@
+-- say with nothing to print is its own mistake, also next to another one.
+-- expect: reject mir
+-- error: say needs a value
+-- at: 9:5
+-- error: unknown interpolation root
+-- errors: 2
+
+task main() {
+    say
+    say "{missing}"
+}

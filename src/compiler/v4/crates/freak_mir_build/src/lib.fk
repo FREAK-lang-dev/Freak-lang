@@ -13621,6 +13621,10 @@ task v4_mir_try_lower_word_property(mir_id: int, body_id: int, stream_id: int, f
 
 task v4_mir_lower_say_value_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, stmt_start: int, stmt_end: int) -> int {
     pilot span = v4_hir_form_span(stream_id, stmt_start, stmt_end)
+    if v4_hir_form_next(stream_id, stmt_start + 1) >= stmt_end {
+        v4_mir_add_type_error(mir_id, span, "say needs a value", "write what to print on the same line, after say")
+        give back block_id
+    }
     pilot value = v4_mir_lower_expr(mir_id, body_id, stream_id, stmt_start + 1, stmt_end)
     block_id = v4_mir_wire_try_propagation(mir_id, body_id, block_id, span, value)
     if v4_mir_control_block_is_terminal(mir_id, body_id, block_id) { give back block_id }
