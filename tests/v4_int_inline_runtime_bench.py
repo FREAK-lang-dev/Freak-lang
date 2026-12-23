@@ -37,6 +37,11 @@ MINIMUM, MAXIMUM = -(1 << 63), (1 << 63) - 1
 BASELINE_BUNDLE_LIMIT = 128 * 1024 * 1024
 BASELINE_FILE_LIMIT = 4096
 BASELINE_KIND = "git-archive-regeneration-v1"
+# Stops a runaway Clang while it compiles the whole V4 compiler, one C file, at
+# -O2. It bounds Clang, not V4, and the need grows with the crates: on macOS
+# over 1,040 MB for 5,712 tasks (950 MB for main at 7a53bf74), on Linux 430 MB.
+# Raise it when the crates grow in proportion; a jump without that is a bug.
+PROBE_COMPILE_MEMORY_LIMIT_MB = 1536
 
 
 class GateError(RuntimeError):
@@ -1045,7 +1050,8 @@ def run_gate(args, report: dict) -> None:
     try:
         probe, _ = checks.compile_runtime_smoke(str(clang), f"-I{checks.RUNTIME_ROOT}",
             checks.RUNTIME_ROOT / "freak_runtime.c", checks.read_text(checks.RUNTIME_ROOT / "freak_runtime.c"),
-            fake_fixture, c_source, ("-DFREAK_ARRAY_LIVE_LIMIT=1024", "-O2"))
+            fake_fixture, c_source, ("-DFREAK_ARRAY_LIVE_LIMIT=1024", "-O2"),
+            memory_limit_mb=PROBE_COMPILE_MEMORY_LIMIT_MB)
     finally:
         checks.RUNTIME_BUILD_ROOT = old_root
     if checks.C_ARRAY_HANDLE_RESOURCE_LIMIT != 1024:
