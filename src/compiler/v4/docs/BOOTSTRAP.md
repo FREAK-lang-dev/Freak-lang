@@ -55,9 +55,44 @@ stage 2   the stage 1 compiler compiles the same sources again
 
 The run passes when every stage reports zero diagnostics and the stage 2
 module is byte-identical to stage 0, so a stage 2 binary would be the stage 1
-binary. It prints wall time and peak memory per stage; expect about 20 minutes
-and 2 GB. `--check-build` then reruns `check_v4.py`'s V4 build checks with the
+binary. It prints wall time and peak memory per stage; expect about 8
+minutes and 2 GB on a hosted runner. `--check-build` then reruns `check_v4.py`'s V4 build checks with the
 stage 1 compiler; CI's "V4 self-host" lane runs exactly that.
+
+## The previous V4 builds the new V4
+
+`previous-v4.lock` pins one published release, with the SHA-256 of its archive
+for each host. `self_host.py --previous` builds today's V4 from the V4 inside
+that archive (`tools/previous_v4.py`), as Rust builds each Rust with the one
+before it:
+
+```text
+previous V4       the release's engine compiles the crates + tools/build_llvm.fk;
+                  the module links with the runtime objects of the same release
+previous stage 1  that compiler compiles the same sources again
+```
+
+Its module must be byte-identical to the one the seed chain produces. The
+"V4 from the previous V4" workflow checks that every night on main, and on
+every pull request that moves the pin. It answers two questions:
+
+- **Can V4 live without V3.5?** Nothing in this chain runs V3.5 or Python
+  freakc. (The pinned engine itself was built through V3.5 when its release
+  was made; that stops once the release workflow builds the engine this way.)
+- **Can we trust the previous V4?** The checksum says it is the archive we
+  published. The comparison says that it builds the same compiler as the
+  committed C seed does, so it cannot quietly hand a bug on to its successors.
+
+Rules for the pin:
+
+- Move it once a new release is published: copy the archive hashes from that
+  release's `SHA256SUMS` and run `self_host.py --previous`.
+- Crates may use only what the pinned release's V4 accepts. A new V4 feature
+  can be used in the crates after the first release that has it is pinned.
+
+The other lanes still start from the seed chain, because it is not slower:
+building V3.5 takes about 40 seconds, while the previous V4 has to
+compile the whole compiler before a lane can start.
 
 ## The preview that ships
 
