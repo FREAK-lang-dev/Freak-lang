@@ -2095,7 +2095,7 @@ task v4_parse_parse_error(tree_id: int, stream_id: int, token_id: int, root_id: 
     pilot val = v4_lex_token_value(stream_id, token_id)
     v4_parse_add_node(tree_id, v4_node_error, val, err_span, root_id)
     -- The bracket check already blamed an extra closer: that is one mistake.
-    pilot blamed = (val == "}" or val == "]" or val == ")") and v4_parse_diag_count(tree_id) > 0
+    pilot blamed: bool = (val == "}" or val == "]" or val == ")") and v4_parse_diag_count(tree_id) > 0
     if not blamed { v4_parse_add_diag(tree_id, v4_diag_error, err_span, "unexpected token at top level", val) }
     give back end_token
 }
