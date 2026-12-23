@@ -23226,7 +23226,7 @@ def check_v4_native_closures() -> None:
             raise RuntimeError(f"V4 could not emit the closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
         module_text = module_path.read_text(encoding="utf-8")
         envs = re.findall(r'^%"freak\.closure\.env\.[^"]+" = type ', module_text, re.MULTILINE)
-        bodies = re.findall(r'^define [^@]*@"freak\.closure\.[^"]+"\((.*)\)', module_text, re.MULTILINE)
+        bodies = re.findall(r'^define [^@]*@"freak\.closure\.(?!env\.)[^"]+"\((.*)\)', module_text, re.MULTILINE)
         if len(envs) != NATIVE_CLOSURES_BODIES or len(bodies) != NATIVE_CLOSURES_BODIES:
             raise RuntimeError(f"V4 closures module for {triple} has {len(envs)} environments for {len(bodies)} closure bodies")
         # Every closure body takes its environment first (after an sret slot).
@@ -23353,7 +23353,7 @@ def check_v4_native_closures_nested() -> None:
             raise RuntimeError(f"V4 could not emit the nested closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
         module_text = module_path.read_text(encoding="utf-8")
         envs = re.findall(r'^%"freak\.closure\.env\.[^"]+" = type ', module_text, re.MULTILINE)
-        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.[^"]+)"\((.*)\)', module_text, re.MULTILINE)
+        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.(?!env\.)[^"]+)"\((.*)\)', module_text, re.MULTILINE)
         if len(envs) != NATIVE_CLOSURES_NESTED_BODIES or len(bodies) != NATIVE_CLOSURES_NESTED_BODIES:
             raise RuntimeError(f"V4 nested closures module for {triple} has {len(envs)} environments for {len(bodies)} closure bodies")
         for _, params in bodies:
@@ -23547,7 +23547,7 @@ def check_v4_native_closures_generic() -> None:
             raise RuntimeError(f"V4 could not emit the generic closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
         module_text = module_path.read_text(encoding="utf-8")
         envs = re.findall(r'^%"freak\.closure\.env\.[^"]+" = type ', module_text, re.MULTILINE)
-        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.[^"]+)"\((.*)\)', module_text, re.MULTILINE)
+        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.(?!env\.)[^"]+)"\((.*)\)', module_text, re.MULTILINE)
         if len(envs) != NATIVE_CLOSURES_GENERIC_BODIES or len(bodies) != NATIVE_CLOSURES_GENERIC_BODIES:
             raise RuntimeError(f"V4 generic closures module for {triple} has {len(envs)} environments for {len(bodies)} closure bodies")
         for _, params in bodies:
