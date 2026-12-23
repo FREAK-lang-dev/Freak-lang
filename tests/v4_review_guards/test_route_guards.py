@@ -127,7 +127,7 @@ class RouteGuards(unittest.TestCase):
                     mutant = self.replace_body(self.ty, root, "\n" + decoy + "\n give back 0\n")
                     violations = self.violations(ty=mutant)
                     self.assertTrue(any("route segment adapter does not consume v4_hir_route_case_segment_span: " + root in f for f in violations))
-                    self.assertTrue(any("route segment adapter does not consume v4_ty_first_token_at_or_after: " + root in f for f in violations))
+                    self.assertTrue(any("route segment adapter does not consume v4_hir_first_token_at_or_after: " + root in f for f in violations))
 
     def test_discriminant_segments_cannot_indirectly_resplit_cases(self):
         for forbidden in (
