@@ -945,7 +945,7 @@ task cli_logo_tagline() -> word {
     if slot == 4 { give back "No beach episode. Only borrow checking." }
     if slot == 5 { give back "This is not even its final form." }
     if slot == 6 { give back "Now with 1000 percent more unnecessary lava." }
-    if slot == 7 { give back "Memory-safe. Emotionally? No promises." }
+    if slot == 7 { give back "Memory-safe? Emotionally? No promises." }
     if slot == 8 { give back "Your code called. It wants a character arc." }
     if slot == 9 { give back "Powered by LLVM and unresolved feelings." }
     if slot == 10 { give back "Self-hosting. Self-aware. Self-conscious." }
