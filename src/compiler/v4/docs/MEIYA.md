@@ -108,8 +108,8 @@ retain the same structural admission rules.
 
 `freak_mir_build` owns HIR/Resolve/TY-to-Built-MIR construction: source expression
 and statement lowering, scope and control-flow wiring, construction diagnostics,
-and checked compaction before publication. Its transitional syntax dependency
-allowlists are exact and shrinking. Moving lowering into the authority would
+and checked compaction before publication. It reads no token itself: `freak_hir`'s
+source forms say how a region is written, and the syntax allowlists are empty. Moving lowering into the authority would
 bypass that boundary, even though bootstrap compilation flattens the crates.
 
 The checker rejects every `v4_lex_`, `v4_parse_`, `v4_expand_`, `v4_hir_`,
