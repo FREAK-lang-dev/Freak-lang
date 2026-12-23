@@ -1,0 +1,21 @@
+-- Task names the C library also uses. Each task gets a private symbol, so it
+-- neither replaces the library's function for the runtime nor clashes with it
+-- when the program links.
+task malloc(size: int) -> int { give back size * 2 }
+task free(slot: int) -> int { give back slot - 1 }
+task write(text: word) -> word { give back "<{text}>" }
+task connect(host: word, port: int) -> word { give back "{host}:{port}" }
+task time() -> int { give back 7 }
+task Sleep(naps: int) -> int { give back naps + 1 }
+
+task apply(step: task(int) -> int, value: int) -> int { give back step(value) }
+
+task main() -> int {
+    pilot words = [write("a"), write("b" + "c")]
+    say words[0] + words[1]
+    say malloc(21)
+    say apply(free, 10)
+    say connect("localhost", 8080)
+    say time() + Sleep(1)
+    give back 0
+}
