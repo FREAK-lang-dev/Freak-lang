@@ -9118,7 +9118,7 @@ task v4_hir_form_bind(hir_id: int) -> void {
 
 task v4_hir_form_type_arg_hir(stream_id: int) -> int {
     pilot hir_id = v4_hir_form_hir_id
-    if hir_id < 0 or v4_parse_stream_id(v4_hir_tree_id(hir_id)) != stream_id {
+    if hir_id < 0 or v4_hir_source_stream(hir_id) != stream_id {
         give back 0 - 1
     }
     give back hir_id
@@ -10288,7 +10288,7 @@ task v4_hir_closure_nested_body(stream_id: int, idx: int, body_end: int) -> int 
     pilot open_token = idx
     if v4_lex_token_syntax_value(stream_id, idx) != "|" { open_token = v4_hir_form_first(stream_id, idx + 1, body_end) }
     if open_token >= body_end or v4_lex_token_syntax_value(stream_id, open_token) != "|" { give back 0 - 1 }
-    pilot close_token = v4_parse_closure_close_pipe(stream_id, open_token, body_end)
+    pilot close_token = v4_expand_closure_close_pipe(stream_id, open_token, body_end)
     if close_token < 0 { give back 0 - 1 }
     pilot marker = v4_hir_form_first(stream_id, close_token + 1, body_end)
     if marker >= body_end { give back 0 - 1 }
@@ -11175,7 +11175,7 @@ task v4_hir_closure_marker(stream: int, first: int, last: int) -> int {
     pilot open = first
     if v4_hir_closure_written_mode(stream, first) != "" { open = v4_hir_form_first(stream, first + 1, last + 1) }
     if open > last or v4_lex_token_syntax_value(stream, open) != "|" { give back 0 - 1 }
-    pilot close = v4_parse_closure_close_pipe(stream, open, last + 1)
+    pilot close = v4_expand_closure_close_pipe(stream, open, last + 1)
     if close < 0 { give back 0 - 1 }
     pilot marker = v4_hir_form_first(stream, close + 1, last + 1)
     if marker > last { give back 0 - 1 }
@@ -11589,27 +11589,27 @@ task v4_hir_expr_anime_operator(stream: int, at: int) -> word {
 -- syntax. check_v4.py keeps every identity helper inside this block, so the
 -- token-read allowlist can shrink without these checks hiding in it.
 task v4_hir_source_ready() -> bool {
-    give back v4_parse_ready != 0 and v4_lex_ready != 0
+    give back v4_expand_parents_ready()
 }
 
 task v4_hir_source_tree_in_range(tree_id: int) -> bool {
-    give back tree_id >= 0 and tree_id < array_len(v4_parse_tree_files)
+    give back v4_expand_parent_tree_in_range(tree_id)
 }
 
 task v4_hir_source_tree_exists(tree_id: int) -> bool {
-    give back v4_parse_tree_exists(tree_id)
+    give back v4_expand_parent_tree_exists(tree_id)
 }
 
 task v4_hir_source_tree_file(tree_id: int) -> int {
-    give back v4_parse_file_id(tree_id)
+    give back v4_expand_parent_tree_file(tree_id)
 }
 
 task v4_hir_source_tree_revision(tree_id: int) -> int {
-    give back v4_parse_tree_revision(tree_id)
+    give back v4_expand_parent_tree_revision(tree_id)
 }
 
 task v4_hir_source_tree_stream(tree_id: int) -> int {
-    give back v4_parse_stream_id(tree_id)
+    give back v4_expand_parent_tree_stream(tree_id)
 }
 
 task v4_hir_source_stream_in_range(stream_id: int) -> bool {
@@ -11651,10 +11651,8 @@ task v4_hir_item_first_position(hir_id: int, item_id: int) -> int {
     if item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_hir_source_tree_stream(tree_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, item_id)
-    pilot item_span = v4_parse_node_span(tree_id, parse_node)
+    pilot stream_id = v4_hir_source_stream(hir_id)
+    pilot item_span = v4_expand_node_span(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id))
     give back v4_hir_first_token_at_or_after(stream_id, v4_span_start(item_span))
 }
 
@@ -11665,10 +11663,8 @@ task v4_hir_item_end_position(hir_id: int, item_id: int) -> int {
     if item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_hir_source_tree_stream(tree_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, item_id)
-    pilot item_span = v4_parse_node_span(tree_id, parse_node)
+    pilot stream_id = v4_hir_source_stream(hir_id)
+    pilot item_span = v4_expand_node_span(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id))
     pilot end_token = v4_hir_first_token_at_or_after(stream_id, v4_span_end(item_span))
     if end_token <= v4_hir_item_first_position(hir_id, item_id) {
         end_token = v4_lex_token_count(stream_id)
@@ -11677,11 +11673,11 @@ task v4_hir_item_end_position(hir_id: int, item_id: int) -> int {
 }
 
 task v4_hir_extern_member_first_position(hir_id: int, item_id: int, member_id: int) -> int {
-    give back v4_parse_extern_member_start_token(v4_hir_tree_id(hir_id), v4_hir_item_parse_node(hir_id, item_id), member_id)
+    give back v4_expand_extern_member_start_token(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id), member_id)
 }
 
 task v4_hir_extern_member_end_position(hir_id: int, item_id: int, member_id: int) -> int {
-    give back v4_parse_extern_member_end_token(v4_hir_tree_id(hir_id), v4_hir_item_parse_node(hir_id, item_id), member_id)
+    give back v4_expand_extern_member_end_token(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id), member_id)
 }
 
 task v4_hir_item_header_end(stream_id: int, start_token: int, end_token: int) -> int {
