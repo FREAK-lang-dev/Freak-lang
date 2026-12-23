@@ -337,7 +337,8 @@ class ScalarSumOracle(unittest.TestCase):
         from freakc.type_checker import TypeChecker
         root = Path(gate.__file__).resolve().parents[1]
         programs=[Parser.from_source(path.read_text()) for path in sorted((root/'src/compiler/v4/crates').glob('*/src/lib.fk'))]
-        target_name='v4_codegen_llvm_scalar_sum_runtime_lines'
+        # This task writes the closed sums' fixed type definitions.
+        target_name='v4_codegen_llvm_new_sum_records'
         target=next(node for program in programs for node in program.statements if type(node).__name__=='TaskDecl' and node.name==target_name)
         combined=copy.deepcopy(programs[0]);combined.statements=[]
         for program in programs:
@@ -359,21 +360,21 @@ class ScalarSumOracle(unittest.TestCase):
         self.assertTrue(all(all(expression is None for _,expression in (node.parts or [])) for node in strings))
         old=copy.deepcopy(combined)
         old_task=next(node for node in old.statements if type(node).__name__=='TaskDecl' and node.name==target_name)
-        # Restore the exact old braced literals in the two output assignments.
+        # Restore the old braced literal in the definition's assignment.
         replaced=0
         declarations=[]
         for node in walk(old_task.body):
             if type(node).__name__=='Assign' and type(node.value).__name__=='BinOp':
                 text_nodes=[child for child in walk(node.value) if type(child).__name__=='StrLit']
                 text=''.join(child.value for child in text_nodes)
-                if text.startswith('%freak_') and ' = type {' in text:
+                if text.startswith(' = type {'):
                     declarations.append(text)
-                    node.value=Parser.from_source('pilot output = out + "'+text.replace('\n','\\n')+'"').statements[0].value
+                    node.value=Parser.from_source('pilot output = v4_codegen_llvm_closed_sum_lines + name + "'+text.replace('\n','\\n')+'"').statements[0].value
                     replaced+=1
-        self.assertEqual(replaced,2)
-        self.assertEqual(declarations,['%freak_maybe_int = type { i1, i64 }\n','%freak_result_word_word = type { i1, i64 }\n'])
+        self.assertEqual(replaced,1)
+        self.assertEqual(declarations,[' = type { i1, i64 }\n'])
         old_errors=errors(old)
-        self.assertEqual(len(old_errors),2)
+        self.assertEqual(len(old_errors),1)
         self.assertTrue(all(' i1, i64 ' in diag.message for diag in old_errors))
 
 
