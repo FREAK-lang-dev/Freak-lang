@@ -475,7 +475,7 @@ def check_shared_output(freak: Path, root: Path, env: dict[str, str]) -> None:
         assert isolated.returncode == 0 and "care" in isolated.stdout, isolated.stdout + isolated.stderr
         print("run/shared-output: conflict names the output and -o isolates it OK", flush=True)
         return
-    raise AssertionError("the rival writer never replaced the run proof in 3 attempts")
+    raise AssertionError("the rival writer never replaced the run proof in 3 attempts; last run:\n" + output)
 
 
 def check_toolchain(freak: Path, root: Path, env: dict[str, str]) -> None:
