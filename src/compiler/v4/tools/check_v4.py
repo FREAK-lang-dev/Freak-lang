@@ -17652,6 +17652,7 @@ def compile_runtime_smoke(
     fixture: Path,
     c_source: str,
     extra_cflags: tuple[str, ...] = (),
+    memory_limit_mb: int = 1024,
 ) -> tuple[Path, bool]:
     suffix = ".exe" if sys.platform.startswith("win") else ""
     c_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.fk.c"
@@ -17686,7 +17687,7 @@ def compile_runtime_smoke(
     compiled = run_with_heartbeat(
         compile_cmd,
         label=f"runtime compile: {rel(fixture)}",
-        memory_limit_mb=1024,
+        memory_limit_mb=memory_limit_mb,
     )
     if compiled.returncode != 0:
         print(f"runtime compile failed: {rel(fixture)}")
