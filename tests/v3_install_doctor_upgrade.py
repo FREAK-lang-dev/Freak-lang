@@ -1799,6 +1799,13 @@ def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payloa
     for flag in ("-V", "version"):
         assert verbose(flag) == healthy
 
+    # Motion flags are not arguments of the command: --verbose must still be
+    # recognized when one shifts its position in argv.
+    for motion_args in (("--no-animation", "--version", "--verbose"),
+                        ("--version", "--motion=off", "--verbose")):
+        shifted = run_cli(compiler, cwd, version_env, *motion_args)
+        assert shifted.returncode == 0 and shifted.stdout == healthy, shifted
+
     try:
         marker.write_text("freak-v3-runtime-api-10\n", encoding="utf-8")
         assert "Runtime API: expected=freak-v3-runtime-api-11 installed=freak-v3-runtime-api-10 (mismatch)" in verbose()
