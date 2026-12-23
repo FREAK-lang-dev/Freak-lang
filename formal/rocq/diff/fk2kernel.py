@@ -348,6 +348,9 @@ class Translator:
                 depth -= 1
 
     def parse_task_body(self, sig: TaskSig) -> str:
+        # A give back is parsed at task level, outside the per-statement
+        # reset, so start each task with no moves on record.
+        self.moved, self.passed_on = [], False
         for mode, pname, ty in sig.params:
             if ty == "void":
                 raise OutOfFragment("void parameter")

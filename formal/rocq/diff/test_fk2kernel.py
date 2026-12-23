@@ -215,6 +215,24 @@ task main() -> int {
                 with self.assertRaisesRegex(fk2kernel.OutOfFragment, "after a call passed on"):
                     fk2kernel.translate(head + body)
 
+    def test_a_move_in_one_give_back_does_not_leak_into_the_next_task(self):
+        out = fk2kernel.translate("""
+task poke(lend mut w: word) -> int {
+    w = "z"
+    give back 0
+}
+task one() -> int {
+    pilot mut a = "x"
+    pilot r = lend mut a
+    give back poke(r)
+}
+task main() -> int {
+    pilot mut b = "y"
+    pilot r = lend mut b
+    give back poke(r)
+}""")
+        self.assertEqual(out.count("(call poke (lendmut r))"), 2)
+
     def test_reading_after_passing_on_a_lend_mut_loan_is_out(self):
         source = """
 task poke(lend mut w: word) -> int {
