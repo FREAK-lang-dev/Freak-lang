@@ -499,10 +499,12 @@ class PureGateTests(unittest.TestCase):
             assertion = source_task_ast(Parser, source, "v4_typed_os_contract_assert")
             class Rejected(Exception): pass
             for field, value in ((None, None), ("mode", "admission-reject"), ("identity_count", 1),
-                                 ("identity", ""), ("diag_count", 1), ("error", "wrong"), ("module", "published")):
+                                 ("identity", ""), ("diag_count", 1), ("mir_diag_count", 0), ("error", "wrong"), ("module", "published")):
                 facts = {"mode":"ordinary-native-reject", "identity":"builtin::system::process_arg",
-                         "identity_count":0, "diag_count":0, "error":expected, "module":""}
+                         "identity_count":0, "diag_count":0, "mir_diag_count":1, "error":expected, "module":""}
                 if field is not None: facts[field] = value
+                # An admission reject needs a diagnostic: a clean source must fail it.
+                if field == "mode": facts["mir_diag_count"] = 0
                 said = []
                 def panic(label): raise Rejected(label)
                 helpers = {
@@ -515,7 +517,7 @@ class PureGateTests(unittest.TestCase):
                     "v4_lex_diag_count": lambda *args: 0, "v4_parse_diag_count": lambda *args: 0,
                     "v4_hir_diag_count": lambda *args: 0,
                     "v4_resolve_diag_count": lambda *args: facts["diag_count"],
-                    "v4_ty_diag_count": lambda *args: 0, "v4_mir_diag_count": lambda *args: 0,
+                    "v4_ty_diag_count": lambda *args: 0, "v4_mir_diag_count": lambda *args: facts["mir_diag_count"],
                     "v4_typed_os_contract_descriptors": lambda *args: facts["identity_count"],
                     "v4_codegen_llvm_lower_owned_mir_with_panic": lambda *args: 0,
                     "v4_codegen_llvm_native_module_error": lambda *args: facts["error"],

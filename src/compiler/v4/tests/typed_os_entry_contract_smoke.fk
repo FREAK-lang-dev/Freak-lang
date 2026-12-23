@@ -118,7 +118,9 @@ task v4_typed_os_contract_run() -> void {
     if mode == "ordinary-native-reject" {
         v4_typed_os_contract_assert(identity != "" and v4_typed_os_contract_descriptors(mir, identity) == 0, "ordinary unresolved binding does not mint builtin identity")
     }
-    if mode == "ffi-native-reject" {
+    if mode == "ordinary-native-reject" {
+        v4_typed_os_contract_assert(v4_resolve_diag_count(resolve) == 0 and v4_ty_diag_count(ty) == 0 and v4_mir_diag_count(mir) == 1, "unresolved path named once by MIR")
+    } else if mode == "ffi-native-reject" {
         v4_typed_os_contract_assert(v4_resolve_diag_count(resolve) == 0 and v4_ty_diag_count(ty) > 0 and v4_mir_diag_count(mir) > 0, "FFI frontend and native fence both required")
     } else {
         v4_typed_os_contract_assert(v4_resolve_diag_count(resolve) == 0 and v4_ty_diag_count(ty) == 0 and v4_mir_diag_count(mir) == 0, "clean frontend")

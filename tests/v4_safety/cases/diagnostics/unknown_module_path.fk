@@ -1,0 +1,9 @@
+-- A call through a path that names nothing says so, not `Unknown` in codegen.
+-- expect: reject mir
+-- error: unknown name: fss::read
+-- at: 7:17
+-- errors: 1
+task main() {
+    pilot text = fss::read("x")
+    say text
+}
