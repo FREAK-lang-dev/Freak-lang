@@ -77,7 +77,8 @@ def main() -> int:
             command = [args.clang, "-std=c11", "-O1", "-g",
                        "-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1", "-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1",
                        "-I", str(runtime), str(repo / "tests/v4_panic_runtime_probe.c"),
-                       str(runtime / "freak_v4_word_runtime.c"), "-o", str(binary)]
+                       str(runtime / "freak_v4_word_runtime.c"),
+                       str(runtime / "freak_v4_numeric_runtime.c"), "-o", str(binary)]
             if variant == "direct":
                 command += ["-DFREAK_V4_PANIC_DIRECT_LINK=1", str(runtime / "freak_v4_panic_runtime.c")]
             command += ["-lws2_32"] if sys.platform == "win32" else ["-lm"]
