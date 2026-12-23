@@ -89,8 +89,12 @@ def clean_env() -> dict[str, str]:
                 "FREAK_TIMINGS", "CFLAGS", "LDFLAGS"):
         env.pop(key, None)
     # The V3.5 CLI looks for Clang in its own order; V4 takes PATH's. One
-    # comparison uses one Clang, the one the report names.
-    env["FREAK_CLANG"] = shutil.which("clang") or "clang"
+    # comparison uses one Clang, the one the report names. Without a plain
+    # `clang` on PATH the CLI finds a versioned one itself.
+    env.pop("FREAK_CLANG", None)
+    clang = shutil.which("clang")
+    if clang:
+        env["FREAK_CLANG"] = clang
     return env
 
 
