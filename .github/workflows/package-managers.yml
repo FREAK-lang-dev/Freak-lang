@@ -166,7 +166,7 @@ jobs:
           Set-Location package-manager\programs
           (Get-Command freak).Source
           freak version; Check "freak version"
-          hangar version; Check "hangar version"
+          hangar help; Check "hangar help"
           freak build hello.fk; Check "freak build"
           $output = .\hello.exe
           if ($output -ne "hello from V3.5") { throw "wrong V3.5 output: $output" }
