@@ -1,0 +1,9 @@
+-- One mistake, one error: say adds nothing about a value of unknown type.
+-- expect: reject mir
+-- error: unknown name: cuont
+-- errors: 1
+
+task main() {
+    pilot count = 3
+    say cuont
+}

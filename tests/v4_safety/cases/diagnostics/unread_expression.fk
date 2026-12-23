@@ -1,0 +1,10 @@
+-- Source no rule reads is reported where it stands, with no second error
+-- about the value it never made.
+-- expect: reject mir
+-- error: V4 cannot read this expression
+-- errors: 1
+
+task main() {
+    pilot a = 3 4
+    say a
+}
