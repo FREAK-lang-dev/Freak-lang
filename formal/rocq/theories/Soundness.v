@@ -1379,7 +1379,7 @@ Proof.
         [|contradiction|exact I].
       destruct R2 as [W2 [HO2 [Pr2 [K2 AR]]]].
       splits; auto. eapply AR_Lend; eauto.
-      apply (lend_loc_move G G2 F H H2); auto using (proj2 (ty_expr_shape P) _ _ _ _ _ Tr).
+      apply (lend_loc_move G G2 F H H2 _ _ _ _ (proj2 (ty_expr_shape P) _ _ _ _ _ Tr) K2).
       exists b, s. splits; auto. left. splits; auto. intros D; discriminate.
     + (* lend of a loan local: the loan's target *)
       destruct (Rf _ _ _ _ Gx Lx Tb) as [s [y [sy [v [Fs [Ns [Iy [Fy [Ny [Rt Wy]]]]]]]]]].
@@ -1389,13 +1389,13 @@ Proof.
         [|contradiction|exact I].
       destruct R2 as [W2 [HO2 [Pr2 [K2 AR]]]].
       splits; auto. eapply AR_Lend; eauto.
-      apply (lend_loc_move G G2 F H H2); auto using (proj2 (ty_expr_shape P) _ _ _ _ _ Tr).
+      apply (lend_loc_move G G2 F H H2 _ _ _ _ (proj2 (ty_expr_shape P) _ _ _ _ _ Tr) K2).
       exists b, s. splits; auto. right. exists m. splits; auto. intros D; discriminate.
     + (* lend mut of a plain binding *)
       destruct (Bind _ _ Gx) as [s [ov [Fs [Ws [Ms [Ns _]]]]]]. rewrite Fs, Ns.
       assert (LL : forall H2, refs_kept H H2 -> lend_loc G2 F H2 true x (p_ty p) (s_loc s)).
       { intros H2 K2.
-        apply (lend_loc_move G G2 F H H2); auto using (proj2 (ty_expr_shape P) _ _ _ _ _ Tr).
+        apply (lend_loc_move G G2 F H H2 _ _ _ _ (proj2 (ty_expr_shape P) _ _ _ _ _ Tr) K2).
         exists b, s. splits; auto; try (left; splits; auto). }
       destruct ov as [[z|bb|w|m' t' l']|];
         [| | |exfalso; eapply (cell_plain _ _ _ _ HO Ns Rb); eauto|];
@@ -1413,7 +1413,7 @@ Proof.
         [|contradiction|exact I].
       destruct R2 as [W2 [HO2 [Pr2 [K2 AR]]]].
       splits; auto. eapply AR_LendMut; eauto.
-      apply (lend_loc_move G G2 F H H2); auto using (proj2 (ty_expr_shape P) _ _ _ _ _ Tr).
+      apply (lend_loc_move G G2 F H H2 _ _ _ _ (proj2 (ty_expr_shape P) _ _ _ _ _ Tr) K2).
       exists b, s. splits; auto. right. exists true. splits; auto.
   (* ---------------- statements ---------------- *)
   - intros P G s G' F H base PO T W HO.
