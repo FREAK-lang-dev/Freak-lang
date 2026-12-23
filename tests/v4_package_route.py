@@ -255,8 +255,13 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     offline = {**env, "FREAK_TEST_OFFLINE": "1"}
     checks: list[str] = []
 
-    def freak(*args: str, cwd: Path, expect: int = 0, env: dict[str, str] = env) -> str:
-        result = subprocess.run([str(cli), *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+    # hangar is the same binary under its own name, as every install ships it.
+    hangar = work / "bin" / f"hangar{cli.suffix}"
+    hangar.parent.mkdir()
+    shutil.copy2(cli, hangar)
+
+    def freak(*args: str, cwd: Path, expect: int = 0, env: dict[str, str] = env, tool: Path = cli) -> str:
+        result = subprocess.run([str(tool), *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=900)
         output = ANSI.sub("", (result.stdout + result.stderr).decode("utf-8", "replace"))
         assert result.returncode == expect, (args, result.returncode, output[-4000:])
@@ -297,7 +302,7 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     installed = copy("installed", pristine)
     # hangar install only takes a Git revision that is a commit or already
     # locked; hangar update resolves the tag and fills the same store.
-    freak("hangar", "update", cwd=installed)
+    freak("update", cwd=installed, tool=hangar)
     server.shutdown()
     lock = tomllib.loads((installed / "hangar.lock").read_text(encoding="utf-8"))
     store = {node["name"]: installed / ".freak" / "store" / node["tree_sha256"]
