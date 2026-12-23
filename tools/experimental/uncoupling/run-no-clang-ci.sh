@@ -63,6 +63,8 @@ p3=$!
 gcc -c -O2 "$bridge/zstd_unavailable.c" -o zstd_unavailable.o
 wait "$p1"; wait "$p2"; wait "$p3"
 g++ -o "$work/install/bin/freak" cli.o cli-runtime.o ib_bridge.o zstd_unavailable.o -L"$sdk/lib" "${llvm_libs[@]}" -lz -lpthread -ldl -lrt -lm -static-libstdc++ -static-libgcc -Wl,--gc-sections -s
+# hangar is freak under another name; verify-frozen-hangar.py runs it.
+cp "$work/install/bin/freak" "$work/install/bin/hangar"
 "$work/install/bin/freak" --version
 /usr/bin/python3 -B "$here/prepare-ci-install.py" "$source" "$work/install" "$lld" "$revision"
 legacy_preflight=()

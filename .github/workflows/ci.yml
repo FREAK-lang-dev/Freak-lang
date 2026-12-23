@@ -469,6 +469,8 @@ jobs:
           EXT=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tools/irbuilder_cli.py link --llvm .llvm-irbuilder --cli-c build/freakc_cli.fk.c --out build/freak$EXT
+          # hangar is freak under another name; the FFI suite runs it.
+          cp build/freak$EXT build/hangar$EXT
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             cp .llvm-irbuilder/bin/LLVM-C.dll freakc/runtime/LLVM-C.dll
           fi
