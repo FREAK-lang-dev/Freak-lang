@@ -11008,6 +11008,22 @@ task v4_hir_expr_is_try(stream: int, last: int) -> bool {
     give back v4_lex_token_syntax_value(stream, last) == "?"
 }
 
+-- `?` binds to the postfix expression before it: in `a + f()?`, `not f()?`,
+-- `lend f()?` and `a or else f()?` it belongs to f(). A pipe is the one
+-- exception, `x |> f()?` tries what the pipe gives back.
+task v4_hir_expr_try_takes_all(stream: int, first: int, last: int) -> bool {
+    if v4_hir_expr_pipe_at(stream, first, last) > first { give back true }
+    pilot head = v4_lex_token_syntax_value(stream, first)
+    if v4_hir_expr_is_unary(head) or head == "lend" or head == "|" { give back false }
+    if v4_hir_expr_or_else_at(stream, first, last + 1) > first { give back false }
+    pilot tier = 1
+    repeat until tier > v4_hir_expr_tier_count {
+        if v4_hir_expr_binary_at(stream, first, last + 1, tier) > first { give back false }
+        tier += 1
+    }
+    give back true
+}
+
 -- The `else` of `a or else b`, given its `or`.
 task v4_hir_expr_or_else_tail(stream: int, or_at: int, last: int) -> int {
     pilot at = v4_hir_form_first(stream, or_at + 1, last + 1)
