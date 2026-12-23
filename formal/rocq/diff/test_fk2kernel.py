@@ -212,8 +212,29 @@ task main() -> int {
         for body in ("    pilot n = poke(r) + poke(r)\n    give back n\n}",
                      "    give back poke(r) + poke(r)\n}"):
             with self.subTest(body=body):
-                with self.assertRaisesRegex(fk2kernel.OutOfFragment, "twice in one statement"):
+                with self.assertRaisesRegex(fk2kernel.OutOfFragment, "after a call passed on"):
                     fk2kernel.translate(head + body)
+
+    def test_reading_after_passing_on_a_lend_mut_loan_is_out(self):
+        source = """
+task poke(lend mut w: word) -> int {
+    w = "z"
+    give back 0
+}
+task wlen(lend w: word) -> int {
+    give back w.length()
+}
+task main() -> int {
+    pilot mut a = "x"
+    pilot r = lend mut a
+    pilot n = poke(r) + wlen(lend a)
+    pilot m = poke(lend mut a) + 1
+    give back n + m
+}"""
+        with self.assertRaisesRegex(fk2kernel.OutOfFragment, "after a call passed on"):
+            fk2kernel.translate(source)
+        # A literal after the move, and a plain lend mut (not a loan local), are fine.
+        fk2kernel.translate(source.replace("    pilot n = poke(r) + wlen(lend a)\n", "    pilot n = poke(r) + 1\n"))
 
     def test_rebinding_a_loan_to_another_shape_is_out(self):
         source = """
