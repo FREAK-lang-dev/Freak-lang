@@ -232,7 +232,8 @@ def main() -> int:
             shown = run(freak, repo, env={"FREAK_LIVE": "1", "FREAK_LOGO": str(number)})
             assert shown.returncode == 0 and b"self-hosting compiler" in STYLE.sub(b"", shown.stdout), shown.stdout
             logos[number] = shown.stdout[:shown.stdout.index(b"self-hosting")].split(b"\x1b[?2026h")[-2]  # the finished logo
-        assert logos.pop(15) == logos[1], "Tomoshi's logo without --waifu"
+        without_tomoshi = logos.pop(15)
+        assert without_tomoshi == logos[1], "Tomoshi's logo without --waifu"
         assert len(set(logos.values())) == 16, len(set(logos.values()))
         assert b"WHO TOOK THE LOGO?" in STYLE.sub(b"", logos[6]), logos[6]
         caught = run(freak, repo, env={"FREAK_LIVE": "1", "FREAK_LOGO": "15", "FREAK_WAIFU": "1"})
