@@ -8340,6 +8340,28 @@ task v4_mir_projected_temporary_place(mir_id: int, body_id: int, base: int, slot
     give back v4_mir_temporary_place(mir_id, body_id, base, span)
 }
 
+-- The type a projection reads through: a loan's target, a guard's payload.
+task v4_mir_projected_type(mir_id: int, type_text: word) -> word {
+    pilot out = type_text
+    if v4_ty_is_lend_type(out) { out = v4_ty_lend_target_type(out) }
+    if v4_mir_nominal_builtin_shared_base(mir_id, out) == "SharedMut" { out = v4_ty_shared_target_type(out) }
+    give back out
+}
+
+-- A call that gives back a loan (`pick(lend a, lend b).k`) is held in a
+-- temporary while its parts are read. A Shared view is not: a temporary
+-- lives to the end of its block, and the box would stay borrowed that long.
+task v4_mir_lent_base(mir_id: int, body_id: int, base: int, span: word) -> int {
+    if base < 0 or v4_mir_rvalue_kind(mir_id, body_id, base) != v4_mir_rvalue_call { give back base }
+    pilot base_ty = v4_mir_rvalue_ty(mir_id, body_id, base)
+    if not v4_ty_is_known(base_ty) or v4_mir_projected_type(mir_id, base_ty) == base_ty { give back base }
+    if v4_mir_shared_intrinsic_kind(mir_id, body_id, base) == "borrow" {
+        v4_mir_add_type_error(mir_id, span, "part of a Shared view cannot be read in place", "store the view first, like pilot v = handle.borrow(), then read its part; the box stays borrowed while v lives")
+        give back 0 - 1
+    }
+    give back v4_mir_place_read_rvalue(mir_id, body_id, v4_mir_temporary_place(mir_id, body_id, base, span), span)
+}
+
 -- A projection of a call result reads one slot of that temporary value: the
 -- call is evaluated once, then Project (a field or tuple slot, sealed as a
 -- ConstInt slot child) or ProjectIndex (a fixed array element) reads it.
@@ -8352,8 +8374,8 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
     pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
     if v4_lex_token_syntax_value(stream_id, last) == "]" {
         pilot open_index = v4_mir_find_open_index_token(stream_id, first, last)
-        pilot base = v4_mir_lower_expr(mir_id, body_id, stream_id, first, open_index)
-        pilot base_ty = v4_mir_rvalue_ty(mir_id, body_id, base)
+        pilot base = v4_mir_lent_base(mir_id, body_id, v4_mir_lower_expr(mir_id, body_id, stream_id, first, open_index), expr_span)
+        pilot base_ty = v4_mir_projected_type(mir_id, v4_mir_rvalue_ty(mir_id, body_id, base))
         pilot indexed_place = v4_mir_projected_temporary_place(mir_id, body_id, base, v4_ty_index_element_type(base_ty), expr_span)
         if indexed_place >= 0 {
             pilot element = v4_mir_lower_index_place(mir_id, body_id, stream_id, indexed_place, open_index, last, v4_mir_place_text(mir_id, body_id, indexed_place) + v4_mir_expr_text(stream_id, open_index, last + 1), expr_span)
@@ -8374,8 +8396,8 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
     }
     pilot dot_token = v4_mir_find_top_level_token(stream_id, first, last + 1, ".")
     pilot field_name = v4_lex_token_syntax_value(stream_id, last)
-    pilot current = v4_mir_lower_expr(mir_id, body_id, stream_id, first, dot_token)
-    pilot current_ty = v4_mir_rvalue_ty(mir_id, body_id, current)
+    pilot current = v4_mir_lent_base(mir_id, body_id, v4_mir_lower_expr(mir_id, body_id, stream_id, first, dot_token), expr_span)
+    pilot current_ty = v4_mir_projected_type(mir_id, v4_mir_rvalue_ty(mir_id, body_id, current))
     if not v4_ty_is_known(current_ty) { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown) }
     pilot ty_id = v4_mir_ty_id(mir_id)
     if v4_ty_is_tuple_type(current_ty) {
