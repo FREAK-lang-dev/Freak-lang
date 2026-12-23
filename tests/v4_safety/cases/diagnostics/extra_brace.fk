@@ -1,0 +1,9 @@
+-- A } that closes nothing is one mistake, so it is reported once.
+-- expect: reject parse
+-- error: this } closes nothing
+-- at: 9:1
+-- errors: 1
+task main() {
+    say "hi"
+}
+}
