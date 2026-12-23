@@ -10,6 +10,11 @@ Every program has the same helper tasks (one per parameter-passing shape)
 and a random body in two places: `main`, and a task `mix` whose parameters
 cover all three modes (lend, lend mut, by value), so the rules for writing
 through or moving out of a parameter get exercised too.
+
+Bodies also hold loans in locals (`pilot r = lend w`, `lend mut`,
+`pilot q = r`, `r = lend v`) and use them (say r, r.length(), passing r to
+a lend or lend mut parameter), so loan lifetimes are diffed as well. A loan
+lives in the block that declares it and the blocks inside it.
 """
 from __future__ import annotations
 
@@ -43,6 +48,9 @@ class Gen:
         # rarely, so more of them are accepted and Meiya's acceptance side
         # (where a soundness hole would show) gets exercised too.
         self.risk = 0.08 if rng.random() < 0.5 else 0.5
+        # Two programs in three also hold loans in locals.
+        self.loans = rng.random() < 0.67
+        self.loop_depth = 0
 
     def fresh(self, stem: str) -> str:
         self.counter += 1
@@ -59,13 +67,52 @@ class Gen:
             args.append({"v": target, "l": f"lend {target}", "m": f"lend mut {target}"}[kind])
         return f"{name}({', '.join(args)})"
 
-    def stmts(self, words: list[str], ints: list[str], depth: int, indent: str, count: int) -> list[str]:
+    def stmts(self, words: list[str], ints: list[str], depth: int, indent: str, count: int,
+              loans: list[tuple[str, bool]] | None = None) -> list[str]:
+        # Loans declared here are visible to later statements of this block
+        # and to blocks inside it, never after it.
+        loans = list(loans or [])
         out = []
         for _ in range(count):
-            out.extend(self.stmt(words, ints, depth, indent))
+            out.extend(self.stmt(words, ints, depth, indent, loans))
         return out
 
-    def stmt(self, words: list[str], ints: list[str], depth: int, indent: str) -> list[str]:
+    def loan_stmt(self, words: list[str], ints: list[str], indent: str,
+                  loans: list[tuple[str, bool]]) -> list[str]:
+        roll = self.rng.random()
+        if not loans or roll < 0.35:
+            name = self.fresh("r")
+            mut = self.rng.random() < 0.5
+            binder = "pilot mut" if self.rng.random() < 0.5 else "pilot"
+            loans.append((name, mut))
+            return [f"{indent}{binder} {name} = lend {'mut ' if mut else ''}{self.rng.choice(words)}"]
+        loan, mut = self.rng.choice(loans)
+        # A lend mut loan local is moved by `pilot q = r` and by passing it
+        # to a task. Inside a loop, Meiya lets each pass move it again while
+        # nothing else holds it; the kernel calls the second pass a use after
+        # move. So loops only read such a loan (formal/rocq/README.md, known
+        # differences).
+        moves_ok = not (mut and self.loop_depth)
+        if roll < 0.5 and moves_ok:
+            other = self.fresh("q")
+            loans.append((other, mut))
+            return [f"{indent}pilot {other} = {loan}"]
+        if roll < 0.6:
+            return [f"{indent}{loan} = lend {'mut ' if mut else ''}{self.rng.choice(words)}"]
+        if roll < 0.7 or (not moves_ok and not ints):
+            return [f"{indent}say {loan}"]
+        if roll < 0.8 or not moves_ok:
+            return [f"{indent}{self.rng.choice(ints)} += {loan}.length()"] if ints \
+                else [f"{indent}say {loan}"]
+        if roll < 0.9 or not mut:
+            return [f"{indent}peek({loan})"]
+        return [f"{indent}poke({loan})"]
+
+    def stmt(self, words: list[str], ints: list[str], depth: int, indent: str,
+             loans: list[tuple[str, bool]] | None = None) -> list[str]:
+        loans = loans if loans is not None else []
+        if self.loans and self.rng.random() < 0.3:
+            return self.loan_stmt(words, ints, indent, loans)
         roll = self.rng.random()
         if roll < 0.34:
             return [indent + self.call(words)]
@@ -84,22 +131,25 @@ class Gen:
         inner = indent + "    "
         if roll < 0.80:
             lines = [f"{indent}if process::args_count() > 1 {{"]
-            lines += self.stmts(words, ints, depth + 1, inner, self.rng.randint(1, 2))
+            lines += self.stmts(words, ints, depth + 1, inner, self.rng.randint(1, 2), loans)
             if self.rng.random() < 0.6:
                 lines.append(f"{indent}}} else {{")
-                lines += self.stmts(words, ints, depth + 1, inner, self.rng.randint(1, 2))
+                lines += self.stmts(words, ints, depth + 1, inner, self.rng.randint(1, 2), loans)
             lines.append(f"{indent}}}")
             return lines
+        self.loop_depth += 1
         if roll < 0.90:
             lines = [f"{indent}repeat 2 times {{"]
-            lines += self.stmts(words, ints, depth + 1, inner, self.rng.randint(1, 2))
+            lines += self.stmts(words, ints, depth + 1, inner, self.rng.randint(1, 2), loans)
             lines.append(f"{indent}}}")
-            return lines
-        counter = self.fresh("i")
-        lines = [f"{indent}pilot mut {counter} = 0", f"{indent}while {counter} < 2 {{"]
-        lines += self.stmts(words, ints + [counter], depth + 1, inner, self.rng.randint(1, 2))
-        lines.append(f"{inner}{counter} += 1")
-        lines.append(f"{indent}}}")
+        else:
+            counter = self.fresh("i")
+            lines = [f"{indent}pilot mut {counter} = 0", f"{indent}while {counter} < 2 {{"]
+            lines += self.stmts(words, ints + [counter], depth + 1, inner, self.rng.randint(1, 2),
+                                loans)
+            lines.append(f"{inner}{counter} += 1")
+            lines.append(f"{indent}}}")
+        self.loop_depth -= 1
         return lines
 
     def decls(self, indent: str, count: int) -> tuple[list[str], list[str]]:
