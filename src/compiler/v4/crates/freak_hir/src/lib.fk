@@ -12069,9 +12069,9 @@ task v4_hir_stmt_pilot_offset(stream: int, pilot_at: int) -> int {
 -- The first position after the `give back` at this position, or -1.
 task v4_hir_closure_return_at(stream: int, at: int, end: int) -> int {
     if v4_lex_token_syntax_value(stream, at) != "give" { give back 0 - 1 }
-    pilot back = v4_hir_form_first(stream, at + 1, end)
-    if back >= end or v4_lex_token_syntax_value(stream, back) != "back" { give back 0 - 1 }
-    give back back + 1
+    pilot second = v4_hir_form_first(stream, at + 1, end)
+    if second >= end or v4_lex_token_syntax_value(stream, second) != "back" { give back 0 - 1 }
+    give back second + 1
 }
 
 -- A closure's returned value ends at a newline, `;` or closing brace at depth 0.
