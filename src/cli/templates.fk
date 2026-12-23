@@ -148,7 +148,7 @@ task cli_create_template(template_name: word, destination: word) -> bool {
     }
     pilot payload = cli_template_payload_root()
     if payload == "" { cli_template_fail("selected compiler payload has no canonical templates") give back false }
-    pilot source = fs::open_dir_ticket(payload + "/templates/v35/" + template_name)
+    pilot source = cli_open_payload_dir(payload + "/templates/v35/" + template_name)
     pilot mut complete = false
     if fs::result_ok(source) {
         pilot parent_name = cli_template_parent(destination)
