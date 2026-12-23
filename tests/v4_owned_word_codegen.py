@@ -58,6 +58,7 @@ EXPECTED = {
     "sum_slots_native.fk": "2\n3\nZoe\nnone\nw1\nerr\n5\n5\n0\nsilent\nok\ndeep\nf1\nar\n3\n",
     "sum_recursive_native.fk": "a!\nb!\nc!\n3\nc!\n1\nleaf\nleaf\nleaf\nleaf\n11\n",
     "clone_values_native.fk": ("hangar\n21\ncaptain\n3\n2\n3\n6\n13\ndock\nok 3\ncdab\nqr\nqr\nbravo\n3\nxyxy\n4\n4\n0\n"),
+    "c_names_native.fk": "<a><bc>\n42\n9\nlocalhost:8080\n9\n",
     "fill_cloneable_native.fk": "122\nclone t1\nclone t1\nt1t1't1'\nclone x1\nclone x1\nx1'x1'\n12\nb1+\n5\ncloned\nclone g1\nclone g1\ng1'\n",
     "when_places_native.fk": ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n"),
     "shared_dyn_native.fk": "ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n",
