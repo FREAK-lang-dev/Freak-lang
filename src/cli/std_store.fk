@@ -316,6 +316,13 @@ task cli_std_fit_problem(manifest: int) -> word {
     pilot mut actual = ""
     if cli_std_version_report {
         actual = cli_payload_marker_value(cli_find_runtime_dir(), "freak_runtime_api")
+        -- Sentinel results from the anchored reader do not establish the
+        -- runtime's API level. In particular, ordinary reads can follow a
+        -- valid marker symlink that report mode deliberately refuses.
+        if actual == "missing" or actual == "unreadable" or actual == "oversized-marker" or actual == "resolution-error" {
+            cli_std_report_inspection_incomplete = true
+            give back "runtime API metadata could not be inspected"
+        }
     } else {
         actual = cli_payload_runtime_api_value(cli_find_runtime_dir())
     }
@@ -574,7 +581,7 @@ task cli_std_resolve() -> bool {
     pilot bundled_dir = cli_find_std_dir()
     pilot bundled = cli_std_read_manifest(bundled_dir, true)
     cli_std_bundled_version = stdm_get(bundled, "std.version")
-    if cli_std_version_report { cli_std_bundled_version_observed = cli_std_manifest_from_file and cli_std_last_error == "" and cli_std_valid_version(cli_std_bundled_version) }
+    if cli_std_version_report { cli_std_bundled_version_observed = cli_std_manifest_from_file and stdm_problem(bundled) == "" }
     if cli_std_bundled_version == "" { cli_std_bundled_version = FREAK_VERSION }
     array_release(bundled)
     cli_std_last_error = ""

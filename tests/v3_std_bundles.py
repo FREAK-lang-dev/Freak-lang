@@ -198,6 +198,11 @@ def check_verbose_selection(h: Harness, work: Path) -> None:
         return h.expect(label, h.run("--version", "--verbose", cwd=project, extra=extra),
                         0, "V3.5 internal formats:", "Hangar lock schema: 2", *needles)
     healthy = report("verbose selected signed bundle", "Resolved stdlib bundle: 0.16.1 (selected)")
+    def incomplete(label: str) -> None:
+        text = report(label, "Resolved stdlib bundle: unavailable (metadata inspection incomplete)")
+        assert "Stdlib selection: fallback" not in text, text
+        assert "Resolved stdlib bundle: 0.16." not in text, text
+
     store = h.config / "std" / "store" / "0.16.1"
     for path in (h.config / "std" / "selected", store / "std.toml",
                  store / ".verified", store / "std.toml.sig", runtime / "freak_runtime_api"):
@@ -205,8 +210,7 @@ def check_verbose_selection(h: Harness, work: Path) -> None:
         path.unlink()
         try:
             path.mkdir()
-            report(f"verbose directory {path.name}", "Resolved stdlib bundle: 0.16.0 (bundled)",
-                   "Stdlib selection: fallback")
+            incomplete(f"verbose directory {path.name}")
             path.rmdir()
             path.write_bytes(b"\xff")
             report(f"verbose non-UTF-8 {path.name}", "Resolved stdlib bundle: 0.16.0 (bundled)",
@@ -218,7 +222,36 @@ def check_verbose_selection(h: Harness, work: Path) -> None:
     pin = project / "std.lock"
     pin.write_text('version = "0.16.1"\n', encoding="utf-8")
     report("verbose valid pin", "Resolved stdlib bundle: 0.16.1 (pinned)")
+    if os.name != "nt":
+        marker = runtime / "freak_runtime_api"
+        target = runtime / "actual-runtime-api"
+        marker.rename(target)
+        marker.symlink_to(target.name)
+        try:
+            h.expect("ordinary resolver follows symlink runtime marker", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "pinned"')
+            incomplete("verbose pinned symlink runtime marker")
+            pin.unlink()
+            h.expect("ordinary selected resolver follows symlink runtime marker", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "selected"')
+            incomplete("verbose selected symlink runtime marker")
+        finally:
+            marker.unlink()
+            target.rename(marker)
+            pin.write_text('version = "0.16.1"\n', encoding="utf-8")
     pin.unlink()
+    if os.name != "nt":
+        selected = h.config / "std" / "selected"
+        target = selected.with_name("actual-selected")
+        selected.rename(target)
+        selected.symlink_to(target.name)
+        try:
+            h.expect("ordinary resolver follows selected symlink", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "selected"')
+            incomplete("verbose selected symlink")
+        finally:
+            selected.unlink()
+            target.rename(selected)
     if os.name != "nt":
         target = project / "actual-std-pin"
         target.write_text('version = "0.16.1"\n', encoding="utf-8")
