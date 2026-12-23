@@ -355,6 +355,44 @@ task v4_expand_extern_abi_option_value_is_string(expansion_id: int, node_id: int
     give back v4_parse_extern_abi_option_value_is_string(v4_expand_parse_tree_id(expansion_id), node_id, option_id)
 }
 
+task v4_expand_extern_member_start_token(expansion_id: int, node_id: int, member_id: int) -> int {
+    give back v4_parse_extern_member_start_token(v4_expand_parse_tree_id(expansion_id), node_id, member_id)
+}
+
+task v4_expand_extern_member_end_token(expansion_id: int, node_id: int, member_id: int) -> int {
+    give back v4_parse_extern_member_end_token(v4_expand_parse_tree_id(expansion_id), node_id, member_id)
+}
+
+task v4_expand_closure_close_pipe(stream_id: int, open_token: int, end_token: int) -> int {
+    give back v4_parse_closure_close_pipe(stream_id, open_token, end_token)
+}
+
+-- Tree identity for the stages past HIR. These read no syntax and initialise
+-- nothing: a cold or absent parent answers for itself.
+task v4_expand_parents_ready() -> bool {
+    give back v4_parse_ready != 0 and v4_lex_ready != 0
+}
+
+task v4_expand_parent_tree_in_range(tree_id: int) -> bool {
+    give back tree_id >= 0 and tree_id < array_len(v4_parse_tree_files)
+}
+
+task v4_expand_parent_tree_exists(tree_id: int) -> bool {
+    give back v4_parse_tree_exists(tree_id)
+}
+
+task v4_expand_parent_tree_file(tree_id: int) -> int {
+    give back v4_parse_file_id(tree_id)
+}
+
+task v4_expand_parent_tree_revision(tree_id: int) -> int {
+    give back v4_parse_tree_revision(tree_id)
+}
+
+task v4_expand_parent_tree_stream(tree_id: int) -> int {
+    give back v4_parse_stream_id(tree_id)
+}
+
 task v4_expand_snapshot_escape(value: word) -> word {
     give back v4_parse_snapshot_escape(value)
 }
