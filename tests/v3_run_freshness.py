@@ -726,7 +726,8 @@ def main() -> int:
                 "--c",
                 percent_env,
             )
-            assert_run(code, output, "COMMANDS", cache_hit=False)
+            # The mock driver links a copy of freak, so running it shows the front screen.
+            assert_run(code, output, "Every command there is", cache_hit=False)
             assert not windows_path_sentinel.exists(), (
                 "source path expanded an environment variable into shell syntax"
             )
