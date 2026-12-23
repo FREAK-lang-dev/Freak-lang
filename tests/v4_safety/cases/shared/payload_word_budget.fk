@@ -2,7 +2,7 @@
 -- 256 words, as an ordinary aggregate can.
 -- bible: 4.4
 -- expect: reject codegen
--- error: native Shared payloads owning more than 256 words are not yet supported: Shared<[word;65536]>
+-- error: native Shared payloads owning more than 1024 words are not yet supported: Shared<[word;65536]>
 
 use std::mem::{Shared, Weak}
 

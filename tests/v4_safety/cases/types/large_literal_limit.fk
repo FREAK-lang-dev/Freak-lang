@@ -1,0 +1,9 @@
+-- A non-zero fill inserts its slots one by one, so its size is bounded; a
+-- List holds any number.
+-- expect: reject codegen
+-- error: native array literals with more than 4096 slots are not yet supported (except zero fills): [int;5000]
+
+task main() -> int {
+    pilot xs: [int; 5000] = [1; 5000]
+    give back xs[0]
+}

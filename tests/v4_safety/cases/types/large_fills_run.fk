@@ -1,0 +1,24 @@
+-- Fills past 256 slots: copies, and words cloned into every slot and
+-- dropped once.
+-- bible: 1.15
+-- expect: run
+-- exit: 7
+
+shape Big { ws: [word; 300], n: int }
+task mk(k: int) -> Big { give back Big { ws: ["a" + word_from_int(k); 300], n: k } }
+task main() -> int {
+    pilot mut xs: [word; 300] = ["x" + "y"; 300]
+    xs[299] = "end" + "!"
+    say xs[299]
+    pilot b = mk(4)
+    say b.ws[7]
+    pilot ls = [mk(1), mk(2)]
+    say ls[1].ws[299]
+    pilot m = some(mk(9))
+    say mk(3).ws[1]
+    pilot mut ones: [int; 1000] = [1; 1000]
+    ones[3] = 5
+    pilot mut sum = 0
+    for each x in ones { sum += x }
+    give back sum - 997
+}
