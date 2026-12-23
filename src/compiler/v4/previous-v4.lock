@@ -1,0 +1,16 @@
+FREAK-V4-PREVIOUS-LOCK-1
+# The published FREAK release whose V4 compiler builds the current V4 crates
+# (tools/previous_v4.py). Each line pins one release archive by SHA-256, so a
+# replaced or damaged download is refused before anything in it runs.
+#
+# Move it to a new release once that release is published: take the archive
+# hashes from the release's SHA256SUMS and run
+# `python3 src/compiler/v4/tools/self_host.py --previous`. Crates may only use
+# what this release's V4 accepts, so a new V4 feature can be used in the
+# crates after the first release that has it is pinned here.
+release v0.16.1
+url https://github.com/FREAK-lang-dev/Freak-lang/releases/download/{release}/{asset}
+asset x86_64-unknown-linux-gnu freak-linux-x64.tar.gz 447bc0cc8912eae19df1e1931e436367a886a8bfc915f1715464b305e3dc932d
+asset aarch64-unknown-linux-gnu freak-linux-arm64.tar.gz 880e8975696aad9bd9f267291d49db9a34962fff7393e190c4c9809ac8be820d
+asset aarch64-apple-darwin freak-macos-arm64.tar.gz 72a080c2599c48692005523505d578d9b4b378cf890d9d19a17f44ba9433eea5
+asset x86_64-w64-windows-gnu freak-windows-x64.zip cfd4e6f52afb2c5ebb647ae8a4c646d5e1758d8a7e4bb525784a60b3e0c0b4f0
