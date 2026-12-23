@@ -3204,7 +3204,7 @@ alternative     -- special mode. enables ALL anime features. full causality.
 | `freak` (main screen), `freak help` (every command), `freak version`, `freak init`, `freak flex` | ✅ Implemented |
 | `freak doctor`, `freak doctor --fix`, `freak doctor --json` | ✅ Implemented — validates standard C headers plus native link/execution (not only `clang --version`), optional LLD, the complete runtime/UI + 11-module stdlib payload, and a full FREAK compile-link-execute probe; required failures return nonzero. `--fix` repairs the distribution as one staged unit. |
 | `freak upgrade` | ✅ Implemented — current clients delegate to the tagged staged installer, with recoverable POSIX transaction state and a durable, hash-verified deferred Windows binary transaction. Immutable v0.14.0 POSIX clients require a standalone-binary hop followed by a second upgrade; immutable Windows clients must bootstrap once through `install.ps1`. |
-| `hangar <cmd>` (its own command; `freak hangar` was removed after 0.16.1) | ✅ Implemented |
+| `hangar <cmd>` (its own command; the old `freak hangar <cmd>` runs it too, with a note on stderr) | ✅ Implemented |
 | `freak audit-science`, `freak audit-trust`, `freak audit-miracles`, `freak foreshadow-audit` | ✅ Implemented (native CLI shells out to Python; native FREAK port is V4) |
 | `freak audit-conformance` | ✅ Implemented (verifies §0.2 status table against the code) |
 | `--llvm`, `--c`, `--opt=0..3`, `--target=TRIPLE`, `--strict-borrow` | ✅ Implemented |
