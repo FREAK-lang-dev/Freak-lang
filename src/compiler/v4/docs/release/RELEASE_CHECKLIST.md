@@ -435,7 +435,7 @@ the consumer use them, add a guard, remove one allowlist entry.
 - [x] **S** Remove the stray `v4_lex_is_digit` call in codegen; codegen now may not reference lexer, parser, token-kind, expansion, HIR or Resolve helpers (`CRATE_BOUNDARY_FORBIDDEN`)
 - [x] **M** Editor token-at-cursor helpers moved to semantic owners: `freak_hir` answers what the cursor is on (`v4_hir_cursor_*`), what a literal or call is written as, and which doc comment sits above a line; the editor keeps only the lexer's text cache and query key (`EDITOR_LEXER_ENTRY_POINTS`)
 - [x] **S** Finish: lexer and parser families are empty in both allowlists, and so are token kinds and expansion
-- [ ] **L** Store body source facts in HIR: expression, statement, pattern and place facts, plus the extern ABI and attribute facts, become HIR rows with snapshot records, and MIR Build stops holding source positions. Split out of the rows above, whose facts are worked out on demand. No program behaves differently without it. Open question for TeRiRi: whether it gates Replaces V3
+- [ ] **L** Store body source facts in HIR: expression, statement, pattern and place facts, plus the extern ABI and attribute facts, become HIR rows with snapshot records, and MIR Build stops holding source positions. Split out of the rows above, whose facts are worked out on demand. No program behaves differently without it. Does not gate Replaces V3: it comes after the switch (TeRiRi, 2026-12-23)
 
 ### A2: no type text past TY (roadmap M2, split plan phases D and E)
 
