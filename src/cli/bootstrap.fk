@@ -612,6 +612,11 @@ task cli_bootstrap_git_candidate(directory: word) -> word {
     pilot mut executable = ""
     if fs::result_ok(resolved) and cli_output_path_absolute(fs::result_word(resolved)) {
         executable = fs::result_word(resolved)
+        -- Git finds its system configuration beside its own executable and
+        -- cannot when that path starts with \\?\: every query then exits 128.
+        -- Longer paths (260 is Win32 MAX_PATH) start only in that form.
+        pilot plain = cli_lp_strip_verbatim(executable)
+        if plain.byte_length() < 260 { executable = plain }
     }
     fs::result_release(resolved)
     give back executable
@@ -620,7 +625,7 @@ task cli_bootstrap_git_candidate(directory: word) -> word {
 task cli_bootstrap_git_executable() -> word {
     if not freak_process_platform_is_windows() { give back "git" }
     -- CreateProcessW receives an explicit application name and does not search PATH.
-    -- Select a native executable without a shell, retaining its canonical prefix.
+    -- Select a native executable without a shell.
     pilot path = process::env("PATH")
     -- char_at and substring use byte offsets; word.length counts UTF-8 characters.
     pilot bytes: ByteBuffer = ByteBuffer::with_capacity(path.length())
