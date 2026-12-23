@@ -89,7 +89,17 @@ def code(part: str) -> list[str]:
     named by what it holds, not by its number, so two references that trade
     places are a difference. Bodies can refer to each other in cycles, so the
     names are refined from the text without names until no more symbols split."""
-    entities = [entity for entity in units.parse_module(part) if entity.kind in ("define", "global")]
+    parsed = units.parse_module(part)
+    entities = [entity for entity in parsed if entity.kind in ("define", "global")]
+    # Named types are spelled out, so neither their numbers nor a change of
+    # their fields can hide behind the renumbering of locals. An LLVM struct
+    # cannot contain itself by value, so this ends.
+    types = dict(line.text.split(" = type ", 1) for line in parsed if line.kind == "type")
+
+    def spelled(match: re.Match) -> str:
+        name = match.group(0)
+        return LOCAL.sub(spelled, types[name]) if name in types else name
+
     private = {entity.name for entity in entities if is_private(entity)}
     texts = {}
     for entity in entities:
@@ -97,10 +107,12 @@ def code(part: str) -> list[str]:
 
         def local(match: re.Match) -> str:
             name = match.group(0)
+            if name in types:
+                return spelled(match)
             key = name if name.startswith("%") else "%" + name
             return locals_seen.setdefault(key, f"%{len(locals_seen)}")
 
-        text = entity.text if entity.kind == "global" else LOCAL.sub(local, entity.text)
+        text = LOCAL.sub(spelled, entity.text) if entity.kind == "global" else LOCAL.sub(local, entity.text)
         texts[entity.name] = METADATA_NUMBER.sub("!", text)
     labels = {name: "private" for name in private}
     split = 0
@@ -137,9 +149,11 @@ def check_program(compiler: Path, source: Path, mode: str) -> tuple[int, int]:
     compared = 0
     sets = skipped_sets(modules)
     for skipped in sets:
-        extra = [f"reuse={module.path}" for module in modules if module.index in skipped] + [f"facts={facts}"]
+        extra = [f"reuse={module.spelling}" for module in modules if module.index in skipped] + [f"facts={facts}"]
         report, text = compile_units(compiler, source, mode, extra)
         _, new_edges, new_bodies = units.parse_units(report)
+        reported = {int(module) for module in units.UNIT_SKIPPED.findall(report)}
+        assert reported == skipped, f"{source.name}: asked to skip {skipped}, skipped {reported}"
         assert new_edges == edges, f"{source.name}: skipping {skipped} changed the module graph"
         assert units.UNIT_FACTS.search(report).group(1) == facts, f"{source.name}: facts were lost"
         part = units.Splitter(text, new_bodies, modules[0].index)
@@ -171,6 +185,12 @@ def check_comparison() -> None:
         "ptr @.str.0", "ptr @.str.2")
     assert code(moved) == code(text), "renumbered names were taken for a difference"
     assert code(swapped) != code(text), "two swapped constants were not noticed"
+    typed = ("%A = type { i64, i64 }\n%B = type { [4 x i64], i64 }\ndefine void @field(ptr %p) {\n"
+             "  %f = getelementptr %A, ptr %p, i32 0, i32 1\n  ret void\n}\n")
+    renamed = typed.replace("%A", "%C").replace("%B", "%A").replace("%C", "%B")
+    assert code(renamed) == code(typed), "renamed types were taken for a difference"
+    assert code(typed.replace("getelementptr %A", "getelementptr %B")) != code(typed), "another type was not noticed"
+    assert code(typed.replace("%A = type { i64,", "%A = type { i8,")) != code(typed), "a changed field was not noticed"
 
 
 def check(compiler: Path) -> str:
