@@ -1,8 +1,10 @@
--- Popping an empty list panics like reading past its end; the length
+-- Popping an empty list panics and names the list; the length
 -- stays 0 and nothing is moved out.
 -- bible: 7.4
 -- expect: panic
--- panic: index -1 out of bounds (len 0)
+-- panic: pop from an empty list
+-- panic: list_pop_empty_panics.fk:13:20
+-- panic: = List: names
 
 task main() -> int {
     pilot mut names: List<word> = ["only"]
