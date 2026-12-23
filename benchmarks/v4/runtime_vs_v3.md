@@ -113,6 +113,6 @@ V3.5-recorded `.expected` output. The gate has no timing threshold.
 # V3.5 CLI: the ci.yml "Build full CLI" steps, with the V3.5 compiler from
 # src/compiler/v4/tools/v35_seed.py (build/v4_smoke/v35_seed/v3/freakc_v35)
 python -B -u benchmarks/v4/runtime_vs_v3.py --freak build/freak \
-    --json /tmp/runtime_vs_v3.json
+    --samples 15 --json /tmp/runtime_vs_v3.json
 python -B -u benchmarks/v4/runtime_vs_v3.py --freak build/freak --check
 ```
