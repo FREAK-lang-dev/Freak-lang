@@ -65,6 +65,8 @@ EXPECTED = {
     "sum_payloads_native.fk": ("s3\nnone\ns7\nn2\nbad -4\n4\nhi!\n2\nef\ns1\n-\ns2\ns4\n0\np1\nbad0\nb2\nfive!\ngone\nseven\n"),
     "sum_slots_native.fk": "2\n3\nZoe\nnone\nw1\nerr\n5\n5\n0\nsilent\nok\ndeep\nf1\nar\n3\n",
     "sum_recursive_native.fk": "a!\nb!\nc!\n3\nc!\n1\nleaf\nleaf\nleaf\nleaf\n11\n",
+    "closures_owned_native.fk": ("w1w2\n1\nxy\n7\n2\n2\n2\n2\nw1\nw9\n2\nw4!\n2\n4\nzero!\nw7abc\n2\nend\nabw1w2\n2\nw2?\n3\nw4\nnewer\n"
+                                "w4w3\nw5\n5\nw56\n6\ntw0w1w2\n14\nw9w8\n6\n5\n"),
     "clone_values_native.fk": ("hangar\n21\ncaptain\n3\n2\n3\n6\n13\ndock\nok 3\ncdab\nqr\nqr\nbravo\n3\nxyxy\n4\n4\n0\n"),
     "c_names_native.fk": "<a><bc>\n42\n9\nlocalhost:8080\n9\n",
     "fill_cloneable_native.fk": "122\nclone t1\nclone t1\nt1t1't1'\nclone x1\nclone x1\nx1'x1'\n12\nb1+\n5\ncloned\nclone g1\nclone g1\ng1'\n",
