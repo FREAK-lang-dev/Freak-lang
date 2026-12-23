@@ -1,0 +1,193 @@
+-- Closures that own what `move` takes, and `mut` closures over owned values.
+-- A move environment starts with its drop entry: calling the closure gives
+-- the values to the body, a closure nobody calls releases them itself.
+use std::mem::Shared
+shape Tag { n: word, k: int }
+doctrine Speak { task speak(lend self) -> word }
+impl Speak for Tag { task speak(lend self) -> word { give back self.n + "!" } }
+task label(k: int) -> word { give back "w" + word_from_int(k) }
+task hold<T>(a: T) -> T {
+    pilot take = move |_| => a
+    give back take()
+}
+task drop_it<T>(a: T) -> int {
+    pilot take = move |_| => a
+    give back 1
+}
+task maybe_call(flag: bool) -> int {
+    pilot w = label(1)
+    pilot f = move |x: word| => w + x
+    if flag {
+        say f(label(2))
+        give back 1
+    }
+    give back 0
+}
+task div(a: int, b: int) -> result<int, word> {
+    if b == 0 { give back err("zero" + "!") }
+    give back ok(a / b)
+}
+task nested() -> word {
+    pilot a = label(1)
+    pilot xs = [label(2), label(3)]
+    pilot outer = move |flag: bool| {
+        if not flag { give back a }
+        pilot t = label(4)
+        pilot inner = move |k: int| => t + xs[k]
+        give back inner(1)
+    }
+    give back outer(true)
+}
+task branch(flag: bool) -> int {
+    pilot a = Tag { n: label(5), k: 5 }
+    if flag {
+        pilot f = move |_| => a.n
+        say f()
+    } else {
+        say a.k
+    }
+    give back 0
+}
+task early(start: int) -> int {
+    pilot n = start
+    repeat until n > 10 {
+        pilot w = label(n)
+        pilot f = move |x: int| => w + word_from_int(x)
+        n += 1
+        if n == 3 { continue }
+        if n == 6 {
+            say f(n)
+            break
+        }
+    }
+    give back n
+}
+task counter() -> int {
+    pilot total = "t"
+    pilot bump = mut |w: word| {
+        total = total + w
+        give back total.length()
+    }
+    pilot last = 0
+    for each i in 0..3 { last = bump(label(i)) }
+    pilot shown = bump("")
+    say total
+    give back last + shown
+}
+task tup() -> word {
+    pilot t = (label(8), [label(9)])
+    pilot f = move |_| => t.1[0] + t.0
+    give back f()
+}
+task moves() -> int {
+    say maybe_call(true) + maybe_call(false) * 10
+    say hold("x" + "y")
+    say hold(7)
+    say drop_it("x" + "y") + drop_it(["a" + "b"])
+    repeat 3 times {
+        pilot w = label(5)
+        pilot f = move |_| => w.length()
+        say f()
+    }
+    for each i in 0..3 {
+        pilot w = label(i)
+        pilot f = move |_| => w
+        if i == 1 { say f() }
+    }
+    pilot inner_w = label(9)
+    pilot inner = move |_| => inner_w
+    pilot outer = move |x: int| {
+        if x > 0 { give back inner() }
+        give back "no"
+    }
+    say outer(1)
+    pilot b1 = label(10)
+    pilot c1 = move |_| => b1
+    pilot c2 = move |_| => c1()
+    pilot sh = Shared::new(Tag { n: label(3), k: 2 })
+    pilot sh2 = sh.clone()
+    pilot sf = move |_| {
+        pilot v = sh2.borrow()
+        give back v.k
+    }
+    say sf()
+    pilot sh3 = sh.clone()
+    pilot sg = move |_| {
+        pilot v = sh3.borrow()
+        give back v.k
+    }
+    pilot d: dyn Speak = Tag { n: label(4), k: 1 }
+    pilot df = move |_| => d.speak()
+    say df()
+    pilot d2: dyn Speak = Tag { n: label(4), k: 1 }
+    pilot dg = move |_| => d2.speak()
+    pilot m: Map<word, word> = {"k": label(6)}
+    pilot mf = move |k: word| => m[k].length()
+    say mf("k")
+    pilot safe = |a: int, b: int| {
+        if a > 100 { give back div(a, 1) }
+        give back div(a, b)
+    }
+    check result safe(8, 2) { ok(v) -> { say v } err(e) -> { say e } }
+    check result safe(8, 0) { ok(v) -> { say v } err(e) -> { say e } }
+    pilot join = |xs: List<word>, s: Tag| {
+        pilot out = s.n
+        for each x in xs { out = out + x }
+        give back Tag { n: out, k: xs.length() }
+    }
+    pilot r = join(["a" + "b", "c"], Tag { n: label(7), k: 0 })
+    say r.n
+    say r.k
+    join(["q" + "r"], Tag { n: "z" + "z", k: 0 })
+    pilot opt: maybe<word> = some(label(8))
+    pilot look = move |_| {
+        check opt { got v -> { give back v.length() } nobody -> { give back 0 } }
+    }
+    say "end"
+    give back 0
+}
+
+task mutates() -> int {
+    pilot log = "a" + "b"
+    pilot xs: List<word> = []
+    pilot s = Tag { n: "s" + "t", k: 0 }
+    pilot m: maybe<word> = nobody
+    pilot add = mut |k: int| {
+        log = log + label(k)
+        xs.push(label(k))
+        s.n = label(k) + "?"
+        s.k += k
+        m = some(label(k * 2))
+    }
+    add(1)
+    add(2)
+    say log
+    say xs.length()
+    say s.n
+    say s.k
+    say m or else "none"
+    pilot swap = mut |v: Tag| { s = v }
+    swap(Tag { n: "new" + "er", k: 9 })
+    say s.n
+    give back 0
+}
+
+task main() -> int {
+    moves()
+    mutates()
+    say nested()
+    branch(true)
+    branch(false)
+    say early(1)
+    say counter()
+    say tup()
+    pilot total = 0
+    pilot step = mut |w: int| {
+        total += w
+        give back total
+    }
+    pilot one = step(1)
+    say one + step(4)
+    say total
+    give back 0
+}
