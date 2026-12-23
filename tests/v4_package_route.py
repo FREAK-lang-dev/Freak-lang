@@ -260,12 +260,15 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     hangar.parent.mkdir()
     shutil.copy2(cli, hangar)
 
-    def freak(*args: str, cwd: Path, expect: int = 0, env: dict[str, str] = env, tool: Path = cli) -> str:
+    def freak(*args: str, cwd: Path, expect: int = 0, env: dict[str, str] = env, tool: Path = cli,
+              stdout_only: bool = False) -> str:
+        """The command's output, checked for its exit status. stdout_only is for
+        comparing it whole: on macOS Clang warns on stderr about the target."""
         result = subprocess.run([str(tool), *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=900)
         output = ANSI.sub("", (result.stdout + result.stderr).decode("utf-8", "replace"))
         assert result.returncode == expect, (args, result.returncode, output[-4000:])
-        return output
+        return ANSI.sub("", result.stdout.decode("utf-8", "replace")) if stdout_only else output
 
     def program(path: Path) -> str:
         ran = subprocess.run([str(path)], capture_output=True, timeout=60)
@@ -323,10 +326,10 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
         freak("build", "src/main.fk", "--v4", *flags, "-o", "fleet" + flags[0], cwd=v4, env=offline)
         assert program(v4 / ("fleet" + flags[0])) == EXPECTED, flags
     # From src/, "main.fk" is still the declared src/main.fk.
-    output = freak("run", "main.fk", "--v4", cwd=v4 / "src", env=offline)
+    output = freak("run", "main.fk", "--v4", cwd=v4 / "src", env=offline, stdout_only=True)
     assert output == EXPECTED, output
     # A second project outside the first: the walk starts at the source.
-    output = freak("check", str(v4 / "src/main.fk"), "--v4", cwd=work, env=offline)
+    output = freak("check", str(v4 / "src/main.fk"), "--v4", cwd=work, env=offline, stdout_only=True)
     assert output == f"FREAK V4 preview: checked {v4 / 'src/main.fk'}\n", output
     # Through a link the source is still the declared one, spelled whole.
     (work / "linked-src").symlink_to(v4 / "src", target_is_directory=True)
