@@ -24,7 +24,7 @@ task v4_panic_loan_run() -> void {
     if mode == "17" { body = "pilot n = 1\npilot n = panic(\"duplicate\")"; named = "duplicate local declaration" }
     if mode == "18" { helpers = "task bad(ptr: *int) -> int " + chr(123) + " panic(\"first\")\ngive back *ptr\n" + chr(125) + "\n"; body = "give back 0"; named = "raw-pointer deref needs trust me block" }
     if mode == "19" { helpers = "task bad(ptr: *mut int) -> int " + chr(123) + " repeat panic(\"n\") times " + chr(123) + " trust me \"junior\" on my honor as .cadet " + chr(123) + " *ptr = 1 " + chr(125) + " " + chr(125) + "\n" + chr(125) + "\n"; body = "give back 0"; named = "trust me honor level too low" }
-    if mode == "20" { body = "pilot message = \"owned\"\ngive back message + panic(message)"; named = "borrowed argument across control flow is not yet supported" }
+    if mode == "20" { body = "pilot message = \"owned\"\ngive back message + panic(message)" }
     if mode == "21" { helpers = "task stop() -> never " + chr(123) + " panic(\"callback\") " + chr(125) + "\n"; body = "pilot callback = stop; callback()"; named = "unsupported native never call contract" }
     if mode == "22" { body = "pilot n: int = panic(\"binding\")\npilot n: int = 1"; named = "duplicate local declaration" }
     if mode == "23" { body = "pilot mut n: int = panic(\"binding\")\nn = true"; named = "assignment type mismatch" }
