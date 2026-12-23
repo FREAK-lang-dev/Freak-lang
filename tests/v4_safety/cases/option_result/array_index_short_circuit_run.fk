@@ -1,6 +1,7 @@
--- An `or` inside a fixed-array index operand is refused like the list form.
--- expect: reject mir
--- error: control flow inside an index operand is not yet supported
+-- An `or` inside a fixed-array index operand of a store skips its right
+-- side like anywhere else, and the store lands in the picked slot.
+-- expect: run
+-- exit: 5
 
 task probe() -> bool {
     say "probe ran"
