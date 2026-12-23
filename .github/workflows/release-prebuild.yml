@@ -1,0 +1,89 @@
+name: Release prebuild
+
+# Builds, packages and gates every file of a stable release before its tag
+# exists, and publishes nothing. When the tag is pushed on the same commit,
+# release.yml publishes these files instead of building again.
+#
+# Starts by itself when the release PR lands, because that changes VERSION.
+# Start it by hand for a release commit that is not on main, or to try again.
+# The process is in docs/releasing.md.
+on:
+  push:
+    branches: [main]
+    paths: ["VERSION"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-prebuild-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Require an unreleased version with release notes
+        id: version
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          python -u tools/release_version.py check --tag "v$version"
+          test -s "docs/releases/v$version.md"
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "::error::v$version is already tagged; there is nothing to build ahead of time"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  editors:
+    needs: version
+    uses: ./.github/workflows/editor-packages.yml
+    with:
+      source_ref: ${{ github.sha }}
+
+  build:
+    needs: version
+    uses: ./.github/workflows/release-build.yml
+    with:
+      source_commit: ${{ github.sha }}
+      # The identity release.yml stamps, so these are the release's own files.
+      build_id: release-v${{ needs.version.outputs.version }}
+      version: ${{ needs.version.outputs.version }}
+
+  # Everything release.yml does to the files before it uploads them.
+  check:
+    name: Rehearse publishing
+    needs: [version, build, editors]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts/
+      - name: Collect finalized archives and generate checksums
+        run: bash repo/packaging/collect_release_assets.sh artifacts
+      - name: Update packaging checksums
+        run: bash repo/packaging/stamp_package_manifests.sh "$VERSION" repo artifacts
+      - name: Require every release asset
+        run: python3 -B -u repo/tools/release_prebuild.py assets --version "$VERSION" --artifacts artifacts
+      - name: Summarize
+        run: |
+          {
+            echo "v$VERSION is built from $GITHUB_SHA. Tag exactly that commit to publish these files."
+            echo '```'
+            grep -v '  raw/' artifacts/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

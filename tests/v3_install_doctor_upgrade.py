@@ -210,6 +210,7 @@ def check_static_contracts(repo: Path) -> None:
             ".github/workflows/release.yml",
             ".github/workflows/release-build.yml",
             "packaging/collect_release_assets.sh",
+            "packaging/stamp_package_manifests.sh",
         )
     )
     ci_text = (repo / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -343,13 +344,13 @@ def check_static_contracts(repo: Path) -> None:
     assert 'read -r source destination || [[ -n "$source$destination" ]]' in release_text
     assert "freakc_v3_stage2" in ci_text
     assert "tests/v3_fixed_point.py" in ci_text
-    # Both publishing workflows build and checksum through the shared pieces.
-    for name in ("release.yml", "dev-release.yml"):
+    # Every release workflow builds and checksums through the shared pieces.
+    for name in ("release.yml", "release-prebuild.yml", "dev-release.yml"):
         caller = (repo / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert "uses: ./.github/workflows/release-build.yml" in caller, name
         assert "bash repo/packaging/collect_release_assets.sh artifacts" in caller, name
-    assert "artifacts/package-manager/freak.rb" in release_text
-    assert 'cp "$WINGET_DIR"/*.yaml artifacts/package-manager/winget/' in release_text
+    assert "$artifacts/package-manager/freak.rb" in release_text
+    assert 'cp "$WINGET_DIR"/*.yaml "$artifacts/package-manager/winget/"' in release_text
     assert "required WinGet manifest missing" in release_text
     assert "unresolved WinGet placeholder" in release_text
     assert "dist/freak/runtime/freak_runtime.o" not in release_text

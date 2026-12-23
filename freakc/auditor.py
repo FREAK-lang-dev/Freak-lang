@@ -2138,7 +2138,11 @@ def audit_conformance(paths: List[Path]) -> int:
         ),
         "release publishing": (
             repo / ".github" / "workflows" / "release.yml",
-            ("release-build.yml", "required WinGet manifest missing"),
+            ("release-build.yml", "packaging/stamp_package_manifests.sh"),
+        ),
+        "release package manifests": (
+            repo / "packaging" / "stamp_package_manifests.sh",
+            ("required WinGet manifest missing",),
         ),
     }
     for label, (source_path, needles) in freshness_sources.items():
@@ -2656,8 +2660,12 @@ def audit_conformance(paths: List[Path]) -> int:
             (
                 "release-build.yml",
                 "packaging/collect_release_assets.sh",
-                '$2 == "freak-macos-arm64.tar.gz"',
+                "packaging/stamp_package_manifests.sh",
             ),
+        ),
+        "release package manifests": (
+            repo / "packaging" / "stamp_package_manifests.sh",
+            ('$2 == "freak-macos-arm64.tar.gz"',),
         ),
         "release checksums": (
             repo / "packaging" / "collect_release_assets.sh",
