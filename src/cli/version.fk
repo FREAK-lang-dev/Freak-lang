@@ -298,7 +298,7 @@ task cli_show_version_verbose() -> void {
     cli_std_search_cwd = true
     cli_std_version_report = true
     pilot resolved = cli_std_resolve()
-    if cli_std_report_inspection_incomplete {
+    if cli_std_report_inspection_incomplete or (resolved and cli_std_active_dir == std_dir and cli_std_report_bundled_inspection_incomplete) {
         -- The resolver may return true with its bundled fallback even when
         -- report-only inspection cannot establish what an ordinary build uses.
         say "  Resolved stdlib bundle: unavailable (metadata inspection incomplete); see freak doctor --json"
