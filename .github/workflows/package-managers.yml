@@ -1,0 +1,186 @@
+name: Package managers
+
+# Installs FREAK the way Homebrew, Scoop and WinGet users do, from the public
+# release archives, then builds and runs a program with each compiler. A
+# change to a manifest is tried on the newest release before it lands, and
+# every release's own manifests are tried once they are published.
+on:
+  pull_request:
+    paths:
+      - "packaging/homebrew/**"
+      - "packaging/scoop/**"
+      - "packaging/winget/**"
+      - ".github/workflows/package-managers.yml"
+      - ".github/workflows/release.yml"
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to install (default: the newest release)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-managers-${{ github.event_name }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  manifests:
+    name: Collect manifests
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Pick the release
+        run: |
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name); fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+      # The checkout's manifests, filled in by the release workflow's own step
+      # with the published checksums.
+      - name: Fill in this change's manifests
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p artifacts
+          gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir artifacts
+          python3 - <<'PY'
+          import pathlib
+          import yaml
+
+          workflow = yaml.safe_load(pathlib.Path("repo/.github/workflows/release.yml").read_text(encoding="utf-8"))
+          steps = [step for step in workflow["jobs"]["publish"]["steps"] if step.get("name") == "Update packaging checksums"]
+          assert len(steps) == 1, "release.yml has no 'Update packaging checksums' step"
+          pathlib.Path("fill.sh").write_text(steps[0]["run"], encoding="utf-8")
+          PY
+          bash -e fill.sh
+      - name: Download the release's manifests
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p artifacts/package-manager/winget
+          gh release download "$RELEASE_TAG" --pattern freak.rb --pattern freak.json --dir artifacts/package-manager
+          gh release download "$RELEASE_TAG" --pattern 'FREAK.freak*.yaml' --dir artifacts/package-manager/winget
+      - name: Write the test programs
+        run: |
+          mkdir -p artifacts/package-manager/programs
+          printf 'task main() {\n    say "hello from V3.5"\n}\n' > artifacts/package-manager/programs/hello.fk
+          printf 'task main() -> int {\n    say "hello from V4"\n    give back 0\n}\n' > artifacts/package-manager/programs/hello_v4.fk
+          if grep -rn PLACEHOLDER artifacts/package-manager; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-manager
+          path: artifacts/package-manager
+          if-no-files-found: error
+
+  homebrew:
+    name: Homebrew (${{ matrix.os }})
+    needs: manifests
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manager
+          path: package-manager
+      - name: Put Homebrew on PATH (Linux)
+        if: runner.os == 'Linux'
+        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+      # Homebrew installs formulae from a tap only.
+      - name: Install from a local tap
+        run: |
+          brew tap-new --no-git freak-ci/local
+          mkdir -p "$(brew --repository freak-ci/local)/Formula"
+          cp package-manager/freak.rb "$(brew --repository freak-ci/local)/Formula/freak.rb"
+          brew install --verbose freak-ci/local/freak
+      - name: Run the formula's test
+        run: brew test --verbose freak-ci/local/freak
+      - name: Uninstall
+        run: |
+          brew uninstall freak-ci/local/freak
+          if command -v freak; then exit 1; fi
+
+  windows:
+    name: ${{ matrix.manager }}
+    needs: manifests
+    strategy:
+      fail-fast: false
+      matrix:
+        manager: [Scoop, WinGet]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manager
+          path: package-manager
+      # Scoop reports a failed install without a failing exit code; the build
+      # step below runs what it installed.
+      - name: Install with Scoop
+        if: matrix.manager == 'Scoop'
+        run: |
+          Invoke-RestMethod https://get.scoop.sh -OutFile install-scoop.ps1
+          ./install-scoop.ps1 -RunAsAdmin
+          $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
+          scoop install "$PWD\package-manager\freak.json"
+      - name: Install with WinGet
+        if: matrix.manager == 'WinGet'
+        run: |
+          winget --version
+          winget validate --manifest package-manager\winget --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget validate failed with $LASTEXITCODE" }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest package-manager\winget --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install failed with $LASTEXITCODE" }
+      # Only what the package manager set for the user: a new terminal has no
+      # more than this, and the runner's own Clang must not stand in.
+      - name: Build and run with both compilers
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          $freakHome = [Environment]::GetEnvironmentVariable("FREAK_HOME", "User")
+          if ($freakHome) { $env:FREAK_HOME = $freakHome }
+          function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed with $LASTEXITCODE" } }
+          Set-Location package-manager\programs
+          (Get-Command freak).Source
+          freak version; Check "freak version"
+          hangar version; Check "hangar version"
+          freak build hello.fk; Check "freak build"
+          $output = .\hello.exe
+          if ($output -ne "hello from V3.5") { throw "wrong V3.5 output: $output" }
+          freak build hello_v4.fk --v4; Check "freak build --v4"
+          $output = .\hello_v4.exe
+          if ($output -ne "hello from V4") { throw "wrong V4 output: $output" }
+      - name: Uninstall with Scoop
+        if: matrix.manager == 'Scoop'
+        run: |
+          $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
+          scoop uninstall freak
+          if (Test-Path "$env:USERPROFILE\scoop\apps\freak\current") { throw "FREAK is still installed" }
+      - name: Uninstall with WinGet
+        if: matrix.manager == 'WinGet'
+        run: |
+          winget uninstall --id FREAK.freak --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget uninstall failed with $LASTEXITCODE" }
