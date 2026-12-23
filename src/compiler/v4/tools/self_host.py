@@ -8,6 +8,18 @@ Steps:
   stage 1  that module is linked into a native V4 compiler
   stage 2  the stage 1 compiler compiles the same sources again
 
+With --previous, stages 1 and 2 above are replaced by a second chain: the V4
+of the last pinned release (previous_v4.py) builds the compiler, and nothing
+in that chain runs V3.5:
+
+  previous stage 1  the release's V4 compiles the same sources, and the
+                    module is linked into a native V4 compiler
+  previous stage 2  that compiler compiles the same sources again
+
+Its module must be byte-identical to stage 0's. The two chains run different
+compiler binaries, so a bug (or something planted) in either one that passes
+itself on to the compiler it builds shows up as a difference.
+
 With --check-build, the stage 1 compiler then runs check_v4.py's V4
 build-command checks (the programs check_v4 compiles with the V4 tool), in
 place of the V3.5-built tool. --stage1 runs only those checks with an
@@ -18,7 +30,7 @@ module is byte-identical to the stage 0 module. A stage 2 binary built
 from it would then be the stage 1 binary, so the bootstrap is a fixed
 point. Each compile prints its wall time and peak memory.
 
-This takes about 20 minutes; stage 0 needs about 2 GB.
+This takes about 8 minutes on a hosted runner; stage 0 needs about 2 GB.
 """
 from __future__ import annotations
 
@@ -34,6 +46,7 @@ import time
 
 import build_v4
 import check_v4 as checks
+import previous_v4
 
 # Windows text-mode stdout may end the marker line with CRLF.
 MODULE_MARKER = re.compile(rb"^@@V4-MODULE\r?\n", re.MULTILINE)
@@ -82,6 +95,40 @@ def split_module(stdout_path: Path, label: str) -> bytes | None:
     return data[markers[0].end():]
 
 
+def previous_module(clang: str, flat: Path, target: str, work: Path, opt: int) -> bytes | None:
+    """The compiler's module as built through the previous release's V4."""
+    previous = previous_v4.fetch(target, work / "previous")
+    print(f"previous V4: {previous.release}")
+    out = work / "previous_stage1.out"
+    code = timed([str(previous.engine), str(flat), target, "unwind", "bootstrap"], out,
+                 f"previous stage 1 compile ({previous.release})")
+    if code != 0:
+        print(diagnostic_prefix(out)[-4000:], file=sys.stderr)
+        return None
+    module = split_module(out, "previous stage 1")
+    if module is None:
+        print(f"The crates use something {previous.release}'s V4 does not accept "
+              "(see previous-v4.lock).", file=sys.stderr)
+        return None
+    llvm = work / "previous_stage1.ll"
+    llvm.write_bytes(module)
+    compiler = work / ("freak_v4_previous_stage1" + previous_v4.EXE)
+    linked = subprocess.run(previous_v4.link_command(clang, previous, llvm, compiler, opt),
+                            capture_output=True, text=True)
+    if linked.returncode != 0:
+        print(f"previous stage 1 link failed:\n{linked.stdout}{linked.stderr}", file=sys.stderr)
+        return None
+    out = work / "previous_stage2.out"
+    code = timed([str(compiler), str(flat), target, "unwind", "bootstrap"], out, "previous stage 2 compile")
+    if code != 0:
+        print(diagnostic_prefix(out)[-4000:], file=sys.stderr)
+        return None
+    module = split_module(out, "previous stage 2")
+    if module is not None:
+        (work / "previous_stage2.ll").write_bytes(module)
+    return module
+
+
 def check_build_with(stage1: Path) -> int:
     """Run check_v4's build-command checks with stage 1 as the V4 compiler."""
     os.environ[build_v4.COMPILER_ENV] = str(stage1)
@@ -104,6 +151,8 @@ def main() -> int:
                         help="clang optimization level for stage 0 and stage 1 compilers (default 2)")
     parser.add_argument("--check-build", action="store_true",
                         help="after the fixed point, run check_v4's build-command checks on stage 1")
+    parser.add_argument("--previous", action="store_true",
+                        help="only check that the pinned release's V4 builds the same compiler as V3.5 does")
     parser.add_argument("--stage1", type=Path, default=None,
                         help="skip the bootstrap and run the build-command checks on this stage 1 binary")
     args = parser.parse_args()
@@ -130,6 +179,17 @@ def main() -> int:
     stage0 = split_module(stage0_out, "stage 0")
     if stage0 is None:
         return 1
+    if args.previous:
+        module = previous_module(clang, flat, target, work, args.opt)
+        if module is None:
+            return 1
+        print(f"stage 0 module sha256          {hashlib.sha256(stage0).hexdigest()}")
+        print(f"previous stage 2 module sha256 {hashlib.sha256(module).hexdigest()}")
+        if module != stage0:
+            print("FAIL: V4 built by the previous V4 differs from V4 built from scratch", file=sys.stderr)
+            return 1
+        print("same compiler: the previous V4 and V3.5 build byte-identical V4 modules")
+        return 0
     stage0_ll = work / "stage0.ll"
     stage0_ll.write_bytes(stage0)
 
