@@ -378,42 +378,42 @@ no lowering tasks. The registered A0 guard now keeps that boundary enforced.
 
 ### A1: no syntax past HIR (roadmap M1, split plan phase C)
 
-Two crates past HIR still read tokens. MIR and Meiya do not, and codegen no
-longer calls any lexer helper (guarded).
+No crate past HIR reads a token any more. MIR Build, TY, MIR, Meiya and
+codegen name no lexer, parser, token-kind or expansion helper, and
+`check_v4.py` holds each of those lists at empty.
 
-Counts at `b883830` (after tier 3 waves 1 to 4 merged; the revision 3
-counts were 219 and 126):
-
-| Crate | Token reads | Identity and revision checks | Allowlist in the gate |
+| Crate | Lexer, parser, token-kind and expansion references before | Now | Questions put to HIR instead |
 |---|---|---|---|
-| `freak_mir_build` | 280 | 1 | yes, exact and shrinking |
-| `freak_ty` | 132 (154 before the extern ABI and attribute row, 139 before the impl and doctrine return rows) | 7 calls, all inside the source identity shim | yes, exact and shrinking |
-| Total | 419 | 8 | |
+| `freak_mir_build` | 652 | 0 | 739 |
+| `freak_ty` | 233 | 0 | 223 |
+| `freak_editor` | 172 | 15 (the text cache and its query key only) | 116 |
 
-The most-used helpers:
+"Before" is `d48e12e4`; each number counts every reference outside comments,
+so it is larger than the call-only counts earlier revisions quoted.
 
-| Helper | MIR Build | TY |
-|---|---|---|
-| `v4_lex_token_syntax_value` | 177 | 63 |
-| `v4_lex_token_type` | 75 | 37 |
-| `v4_lex_token_value` | 11 | 16 |
-| `v4_lex_token_span` and `v4_lex_token_count` | 17 | 19 |
-| `v4_parse_extern_member_*` and `v4_parse_extern_abi_*` | 0 | 4 (was 10) |
+How it works: `freak_hir` owns how source reads. Its source forms
+(`v4_hir_form_*`, `_ctor_*`, `_expr_*`, `_call_*`, `_place_*`, `_stmt_*`,
+`_loop_*`, `_arc_*`, `_pattern_*`, `_literal_*` and `_closure_*`) take a
+stream and a pair of positions and answer a question about that region: where
+a call's arguments open, what a constructor head names, which member a place
+ends in. The scans that search for literal text (`v4_hir_form_scan_*`) are
+private to HIR, and the cursor and doc-comment readers (`v4_hir_cursor_*`,
+`v4_hir_doc_*`) are for the editor alone; `check_v4.py`
+(`source_form_violations`) rejects either anywhere else. Readers of stored
+declaration facts may not fall back to a source form.
 
-The capability lane grew MIR Build's token reads by 61 since revision 3.
-The allowlist pins helper names, not counts, so this did not fail the gate;
-each A1 slice below should take back more than tier 3 adds.
+What this does not do: the forms are worked out when asked. Expression and
+statement facts are not stored in HIR or in its snapshot, and MIR Build still
+holds source positions and steps from one to the next (`v4_hir_form_next`, 85
+calls). That departs from the migration rule below, which wanted stored facts.
+The compiled output is the same either way, and restoring a HIR snapshot
+already needs its token stream. Storing them is the open row at the end of
+this section.
 
-TY's identity and revision checks (`v4_parse_stream_id`,
-`v4_lex_stream_revision`, `v4_parse_tree_exists` and similar) do not read
-syntax; they check that a snapshot still matches its stream. They now go
-through the ten `v4_ty_source_*` tasks, and `check_v4.py` rejects them
-anywhere else in `freak_ty`.
-
-Editor, snapshot, driver and LSP crates also call the lexer and parser.
+The driver, session, snapshot and LSP crates also call the lexer and parser.
 Those are source-facing by design and are not counted here.
 
-Each slice follows the migration rule: pick one bounded family, store
+The migration rule for declaration facts: pick one bounded family, store
 normalized facts in HIR, snapshot and restore them, expose accessors, make
 the consumer use them, add a guard, remove one allowlist entry.
 
@@ -421,20 +421,21 @@ the consumer use them, add a guard, remove one allowlist entry.
 - [x] **M** Impl return declarations as HIR facts. HIR lowers the `task` members of every impl and doctrine body into method facts (name, segment span, return form, declared return type and span; `v4_hir_method_*`), snapshotted as `hir-method-owner`/`hir-method` records (format `freak-hir-snapshot-v13`). TY's impl method count, bounds, name and return read them, and its method-bounds cache no longer walks the body. Only arrow shorthand still infers a return from the expression after `=>` (`v4_ty_hir_method_arrow_return_fallback`). `check_v4.py` rejects a TY method reader that walks member tokens or rebuilds a declared type.
 - [x] **M** Doctrine return declarations as HIR facts. Same method facts as impls: TY's doctrine method count, bounds, name, return type and return span read HIR. Both method rows left the task-return token fallback allowlist in `check_v4.py`.
 - [x] **M** Non-ordinary parameter signatures as HIR facts. Extern members: HIR lowers each member's parameters (name, mode, lifetime, surface type, and the type, segment and name spans; `v4_hir_extern_param_*`) and snapshots them as `hir-extern-param` records (format v14). The token fallback is gone: HIR adds a parameter owner for every parsed task (empty, with a diagnostic, for a malformed list), so no signature reached it (probed across the whole `--fast` fixture set), and a signature with neither HIR arm now has no parameters. `check_v4.py` rejects any token read in the `v4_ty_signature_param_*` readers and any `v4_ty_nonordinary_signature_param_*` task
-- [x] **M** Extern-member attributes and ABI options as HIR facts (TY reads their token ranges directly). HIR answers whether an ABI option value and a member attribute argument are string literals, and gives the attribute span (`v4_hir_extern_abi_option_value_is_string`, `v4_hir_extern_member_attribute_arg_is_string`, `v4_hir_extern_member_attribute_span`); the parser owns the token walk. TY lost four parser helpers and five token-walking tasks. Like the neighbouring extern attribute name and argument, these are read through expansion and are not in the HIR snapshot; storing all extern ABI and attribute facts there is part of "Remaining token-facing type families in TY"
+- [x] **M** Extern-member attributes and ABI options as HIR facts (TY reads their token ranges directly). HIR answers whether an ABI option value and a member attribute argument are string literals, and gives the attribute span (`v4_hir_extern_abi_option_value_is_string`, `v4_hir_extern_member_attribute_arg_is_string`, `v4_hir_extern_member_attribute_span`); the parser owns the token walk. TY lost four parser helpers and five token-walking tasks. Like the neighbouring extern attribute name and argument, these are read through expansion and are not in the HIR snapshot; storing them there is part of "Store body source facts in HIR"
 - [x] **M** Method type arguments. HIR pairs every `<` and `>` of a file once, within one statement (a `>` with nothing open is skipped, as before; a `<` still open at a statement end, `{` or `}` stays unclosed, so comparisons never pair across statements; bounds in `tests/hir_method_type_arg_scaling_smoke.fk`) and keeps a row for each list written right after `.name` or `::name`: separator, method and bracket spans, whether the method token is a name, and the type text between the brackets (`v4_hir_method_type_arg_*`, bisected by method and by `>`), snapshotted as `hir-method-type-arg` records (format `freak-hir-snapshot-v15`; validation rejects rows out of order, in the wrong file, or that are not one bracket matching). MIR Build's generic-method `>` skip in binary operators, the generic instance call shape, `method_type_arg_open` and the "method takes no type arguments" message read those rows instead of walking angle brackets or spelling the list with `v4_ty_type_text`. `check_v4.py` (`mir_build_method_type_arg_violations`) rejects token reads in those readers and a reader that skips the lowered-HIR-file check; facts and snapshot rejections in `tests/hir_method_type_arg_smoke.fk`
-- [ ] **M** Raw-pointer instance-method and associated-method type facts. Raw-pointer half done: the `hir-method-type-arg` rows also carry what the brackets hold (`empty`, `type`, `other`) and the span after `>` (`v4_hir_method_type_arg_inner`, `_after_close_span`; records now 11 fields), and `.cast<T>()` reads its close, target text and "starts like a type" from them instead of walking tokens (`mir_build_method_type_arg_violations` rejects the old walk). Still open: the associated-method owner type text in `v4_mir_try_lower_associated_method_call`, which needs expression-level HIR facts
-- [ ] **M** Shape and route constructor heads
-- [ ] **M** Route-case expression facts
-- [ ] **L** Pattern facts needed by MIR Build
-- [ ] **M** Initializer-boundary facts
-- [ ] **M** Place facts
-- [ ] **M** CFG-relevant structural facts currently rediscovered from tokens
-- [ ] **M** Remaining token-facing type families in TY
-- [x] **S** Put TY's identity and revision checks behind one reviewed shim (`v4_ty_source_*`, guarded by `TY_SOURCE_IDENTITY_SHIM`)
+- [x] **M** Raw-pointer instance-method and associated-method type facts. The `hir-method-type-arg` rows also carry what the brackets hold (`empty`, `type`, `other`) and the span after `>` (`v4_hir_method_type_arg_inner`, `_after_close_span`; records now 11 fields), and `.cast<T>()` reads its close, target text and "starts like a type" from them instead of walking tokens (`mir_build_method_type_arg_violations` rejects the old walk). `v4_mir_try_lower_associated_method_call` asks HIR where the owner type ends and how it is spelled
+- [x] **M** Shape and route constructor heads: `v4_hir_ctor_*` finds the head, its name, its braces or payload and each field or argument
+- [x] **M** Route-case expression facts: HIR says where the route path splits, what the case is called and where its payload opens; MIR Build resolves the case
+- [x] **L** Pattern facts needed by MIR Build: `v4_hir_pattern_*` and `v4_hir_form_binder` give a pattern's head, kind, payload and binders; `v4_hir_stmt_arrow_at` and `_arm_end` bound its arm
+- [x] **M** Initializer-boundary facts: `v4_hir_stmt_*` gives a declaration's name, annotation and where its value starts and ends
+- [x] **M** Place facts: `v4_hir_place_*` splits a place into base, member and index
+- [x] **M** CFG-relevant structural facts currently rediscovered from tokens: `v4_hir_stmt_*`, `v4_hir_loop_*` and `v4_hir_arc_*` answer for `if` / `when` / `check` arms, loop headers and bodies, call prefixes and training arc growth
+- [x] **M** Remaining token-facing type families in TY: arrow return inference, signature lookup by position, generic segments, closures and const initializers read HIR
+- [x] **S** Put TY's identity and revision checks behind one reviewed shim (now `v4_hir_source_*` in `freak_hir`, guarded by `HIR_SOURCE_IDENTITY_SHIM`)
 - [x] **S** Remove the stray `v4_lex_is_digit` call in codegen; codegen now may not reference lexer, parser, token-kind, expansion, HIR or Resolve helpers (`CRATE_BOUNDARY_FORBIDDEN`)
-- [ ] **M** Editor token-at-cursor helpers moved to semantic owners
-- [ ] **S** Finish: lexer and parser families are empty in both allowlists
+- [x] **M** Editor token-at-cursor helpers moved to semantic owners: `freak_hir` answers what the cursor is on (`v4_hir_cursor_*`), what a literal or call is written as, and which doc comment sits above a line; the editor keeps only the lexer's text cache and query key (`EDITOR_LEXER_ENTRY_POINTS`)
+- [x] **S** Finish: lexer and parser families are empty in both allowlists, and so are token kinds and expansion
+- [ ] **L** Store body source facts in HIR: expression, statement, pattern and place facts, plus the extern ABI and attribute facts, become HIR rows with snapshot records, and MIR Build stops holding source positions. Split out of the rows above, whose facts are worked out on demand. No program behaves differently without it. Open question for TeRiRi: whether it gates Replaces V3
 
 ### A2: no type text past TY (roadmap M2, split plan phases D and E)
 
@@ -1018,10 +1019,10 @@ separately ranked and moves no row here.
 Run from the repository root.
 
 ```sh
-# A1: lexer and parser call sites left in MIR Build and in TY
-# (in TY, the stream_/tree_/file_id helpers are identity checks, not token reads)
-for c in freak_mir_build freak_ty; do
-  grep -oE 'v4_(lex|parse|expand)_[a-z0-9_]+\(' src/compiler/v4/crates/$c/src/lib.fk | sort | uniq -c | sort -rn
+# A1: lexer, parser, token-kind and expansion references left past HIR
+# (MIR Build and TY print 0; the editor prints its text cache calls)
+for c in freak_mir_build freak_ty freak_editor; do
+  sed 's/--.*//' src/compiler/v4/crates/$c/src/lib.fk | grep -oE '\bv4_(lex|parse|tok|expand)_[a-z0-9_]+' | wc -l
 done
 
 # A0 and A4: what freak_mir and codegen reach into (both should print 0)
