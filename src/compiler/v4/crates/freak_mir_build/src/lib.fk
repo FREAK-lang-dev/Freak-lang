@@ -5699,27 +5699,11 @@ task v4_mir_try_lower_maybe_result_ctor(mir_id: int, body_id: int, stream_id: in
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_err, expr_text, "Err", payload_id, 0 - 1, expr_span, result_ty)
 }
 
--- `?` binds to the postfix expression before it: in `a + f()?`, `not f()?`,
--- `lend f()?` and `a or else f()?` it belongs to f(). A pipe is the one
--- exception, `x |> f()?` tries what the pipe gives back.
-task v4_mir_try_takes_whole_expr(stream_id: int, first: int, last: int) -> bool {
-    if v4_mir_find_pipe_op(stream_id, first, last) > first { give back true }
-    pilot head = v4_lex_token_syntax_value(stream_id, first)
-    if v4_mir_unary_op_kind(head) != "" or head == "lend" or head == "|" { give back false }
-    if v4_mir_find_or_else_op(stream_id, first, last + 1) > first { give back false }
-    pilot tier = 1
-    repeat until tier > v4_mir_binary_tier_count {
-        if v4_mir_find_binary_op(stream_id, first, last + 1, tier) > first { give back false }
-        tier += 1
-    }
-    give back true
-}
-
 task v4_mir_try_lower_try_expr(mir_id: int, body_id: int, stream_id: int, first: int, last: int, expr_span: word) -> int {
     if not v4_hir_expr_is_try(stream_id, last) {
         give back 0 - 1
     }
-    if first >= last or not v4_mir_try_takes_whole_expr(stream_id, first, last) {
+    if first >= last or not v4_hir_expr_try_takes_all(stream_id, first, last) {
         give back 0 - 1
     }
 
@@ -7205,7 +7189,7 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
         pilot base_ty = v4_mir_rvalue_ty(mir_id, body_id, base)
         pilot indexed_place = v4_mir_projected_temporary_place(mir_id, body_id, base, v4_ty_index_element_type(base_ty), expr_span)
         if indexed_place >= 0 {
-            pilot element = v4_mir_lower_index_place(mir_id, body_id, stream_id, indexed_place, open_index, last, v4_mir_place_text(mir_id, body_id, indexed_place) + v4_mir_expr_text(stream_id, open_index, last + 1), expr_span)
+            pilot element = v4_mir_lower_index_place(mir_id, body_id, stream_id, indexed_place, open_index, last, v4_mir_place_text(mir_id, body_id, indexed_place) + v4_hir_form_text(stream_id, open_index, last + 1), expr_span)
             give back v4_mir_place_read_rvalue(mir_id, body_id, element, expr_span)
         }
         pilot index = v4_mir_lower_expr(mir_id, body_id, stream_id, open_index + 1, last)
