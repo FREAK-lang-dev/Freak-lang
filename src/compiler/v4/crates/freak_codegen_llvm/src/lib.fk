@@ -186,6 +186,8 @@ pilot v4_codegen_llvm_site_values_neg = 6
 pilot v4_codegen_llvm_site_values_convert = 7
 pilot v4_codegen_llvm_site_values_key = 8
 pilot v4_codegen_llvm_site_values_unsigned = 16
+-- What the last native refusal is about (v4_codegen_llvm_native_error_place).
+pilot v4_codegen_llvm_native_error_span = ""
 
 -- Fragment scratch failure is an admission failure, never an empty cleanup
 -- plan. A valid outer body buffer can outlive a failed nested allocation.
@@ -5812,7 +5814,33 @@ task v4_codegen_llvm_native_place_error(mir_id: int, body_id: int, place_id: int
     give back "native place not yet supported: " + kind
 }
 
+-- The source span of the value, place or statement a native refusal is
+-- about, "" when it is about the whole program.
+task v4_codegen_llvm_native_error_place() -> word {
+    give back v4_codegen_llvm_native_error_span
+}
+
+-- `pilot x: int` waits for a value that codegen cannot represent yet.
+task v4_codegen_llvm_native_valueless_pilot(mir_id: int, body_id: int, rvalue_id: int) -> word {
+    pilot stmt = 0
+    repeat until stmt >= v4_mir_body_stmt_count(mir_id, body_id) {
+        if v4_mir_stmt_rvalue(mir_id, body_id, stmt) == rvalue_id {
+            v4_codegen_llvm_native_error_span = v4_mir_stmt_span(mir_id, body_id, stmt)
+            give back "native pilot without a value is not yet supported; write pilot " + v4_mir_stmt_lhs(mir_id, body_id, stmt) + " = ..."
+        }
+        stmt += 1
+    }
+    give back ""
+}
+
 task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
+    pilot error = v4_codegen_llvm_native_mir_error_in(mir_id)
+    if error == "" { v4_codegen_llvm_native_error_span = "" }
+    give back error
+}
+
+task v4_codegen_llvm_native_mir_error_in(mir_id: int) -> word {
+    v4_codegen_llvm_native_error_span = ""
     pilot dyn_error = v4_codegen_llvm_native_dyn_error(mir_id)
     if dyn_error != "" { give back dyn_error }
     pilot shared_error = v4_codegen_llvm_native_shared_error(mir_id)
@@ -5823,12 +5851,20 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
         pilot rvalue_id = 0
         repeat until rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
             pilot error = v4_codegen_llvm_native_rvalue_error(mir_id, body_id, rvalue_id)
-            if error != "" { give back error }
+            if error != "" {
+                v4_codegen_llvm_native_error_span = v4_mir_rvalue_span(mir_id, body_id, rvalue_id)
+                if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_unknown and v4_mir_rvalue_text(mir_id, body_id, rvalue_id) == "" {
+                    pilot valueless = v4_codegen_llvm_native_valueless_pilot(mir_id, body_id, rvalue_id)
+                    if valueless != "" { give back valueless }
+                }
+                give back error
+            }
             rvalue_id += 1
         }
         pilot place_id = 0
         repeat until place_id >= v4_mir_body_place_count(mir_id, body_id) {
             pilot kind = v4_mir_place_kind(mir_id, body_id, place_id)
+            v4_codegen_llvm_native_error_span = v4_mir_place_span(mir_id, body_id, place_id)
             if kind == v4_mir_place_field or kind == v4_mir_place_index {
                 pilot place_error = v4_codegen_llvm_native_place_error(mir_id, body_id, place_id, 0)
                 if place_error != "" { give back place_error }
@@ -5839,10 +5875,12 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
             if error != "" { give back error }
             place_id += 1
         }
+        v4_codegen_llvm_native_error_span = ""
         pilot error = v4_codegen_llvm_native_type_error(v4_mir_body_callable_return_type(mir_id, body_id), true)
         if error != "" { give back error }
         pilot local_id = 0
         repeat until local_id >= v4_mir_body_local_count(mir_id, body_id) {
+            v4_codegen_llvm_native_error_span = v4_mir_local_span(mir_id, body_id, local_id)
             error = v4_codegen_llvm_native_type_error(v4_mir_local_ty(mir_id, body_id, local_id), false)
             if error != "" { give back error }
             pilot local_mode = v4_mir_local_mode(mir_id, body_id, local_id)
@@ -5854,6 +5892,7 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
             }
             local_id += 1
         }
+        v4_codegen_llvm_native_error_span = ""
         error = v4_codegen_llvm_native_closure_use_error(mir_id, body_id)
         if error != "" { give back error }
         error = v4_codegen_llvm_native_loan_store_error(mir_id, body_id)
@@ -5868,6 +5907,7 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
         pilot stmt_id = 0
         repeat until stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) {
             pilot kind = v4_mir_stmt_kind(mir_id, body_id, stmt_id)
+            v4_codegen_llvm_native_error_span = v4_mir_stmt_span(mir_id, body_id, stmt_id)
             if not v4_mir_snapshot_stmt_kind_is_known(kind) { give back "unsupported native statement: " + kind }
             pilot block = v4_mir_stmt_block(mir_id, body_id, stmt_id)
             if block < 0 or block >= block_count { give back "invalid native statement block" }
@@ -5893,6 +5933,7 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
         }
         body_id = v4_codegen_llvm_next_emitted_body(mir_id, body_id + 1)
     }
+    v4_codegen_llvm_native_error_span = ""
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot sig_id = 0
     repeat until sig_id >= v4_ty_signature_count(ty_id) {
