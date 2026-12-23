@@ -3223,8 +3223,11 @@ task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
             pilot initial_value = "0"
             if v4_mir_scalar_sum_kind(mir_id, v4_mir_local_ty(mir_id, body_id, local_id)) != "" or local_ty != "i64" { initial_value = "zeroinitializer" }
             -- An aggregate parameter's storage already holds the caller's copy.
-            -- So does a capture's environment slot.
-            if not aggregate_param and not v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id) { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_store_text(local_ty, initial_value, v4_codegen_llvm_local_slot(local_id))) }
+            -- So does a capture's environment slot, and any other parameter
+            -- is stored below. No zero store goes before that one: at O0,
+            -- AddressSanitizer moves an argument's store to the function's
+            -- start, so the zero would land last.
+            if local_id >= v4_mir_body_callable_param_count(mir_id, body_id) and not v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id) { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_store_text(local_ty, initial_value, v4_codegen_llvm_local_slot(local_id))) }
             -- Meiya's plan gives a runtime drop flag only to a local that some
             -- drop site finds initialized on some paths and moved on others.
             if v4_mir_runtime_local_has_flag(mir_id, body_id, local_id) {
