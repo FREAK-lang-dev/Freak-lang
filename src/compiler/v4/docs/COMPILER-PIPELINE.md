@@ -187,7 +187,7 @@ the declaration span anchored at `pilot`; the authored immutability prefix is
 a separate MIR fact. `freak_ty` exposes and canonicalizes those semantic
 facts; and `freak_mir_build` consumes them in `v4_mir_lower_pilot_stmt` without
 calling `v4_ty_type_text` (directly or through
-`v4_mir_compact_type_text`) to rediscover the declared type. This includes
+`v4_hir_form_compact_text`) to rediscover the declared type. This includes
 tuple and fixed-array annotations used by tuple/list destructuring. MIR build
 preserves ordinary task generic scope when resolving those annotations.
 Contextual `grounded pilot` permits only spaces or tabs between its words.
@@ -201,10 +201,10 @@ Concrete impl methods read the same stored HIR facts through an exact synthetic
 method identity and source-offset bridge, without adding ordinary task signature
 rows. Method boundary discovery retains the existing nonordinary signature
 fallback; generic impl scoping is not expanded by this repair. MIR build
-still reads body tokens for patterns, initializer boundaries, places, and CFG
-construction. Six unrelated `v4_ty_type_text` consumers remain allowlisted for
-method type arguments, raw-pointer instance methods, associated methods,
-shape/route constructor heads, and route-case expressions; the harness requires
+asks HIR's source forms for patterns, initializer boundaries, places, and CFG
+construction. Four `v4_ty_type_text` consumers remain allowlisted
+(associated-method owners, list constructor owners, route-case expressions, and the
+raw-memory type argument); the harness requires
 that exact set and prevents local declaration lowering from returning to it.
 The third bounded boundary covers declared returns on ordinary top-level tasks.
 `freak_hir` stores one closed `explicit` / `implicit-block` / `arrow` record per
@@ -267,7 +267,7 @@ the original declaration form, ordered case names and name/segment spans,
 payload presence independently of field count, and ordered payload-field names,
 surface types, and name/type/segment spans. TY reads stored facts, retaining its
 existing generic substitution and alias canonicalization. Editor declaration
-lookups use stored name spans; token-at-cursor discovery is still syntax-facing.
+lookups use stored name spans; HIR's cursor readers say what the cursor is on.
 Empty payloads remain distinct from fieldless cases. Duplicate names preserve
 source ordinals and first-match lookup; quoted-empty and malformed fields retain
 their existing recovery text and spans. Unclosed bodies expose zero cases.
@@ -1106,7 +1106,7 @@ order. The entry then sees that module whole, as a `use std::m` would
 consulted by resolve's import checks). A task the entry declares is never a
 candidate, so the program's own name wins; modules the script does not call
 are not joined. Calls inside interpolation holes count only in bodies MIR
-lowers as code (`v4_mir_interp_expression_like`). Once a module is joined, an alias that spells one of its
+lowers as code (`v4_hir_word_interp_expression_like`). Once a module is joined, an alias that spells one of its
 tasks is a duplicate definition, as with an explicit `use std::m`. A strict
 file still gets `unknown task: std_abs`.
 Evidence: `examples/std_prelude_native.fk` (math, convert, version and string, an
