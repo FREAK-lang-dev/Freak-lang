@@ -316,10 +316,9 @@ task cli_std_fit_problem(manifest: int) -> word {
     pilot mut actual = ""
     if cli_std_version_report {
         actual = cli_payload_marker_value(cli_find_runtime_dir(), "freak_runtime_api")
-        -- Sentinel results from the anchored reader do not establish the
-        -- runtime's API level. In particular, ordinary reads can follow a
-        -- valid marker symlink that report mode deliberately refuses.
-        if actual == "missing" or actual == "unreadable" or actual == "oversized-marker" or actual == "resolution-error" {
+        -- Use read status, not marker content: a readable invalid marker is
+        -- evidence of incompatibility, unlike a refused symlink or failed read.
+        if not cli_payload_marker_inspection_complete {
             cli_std_report_inspection_incomplete = true
             give back "runtime API metadata could not be inspected"
         }
