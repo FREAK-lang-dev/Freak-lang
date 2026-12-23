@@ -13286,7 +13286,8 @@ task v4_codegen_llvm_site_args() -> word {
     pilot line = v4_codegen_llvm_debug_line_index(offset)
     pilot symbol = "@freak.site.line." + word_from_int(line)
     pilot start = word_to_int(array_get(v4_codegen_llvm_debug_line_starts, line))
-    if array_get(v4_codegen_llvm_site_seen, line) == "" {
+    pilot seen: word = array_get(v4_codegen_llvm_site_seen, line)
+    if seen == "" {
         array_set(v4_codegen_llvm_site_seen, line, "1")
         v4_codegen_llvm_fragment_push(v4_codegen_llvm_site_parts, v4_codegen_llvm_site_line_constant(symbol, line, offset))
     }
