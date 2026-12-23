@@ -341,9 +341,10 @@ class PureGateTests(unittest.TestCase):
                 if name == "root-process": self.assertEqual(trace, [("const","process")])
                 if name == "import-fs": self.assertIn(("import","fs::read"), trace)
                 tokens = (namespace,"::",public.split("::")[1],"(","1",")")
-                leaves.update({"v4_lex_token_syntax_value":lambda stream, index:tokens[index],
-                               "v4_mir_next_nontrivia":lambda stream, index, end:index,
-                               "v4_mir_find_matching_paren":lambda *args:5,
+                leaves.update({"v4_hir_form_name":lambda stream, index:tokens[index],
+                               "v4_hir_call_member":lambda *args:2,
+                               "v4_hir_call_args_open":lambda *args:3,
+                               "v4_hir_call_name":lambda stream, index:tokens[index],
                                "v4_mir_ty_id":lambda *args:0,
                                "v4_ty_system_intrinsic_named_kind":lambda *args:admitted,
                                "v4_mir_find_local_visible_at":lambda mir, body, binding, offset:0 if name == "local-fs" and binding == "fs" else -1,
@@ -354,8 +355,8 @@ class PureGateTests(unittest.TestCase):
                 leaves["v4_ty_system_builtin_unsupported"] = lambda *args:evaluate_source_branch(unsupported, args, leaves, {})
                 # No descriptor-allocation leaf is admitted: entering it fails the test.
                 self.assertEqual(evaluate_source_branch(intrinsic, [0,0,0,0,5,"span"], leaves, {}), -1)
-                leaves.update({"v4_mir_find_open_paren_token":lambda *args:3,
-                               "v4_mir_shape_ctor_name":lambda *args:public,
+                leaves.update({"v4_hir_call_open":lambda *args:3,
+                               "v4_hir_call_path":lambda *args:public,
                                "v4_mir_signature_id_for_name":lambda *args:-1,
                                "v4_mir_rvalue_kind":lambda *args:"Unknown",
                                "v4_codegen_llvm_scalar_sum_rvalue_is_supported":lambda *args:False,
@@ -458,15 +459,16 @@ class PureGateTests(unittest.TestCase):
             def visible(mir_id, body, name, offset):
                 trace.append(("visible", name, offset)); return 0 if name == "process" else -1
             helpers = {
-                "v4_lex_token_syntax_value": lambda stream, index: tokens[index],
-                "v4_mir_next_nontrivia": lambda stream, index, end: index,
-                "v4_mir_find_matching_paren": lambda stream, first, end: 5,
+                "v4_hir_form_name": lambda stream, index: tokens[index],
+                "v4_hir_call_member": lambda stream, first, last: 2,
+                "v4_hir_call_args_open": lambda stream, member, last: 3,
+                "v4_hir_call_name": lambda stream, index: tokens[index],
                 "v4_mir_ty_id": lambda mir_id: 0,
                 "v4_ty_system_intrinsic_named_kind": lambda ty, name: "process_arg",
                 "v4_mir_find_local_visible_at": visible,
                 "v4_span_start": lambda span: 49,
-                "v4_mir_find_open_paren_token": lambda stream, first, last: 3,
-                "v4_mir_shape_ctor_name": lambda stream, first, opening: "process::arg",
+                "v4_hir_call_open": lambda stream, first, last: 3,
+                "v4_hir_call_path": lambda stream, first, opening: "process::arg",
                 "v4_mir_signature_id_for_name": lambda mir_id, name: -1,
                 "v4_mir_rvalue_kind": lambda mir_id, body, value: "Unknown",
                 "v4_codegen_llvm_scalar_sum_rvalue_is_supported": lambda *args: False,
