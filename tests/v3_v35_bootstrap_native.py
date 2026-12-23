@@ -1226,7 +1226,15 @@ def main() -> int:
             git_output = output_parent / 'git-bundle'
             images = {'installed': installed, 'selected_clang_wrapper': wrapper, 'underlying_clang': clang}
             image_identities = save_git_build_capture(args.evidence, None, images)
-            git_result = bootstrap(installed, checkout, git_output, env)
+            git_env = env
+            if os.name == 'nt':
+                # Git Bash puts mingw64/bin before cmd/, whose git.exe is a
+                # wrapper. This one must find its system configuration itself.
+                exec_path = Path(subprocess.check_output(['git', '--exec-path'], text=True).strip())
+                git_bin = exec_path.parents[1] / 'bin'
+                assert (git_bin / 'git.exe').is_file(), git_bin
+                git_env = {**env, 'PATH': str(git_bin) + os.pathsep + env['PATH']}
+            git_result = bootstrap(installed, checkout, git_output, git_env)
             save_git_build_capture(args.evidence, git_result, images, image_identities)
             if os.name == 'nt':
                 raw=witness.read_bytes() if witness.exists() else b''
