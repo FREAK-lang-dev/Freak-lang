@@ -84,6 +84,9 @@ int64_t freak_v3_num_bits(double value);
 double freak_v3_bits_num(int64_t value);
 int64_t freak_v3_shape_new(int64_t fields);
 void freak_v3_shape_init(int64_t handle, int64_t index, int64_t kind, int64_t value);
+void freak_v3_shape_init_run(int64_t handle, int64_t start, int64_t kinds, int64_t count,
+        int64_t v0, int64_t v1, int64_t v2, int64_t v3,
+        int64_t v4, int64_t v5, int64_t v6, int64_t v7);
 int64_t freak_v3_shape_get(int64_t handle, int64_t index);
 void freak_v3_shape_set(int64_t handle, int64_t index, int64_t value);
 int64_t freak_v3_shape_take(int64_t handle, int64_t index);

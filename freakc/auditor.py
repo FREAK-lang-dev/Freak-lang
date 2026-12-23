@@ -2648,8 +2648,6 @@ def audit_conformance(paths: List[Path]) -> int:
             (
                 "tests/v3_install_doctor_upgrade.py",
                 "Pre-compile Windows runtime objects",
-                "V3 parser/type errors gate code generation",
-                "V3 word replacement ownership",
                 "tests/v3_final_release_gate.py",
             ),
         ),
@@ -2674,6 +2672,8 @@ def audit_conformance(paths: List[Path]) -> int:
             (
                 "LLVM_MINGW_SHA256",
                 "Pre-compile Windows runtime objects",
+                "tools/prebuilt_runtime.py build",
+                "tools/prebuilt_runtime.py stamp",
                 "freak_runtime.obj dist/freak/runtime/",
                 "freak_llvm_runtime.obj dist/freak/runtime/",
                 "freak_ui_win32.obj dist/freak/runtime/",
@@ -2711,8 +2711,8 @@ def audit_conformance(paths: List[Path]) -> int:
             repo / "tools" / "release_version.py",
             (
                 "FREAK_VERSION",
-                "CLI_VERSION = FREAK_VERSION",
-                "FREAKC_VERSION = FREAK_VERSION",
+                "CLI_VERSION = FREAK_BUILD_VERSION",
+                "FREAKC_VERSION = FREAK_BUILD_VERSION",
                 "Git tag",
                 "WinGet",
                 'ROOT / "CLAUDE.md"',

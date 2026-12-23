@@ -435,6 +435,12 @@ def main() -> int:
         description="Compile and execute the permanent backend-specific V3 corpus."
     )
     parser.add_argument("freak", type=Path, help="explicit path to a real V3 freak binary")
+    parser.add_argument(
+        "--controls-only",
+        action="store_true",
+        help="run the closure and FREAK_HOME controls, not the corpus "
+        "(v3_final_release_gate.py runs the corpus on the same binary)",
+    )
     parser.add_argument("--internal-child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--expected-poison", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -481,24 +487,25 @@ def main() -> int:
         assert not probe.with_suffix(".exe" if sys.platform == "win32" else "").exists()
         print("PASS inherited poison wins direct-build resolution")
 
-        child = run(
-            [
-                sys.executable,
-                "-u",
-                str(Path(__file__).resolve()),
-                str(installed_freak),
-                "--internal-child",
-                "--expected-poison",
-                str(poison),
-            ],
-            root,
-            poison_env,
-        )
-        assert child.returncode == 0, (
-            f"isolated golden child failed ({child.returncode})\n{show_output(child)}"
-        )
-        assert child.stderr == b"", show_output(child)
-        print(child.stdout.decode("utf-8", errors="strict"), end="")
+        if not args.controls_only:
+            child = run(
+                [
+                    sys.executable,
+                    "-u",
+                    str(Path(__file__).resolve()),
+                    str(installed_freak),
+                    "--internal-child",
+                    "--expected-poison",
+                    str(poison),
+                ],
+                root,
+                poison_env,
+            )
+            assert child.returncode == 0, (
+                f"isolated golden child failed ({child.returncode})\n{show_output(child)}"
+            )
+            assert child.stderr == b"", show_output(child)
+            print(child.stdout.decode("utf-8", errors="strict"), end="")
 
     after = corpus_fingerprint(corpus)
     assert after == before, "preservation controls modified the tracked corpus"

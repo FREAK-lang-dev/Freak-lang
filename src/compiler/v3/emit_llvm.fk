@@ -24,6 +24,10 @@ pilot llvm_int_fail_ops_wb = 0
 -- "@g_x", "@.str.2", integer or float literals. The bridge resolves them in a
 -- per-function value table, so no textual IR is ever parsed.
 
+-- The word + expression whose result the enclosing + appends to next.
+pilot llvm_word_chain_link = ""
+-- Bytes the later links of that chain are expected to append.
+pilot llvm_word_chain_extra = 0
 pilot llvm_builder_active = false
 pilot llvm_builder_fallback = false
 pilot llvm_builder_fallback_line = ""
@@ -1694,7 +1698,7 @@ task llvm_v3_release(reg: word, vtype: word) -> void {
 
 task llvm_v3_cleanup_temp(expr_id: word, reg: word) -> void {
     if llvm_v3_temporary(expr_id) { llvm_v3_release(reg, llvm_infer_expr_type(expr_id)) }
-    if llvm_word_expr_is_owned_temporary(expr_id) {
+    if llvm_word_expr_needs_release(expr_id) {
         ir_call_void_2("@freak_llvm_word_release_replaced", reg, "0")
     }
 }
@@ -1703,7 +1707,7 @@ task llvm_v3_preserve_element(reg: word, vtype: word) -> word {
     if llvm_v3_owned_type(vtype) { give back llvm_v3_retain(reg, vtype) }
     if vtype == "w" {
         pilot cloned = next_reg()
-        ir_call_1(cloned, "@freak_llvm_word_clone", reg)
+        ir_call_1(cloned, "@freak_llvm_word_share_or_clone", reg)
         give back cloned
     }
     give back reg
@@ -1740,6 +1744,56 @@ task llvm_word_expr_needs_clone(expr_id: word) -> bool {
 task llvm_word_expr_is_owned_temporary(expr_id: word) -> bool {
     if not llvm_infer_expr_type(expr_id).starts_with("w") { give back false }
     give back not llvm_word_expr_needs_clone(expr_id)
+}
+-- String literals lower to static data that no registry tracks, so
+-- releasing one is a lookup that finds nothing. Skip the call.
+task llvm_word_expr_is_literal(expr_id: word) -> bool {
+    pilot idx = word_to_int(expr_id)
+    pilot kind: word = array_get(ast_expr_kinds, idx)
+    give back kind == EXPR_STR
+}
+
+-- A scalar operand: no word, container or shape value (so no user
+-- operator doctrine can run when it is combined).
+task llvm_scalar_operand(expr_id: word) -> bool {
+    pilot vtype = llvm_infer_expr_type(expr_id)
+    if vtype == "" or vtype.starts_with("w") { give back false }
+    give back not llvm_v3_owned_type(vtype)
+}
+
+-- True when evaluating the expression cannot run user code or assign:
+-- literals, bindings, field reads, typed list reads and scalar operators
+-- over those. A borrowed word or container loaded before such an
+-- expression is still the binding's value after it, so it needs no
+-- snapshot or retain to survive the evaluation.
+task llvm_expr_runs_no_code(expr_id: word) -> bool {
+    if expr_id == "" or expr_id.starts_with("-") { give back false }
+    if ast_expr_is_inert(expr_id) { give back true }
+    pilot idx = word_to_int(expr_id)
+    pilot kind: word = array_get(ast_expr_kinds, idx)
+    pilot lhs: word = array_get(ast_expr_lefts, idx)
+    if kind == EXPR_FIELD { give back llvm_expr_runs_no_code(lhs) }
+    if kind == EXPR_INDEX {
+        if not llvm_infer_expr_type(lhs).starts_with("a:") { give back false }
+        if not llvm_expr_runs_no_code(lhs) { give back false }
+        give back llvm_expr_runs_no_code(array_get(ast_expr_rights, idx))
+    }
+    if kind == EXPR_UNARYOP {
+        if not llvm_scalar_operand(lhs) { give back false }
+        give back llvm_expr_runs_no_code(lhs)
+    }
+    if kind == EXPR_BINOP {
+        pilot rhs: word = array_get(ast_expr_rights, idx)
+        if not llvm_scalar_operand(lhs) or not llvm_scalar_operand(rhs) { give back false }
+        if not llvm_expr_runs_no_code(lhs) { give back false }
+        give back llvm_expr_runs_no_code(rhs)
+    }
+    give back false
+}
+
+task llvm_word_expr_needs_release(expr_id: word) -> bool {
+    if not llvm_word_expr_is_owned_temporary(expr_id) { give back false }
+    give back not llvm_word_expr_is_literal(expr_id)
 }
 
 task llvm_emit_args(args: word, clone_borrowed_words: bool, param_types: word, param_offset: int) -> word {
@@ -1825,7 +1879,7 @@ task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -
                     if arg_type.starts_with("a:") { cleanup_tag = "array:" }
                     cleanup = cleanup + cleanup_tag + reg + "|"
                 }
-                if llvm_word_expr_is_owned_temporary(cur_id) { cleanup = cleanup + reg + "|" }
+                if llvm_word_expr_needs_release(cur_id) { cleanup = cleanup + reg + "|" }
                 if pin_here {
                     pilot pinned_reg = llvm_pin_word_arg(cur_id, reg)
                     if pinned_reg != "" {
@@ -1852,7 +1906,7 @@ task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -
             if arg_type.starts_with("a:") { cleanup_tag = "array:" }
             cleanup = cleanup + cleanup_tag + reg + "|"
         }
-        if llvm_word_expr_is_owned_temporary(cur_id) { cleanup = cleanup + reg + "|" }
+        if llvm_word_expr_needs_release(cur_id) { cleanup = cleanup + reg + "|" }
         if pin_here {
             pilot pinned_reg = llvm_pin_word_arg(cur_id, reg)
             if pinned_reg != "" {
@@ -1893,7 +1947,7 @@ task llvm_emit_borrowed_cleanup(cleanup: word, replacement: word) -> void {
 task llvm_finish_borrowed_method(expr_id: word, receiver_id: word, receiver_reg: word, arg_cleanup: word, result_reg: word) -> word {
     pilot replacement = "0"
     if llvm_infer_expr_type(expr_id).starts_with("w") { replacement = result_reg }
-    if llvm_word_expr_is_owned_temporary(receiver_id) {
+    if llvm_word_expr_needs_release(receiver_id) {
         ir_call_void_2("@freak_llvm_word_release_replaced", receiver_reg, replacement)
     }
     llvm_emit_borrowed_cleanup(arg_cleanup, replacement)
@@ -1947,25 +2001,33 @@ task llvm_emit_expr(id: word) -> word {
             -- the whole read: no reference is taken or dropped around it.
             pilot plain = tc_index_is_plain(left, right)
             pilot obj = llvm_emit_expr(left)
-            if not plain and not llvm_v3_temporary(left) { obj = llvm_v3_retain(obj, llvm_infer_expr_type(left)) }
+            -- Hold a borrowed list while the index runs only when the index
+            -- can run code that might replace the binding.
+            pilot hold_list = false
+            if not plain and not llvm_v3_temporary(left) and not llvm_expr_runs_no_code(right) {
+                obj = llvm_v3_retain(obj, llvm_infer_expr_type(left))
+                hold_list = true
+            }
             pilot offset = llvm_emit_expr(right)
             pilot site = llvm_index_site(id)
             pilot value = next_reg()
             ir_call_3(value, "@freak_v3_array_get_at", obj, offset, site)
             value = llvm_v3_preserve_element(value, llvm_infer_expr_type(id))
-            if not plain { llvm_v3_release(obj, llvm_infer_expr_type(left)) }
+            if hold_list or (not plain and llvm_v3_temporary(left)) { llvm_v3_release(obj, llvm_infer_expr_type(left)) }
             give back value
         }
         pilot obj_reg = llvm_emit_expr(left)
-        if not llvm_word_expr_is_owned_temporary(left) {
+        pilot release_word = llvm_word_expr_needs_release(left)
+        if not llvm_word_expr_is_owned_temporary(left) and not llvm_expr_runs_no_code(right) {
             pilot snapshot = next_reg()
-            ir_call_1(snapshot, "@freak_llvm_word_clone", obj_reg)
+            ir_call_1(snapshot, "@freak_llvm_word_share_or_clone", obj_reg)
             obj_reg = snapshot
+            release_word = true
         }
         pilot idx_reg = llvm_emit_expr(right)
         pilot res_reg = next_reg()
         ir_call_2(res_reg, "@freak_llvm_word_index_checked", obj_reg, idx_reg)
-        ir_call_void_2("@freak_llvm_word_release_replaced", obj_reg, "0")
+        if release_word { ir_call_void_2("@freak_llvm_word_release_replaced", obj_reg, "0") }
         give back res_reg
     }
     if kind == EXPR_ARRAY_LIT {
@@ -2008,7 +2070,7 @@ task llvm_emit_interp(segments: word) -> word {
             }
             segment_reg = converted_reg
             release_segment = "1"
-        } else if llvm_word_expr_is_owned_temporary(segment_id) {
+        } else if llvm_word_expr_needs_release(segment_id) {
             release_segment = "1"
         }
         pilot appended_reg = next_reg()
@@ -2370,19 +2432,64 @@ task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
     give back res_reg
 }
 
+-- Initialise up to eight consecutive fields of a fresh shape in one checked
+-- runtime call, then release the run's temporaries in field order. The
+-- shape is not visible to any field expression, so deferring the stores to
+-- the end of a run cannot be observed.
+task llvm_emit_shape_init_run(shape_reg: word, start: int, kinds: word, values: word, items: word, regs: word, count: int) -> void {
+    pilot kinds_id = register_string_literal(kinds)
+    pilot kinds_ptr = next_reg()
+    ir_string_pointer(kinds_ptr, word_from_int(kinds.length() + 1), kinds_id)
+    pilot kinds_reg = next_reg()
+    ir_ptrtoint(kinds_reg, kinds_ptr)
+    pilot padded = values
+    pilot pad = count
+    repeat until pad >= 8 {
+        padded = padded + "0|"
+        pad += 1
+    }
+    ir_call_void("@freak_v3_shape_init_run", shape_reg + "|" + word_from_int(start) + "|" + kinds_reg + "|" + word_from_int(count) + "|" + padded)
+    pilot k = 0
+    repeat count times {
+        llvm_v3_cleanup_temp(tc_list_item(items, k), tc_list_item(regs, k))
+        k += 1
+    }
+}
+
 task llvm_emit_shape_ctor(val: word, left: word) -> word {
     pilot sname = val.substring(13, val.length() - 13)
     pilot alloc_reg = next_reg()
     ir_call_1(alloc_reg, "@freak_v3_shape_new", word_from_int(get_shape_field_count(sname)))
     pilot fi = 0
+    pilot run_start = 0
+    pilot run_count = 0
+    pilot run_kinds = ""
+    pilot run_values = ""
+    pilot run_items = ""
+    pilot run_regs = ""
     repeat tc_arg_count(left) times {
         pilot item = word_from_int(tc_arg_at(left, fi))
         pilot value = llvm_emit_expr(item)
         pilot field_type = llvm_shape_field_type_at(sname, fi)
         if field_type == "n" { value = llvm_coerce_num_bits(value, item) }
-        ir_call_void("@freak_v3_shape_init", alloc_reg + "|" + word_from_int(fi) + "|" + llvm_v3_kind(field_type) + "|" + value + "|")
-        llvm_v3_cleanup_temp(item, value)
+        run_kinds = run_kinds + llvm_v3_kind(field_type)
+        run_values = run_values + value + "|"
+        run_items = run_items + item + ","
+        run_regs = run_regs + value + ","
+        run_count += 1
         fi += 1
+        if run_count == 8 {
+            llvm_emit_shape_init_run(alloc_reg, run_start, run_kinds, run_values, run_items, run_regs, run_count)
+            run_start = fi
+            run_count = 0
+            run_kinds = ""
+            run_values = ""
+            run_items = ""
+            run_regs = ""
+        }
+    }
+    if run_count > 0 {
+        llvm_emit_shape_init_run(alloc_reg, run_start, run_kinds, run_values, run_items, run_regs, run_count)
     }
     give back alloc_reg
 }
@@ -2518,6 +2625,13 @@ task llvm_emit_short_circuit(val: word, left: word, right: word) -> word {
 
 task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
     if val == "and" or val == "or" { give back llvm_emit_short_circuit(val, left, right) }
+    if val == "+" and llvm_infer_expr_type(id).starts_with("w") {
+        pilot left_idx = word_to_int(left)
+        if array_get(ast_expr_kinds, left_idx) == EXPR_BINOP and array_get(ast_expr_vals, left_idx) == "+" {
+            if llvm_word_chain_link != id { llvm_word_chain_extra = llvm_word_chain_tail_bytes(id) }
+            llvm_word_chain_link = left
+        }
+    }
     pilot l_reg = llvm_emit_expr(left)
     pilot left_type = llvm_infer_expr_type(left)
     if (val == "==" or val == "!=") and left_type.starts_with("a:") {
@@ -2535,17 +2649,33 @@ task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
         give back list_res
     }
     pilot word_order = (val == "<" or val == ">" or val == "<=" or val == ">=") and left_type.starts_with("w")
-    if word_order and not llvm_word_expr_is_owned_temporary(left) {
-        pilot snapshot = next_reg()
-        ir_call(snapshot, "@freak_llvm_word_clone", l_reg + "|")
-        l_reg = snapshot
+    if word_order {
+        -- A borrowed left word is held across the right operand only when
+        -- that operand can run code that might replace the binding. The
+        -- right operand is compared at once, so it is never held.
+        pilot release_left = llvm_word_expr_needs_release(left)
+        if not llvm_word_expr_is_owned_temporary(left) and not llvm_expr_runs_no_code(right) {
+            pilot snapshot = next_reg()
+            ir_call_1(snapshot, "@freak_llvm_word_share_or_clone", l_reg)
+            l_reg = snapshot
+            release_left = true
+        }
+        pilot order_r_reg = llvm_emit_expr(right)
+        pilot order_res = next_reg()
+        pilot ordering = next_reg()
+        pilot compared = next_reg()
+        pilot order_predicate = "slt"
+        if val == ">" { order_predicate = "sgt" }
+        if val == "<=" { order_predicate = "sle" }
+        if val == ">=" { order_predicate = "sge" }
+        ir_call_2(ordering, "@freak_llvm_word_compare", l_reg, order_r_reg)
+        ir_icmp(compared, order_predicate, ordering, "0")
+        ir_zext(order_res, compared)
+        if release_left { ir_call_void_2("@freak_llvm_word_release_replaced", l_reg, "0") }
+        if llvm_word_expr_needs_release(right) { ir_call_void_2("@freak_llvm_word_release_replaced", order_r_reg, "0") }
+        give back order_res
     }
     pilot r_reg = llvm_emit_expr(right)
-    if word_order and not llvm_word_expr_is_owned_temporary(right) {
-        pilot snapshot = next_reg()
-        ir_call(snapshot, "@freak_llvm_word_clone", r_reg + "|")
-        r_reg = snapshot
-    }
     pilot res_reg = next_reg()
     pilot is_num_op = llvm_is_num_expr(left) or llvm_is_num_expr(right)
 
@@ -2584,6 +2714,33 @@ task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
     give back res_reg
 }
 
+-- Expected bytes appended by the links of a word + chain above its first
+-- link: literal lengths, and 16 for any other operand.
+task llvm_word_chain_tail_bytes(id: word) -> int {
+    pilot total = 0
+    pilot node = id
+    pilot walking = true
+    repeat until not walking {
+        pilot idx = word_to_int(node)
+        pilot node_left: word = array_get(ast_expr_lefts, idx)
+        pilot left_idx = word_to_int(node_left)
+        if array_get(ast_expr_kinds, idx) == EXPR_BINOP and array_get(ast_expr_vals, idx) == "+" and array_get(ast_expr_kinds, left_idx) == EXPR_BINOP and array_get(ast_expr_vals, left_idx) == "+" {
+            pilot node_right: word = array_get(ast_expr_rights, idx)
+            pilot right_idx = word_to_int(node_right)
+            if array_get(ast_expr_kinds, right_idx) == EXPR_STR {
+                total += llvm_string_byte_len(array_get(ast_expr_vals, right_idx))
+            } else {
+                total += 16
+            }
+            if total > 4096 { walking = false }
+            node = node_left
+        } else {
+            walking = false
+        }
+    }
+    give back total
+}
+
 task llvm_emit_add(l_reg: word, r_reg: word, res_reg: word, left: word, right: word, id: word, is_num_op: bool) -> word {
     pilot vtype = llvm_infer_expr_type(id)
     if vtype.starts_with("w") {
@@ -2599,13 +2756,27 @@ task llvm_emit_add(l_reg: word, r_reg: word, res_reg: word, left: word, right: w
             rw = next_reg()
             ir_call_1(rw, "@freak_llvm_word_from_int", r_reg)
         }
-        ir_call_2(res_reg, "@freak_llvm_word_concat", lw, rw)
+        if lt.starts_with("w") and llvm_word_expr_needs_release(left) {
+            -- The left operand is an owned temporary (often the previous link
+            -- of an a + b + c chain): append into it instead of copying both
+            -- sides into a fresh word. A shared buffer is copied first.
+            pilot release_right = "0"
+            if llvm_word_expr_needs_release(right) or not rt.starts_with("w") { release_right = "1" }
+            ir_call_3(res_reg, "@freak_llvm_word_append_owned", lw, rw, release_right)
+            give back res_reg
+        }
+        if llvm_word_chain_link == id {
+            -- The first link of a chain gets append headroom for the next links.
+            ir_call_3(res_reg, "@freak_llvm_word_concat_growable", lw, rw, word_from_int(llvm_word_chain_extra))
+        } else {
+            ir_call_2(res_reg, "@freak_llvm_word_concat", lw, rw)
+        }
         -- Concatenation copies both operands.  Release only owned temporaries;
         -- identifiers, fields, and array_get remain borrowed from their slot.
-        if llvm_word_expr_is_owned_temporary(left) or not lt.starts_with("w") {
+        if llvm_word_expr_needs_release(left) or not lt.starts_with("w") {
             ir_call_void_2("@freak_llvm_word_release_replaced", lw, res_reg)
         }
-        if llvm_word_expr_is_owned_temporary(right) or not rt.starts_with("w") {
+        if llvm_word_expr_needs_release(right) or not rt.starts_with("w") {
             ir_call_void_2("@freak_llvm_word_release_replaced", rw, res_reg)
         }
         give back res_reg
@@ -2643,10 +2814,10 @@ task llvm_emit_cmp(l_reg: word, r_reg: word, res_reg: word, left: word, right: w
         } else {
             ir_call_2(res_reg, "@freak_llvm_word_neq", l_reg, r_reg)
         }
-        if llvm_word_expr_is_owned_temporary(left) {
+        if llvm_word_expr_needs_release(left) {
             ir_call_void_2("@freak_llvm_word_release_replaced", l_reg, "0")
         }
-        if llvm_word_expr_is_owned_temporary(right) {
+        if llvm_word_expr_needs_release(right) {
             ir_call_void_2("@freak_llvm_word_release_replaced", r_reg, "0")
         }
         give back res_reg
@@ -2661,8 +2832,8 @@ task llvm_emit_icmp(l_reg: word, r_reg: word, res_reg: word, left: word, right: 
         ir_call_2(ordering, "@freak_llvm_word_compare", l_reg, r_reg)
         ir_icmp(compared, int_cmp, ordering, "0")
         ir_zext(res_reg, compared)
-        ir_call_void_2("@freak_llvm_word_release_replaced", l_reg, "0")
-        ir_call_void_2("@freak_llvm_word_release_replaced", r_reg, "0")
+        if not llvm_word_expr_is_literal(left) { ir_call_void_2("@freak_llvm_word_release_replaced", l_reg, "0") }
+        if not llvm_word_expr_is_literal(right) { ir_call_void_2("@freak_llvm_word_release_replaced", r_reg, "0") }
         give back res_reg
     }
     if is_num_op {
@@ -3238,7 +3409,7 @@ task llvm_emit_stmt(eid: word) -> void {
         pilot say_type = llvm_infer_expr_type(expr_id_w)
         if say_type.starts_with("w") {
             ir_call_void_1("@freak_llvm_say", reg)
-            if llvm_word_expr_is_owned_temporary(expr_id_w) {
+            if llvm_word_expr_needs_release(expr_id_w) {
                 ir_call_void_2("@freak_llvm_word_release_replaced", reg, "0")
             }
         } else {
@@ -3258,7 +3429,7 @@ task llvm_emit_stmt(eid: word) -> void {
     if kind == STMT_EXPR {
         pilot discarded_reg = llvm_emit_expr(expr_id_w)
         if llvm_v3_temporary(expr_id_w) { llvm_v3_release(discarded_reg, llvm_infer_expr_type(expr_id_w)) }
-        if llvm_word_expr_is_owned_temporary(expr_id_w) {
+        if llvm_word_expr_needs_release(expr_id_w) {
             ir_call_void_2("@freak_llvm_word_release_replaced", discarded_reg, "0")
         }
         give back
@@ -3283,7 +3454,7 @@ task llvm_emit_stmt(eid: word) -> void {
             pilot eventually_pending = llvm_eventually_stack != "" and llvm_cur_func_returns_word and return_kind == EXPR_IDENT
             if eventually_pending or (llvm_cur_func_returns_word and llvm_word_expr_needs_clone(expr_id_w) and (return_kind == EXPR_FIELD or return_kind == EXPR_INDEX or (return_kind == EXPR_CALL and return_name == "array_get") or (return_kind == EXPR_IDENT and llvm_active_binding_is_global(return_name)))) {
                 pilot clone_reg = next_reg()
-                ir_call_1(clone_reg, "@freak_llvm_word_clone", reg)
+                ir_call_1(clone_reg, "@freak_llvm_word_share_or_clone", reg)
                 reg = clone_reg
             }
             if llvm_v3_owned_type(llvm_infer_expr_type(expr_id_w)) and not llvm_v3_temporary(expr_id_w) { reg = llvm_v3_retain(reg, llvm_infer_expr_type(expr_id_w)) }
@@ -3404,7 +3575,7 @@ task llvm_emit_stmt_pilot(eid: word) -> void {
     if vtype.starts_with("n") { stored_reg = llvm_coerce_num_bits(reg, expr_id_w) }
     if vtype.starts_with("w") and llvm_word_expr_needs_clone(expr_id_w) {
         pilot clone_reg = next_reg()
-        ir_call_1(clone_reg, "@freak_llvm_word_clone", reg)
+        ir_call_1(clone_reg, "@freak_llvm_word_share_or_clone", reg)
         stored_reg = clone_reg
     }
     if llvm_v3_owned_type(vtype) and not llvm_v3_temporary(expr_id_w) { stored_reg = llvm_v3_retain(reg, vtype) }
@@ -3957,7 +4128,11 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         -- its list alive for the whole store: no reference around it.
         pilot plain = tc_index_is_plain(receiver_id, index_id) and tc_expr_is_plain_scalar(rhs_w)
         pilot receiver = llvm_emit_expr(receiver_id)
-        if not plain and not llvm_v3_temporary(receiver_id) { receiver = llvm_v3_retain(receiver, llvm_infer_expr_type(receiver_id)) }
+        -- Hold a borrowed list only when the index or value can run code
+        -- that might replace the binding.
+        pilot hold_list = not plain and not llvm_v3_temporary(receiver_id) and not (llvm_expr_runs_no_code(index_id) and llvm_expr_runs_no_code(rhs_w))
+        if hold_list { receiver = llvm_v3_retain(receiver, llvm_infer_expr_type(receiver_id)) }
+        pilot release_list = hold_list or (not plain and llvm_v3_temporary(receiver_id))
         pilot offset = llvm_emit_expr(index_id)
         pilot element_type = llvm_infer_expr_type(expr_id_w)
         pilot site = llvm_index_site(expr_id_w)
@@ -3991,7 +4166,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             ir_call_void_2("@freak_llvm_word_release_replaced", previous, "0")
             ir_call_void_2("@freak_llvm_word_release_replaced", stored, "0")
         }
-        if not plain { llvm_v3_release(receiver, llvm_infer_expr_type(receiver_id)) }
+        if release_list { llvm_v3_release(receiver, llvm_infer_expr_type(receiver_id)) }
         give back
     }
 
@@ -4003,10 +4178,17 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot recv_id: word = array_get(ast_expr_lefts, lhs_idx)
         pilot recv_reg = llvm_emit_expr(recv_id)
         pilot recv_type = llvm_infer_expr_type(recv_id)
-        if not llvm_v3_temporary(recv_id) { recv_reg = llvm_v3_retain(recv_reg, recv_type) }
+        -- Hold a borrowed receiver only when the value can run code that
+        -- might replace the binding.
+        pilot hold_recv = not llvm_v3_temporary(recv_id) and not llvm_expr_runs_no_code(rhs_w)
+        if hold_recv { recv_reg = llvm_v3_retain(recv_reg, recv_type) }
+        pilot release_recv = hold_recv or llvm_v3_temporary(recv_id)
 
         pilot fidx = llvm_infer_field_index(recv_id, field_name)
-        if fidx < 0 { llvm_v3_release(recv_reg, recv_type) give back }
+        if fidx < 0 {
+            if release_recv { llvm_v3_release(recv_reg, recv_type) }
+            give back
+        }
 
         pilot fidx_w = word_from_int(fidx)
         pilot field_type = llvm_infer_field_type(recv_id, field_name)
@@ -4044,11 +4226,11 @@ task llvm_emit_stmt_assign(eid: word) -> void {
                             }
                             pilot suffix_reg = llvm_emit_expr(append_right)
                             pilot release_suffix = "0"
-                            if llvm_word_expr_is_owned_temporary(append_right) { release_suffix = "1" }
+                            if llvm_word_expr_needs_release(append_right) { release_suffix = "1" }
                             pilot appended_field = next_reg()
                             ir_call_3(appended_field, "@freak_llvm_word_append_owned", previous_field, suffix_reg, release_suffix)
                             ir_call_void_3("@freak_v3_shape_set_owned", recv_reg, fidx_w, appended_field)
-                            llvm_v3_release(recv_reg, recv_type)
+                            if release_recv { llvm_v3_release(recv_reg, recv_type) }
                             give back
                         }
                     }
@@ -4069,7 +4251,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             if field_type.starts_with("n") { stored_field = llvm_coerce_num_bits(rhs_reg, rhs_w) }
             ir_call_void_3("@freak_v3_shape_set", recv_reg, fidx_w, stored_field)
             llvm_v3_cleanup_temp(rhs_w, rhs_reg)
-            llvm_v3_release(recv_reg, recv_type)
+            if release_recv { llvm_v3_release(recv_reg, recv_type) }
             give back
         }
 
@@ -4093,7 +4275,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             ir_call_void_2("@freak_llvm_word_release_replaced", op_reg, "0")
         }
         llvm_v3_cleanup_temp(rhs_w, rhs_reg)
-        llvm_v3_release(recv_reg, recv_type)
+        if release_recv { llvm_v3_release(recv_reg, recv_type) }
         give back
     }
 
@@ -4120,7 +4302,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
                 ir_load(previous_reg, var_ptr)
                 pilot suffix_reg = llvm_emit_expr(append_right)
                 pilot release_suffix = "0"
-                if llvm_word_expr_is_owned_temporary(append_right) { release_suffix = "1" }
+                if llvm_word_expr_needs_release(append_right) { release_suffix = "1" }
                 pilot appended_reg = next_reg()
                 ir_call_3(appended_reg, "@freak_llvm_word_append_owned", previous_reg, suffix_reg, release_suffix)
                 ir_store(appended_reg, var_ptr)
@@ -4134,7 +4316,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot word_snapshot = next_reg()
         pilot word_loaded = next_reg()
         ir_load(word_loaded, var_ptr)
-        ir_call_1(word_snapshot, "@freak_llvm_word_clone", word_loaded)
+        ir_call_1(word_snapshot, "@freak_llvm_word_share_or_clone", word_loaded)
         pilot word_suffix = llvm_emit_expr(rhs_w)
         pilot word_concat = next_reg()
         ir_call_2(word_concat, "@freak_llvm_word_concat", word_snapshot, word_suffix)
@@ -4160,7 +4342,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot word_prev = next_reg()
         ir_load(word_prev, var_ptr)
         pilot word_release_suffix = "0"
-        if llvm_word_expr_is_owned_temporary(rhs_w) { word_release_suffix = "1" }
+        if llvm_word_expr_needs_release(rhs_w) { word_release_suffix = "1" }
         pilot word_appended = next_reg()
         ir_call_3(word_appended, "@freak_llvm_word_append_owned", word_prev, reg, word_release_suffix)
         ir_store(word_appended, var_ptr)
@@ -4179,7 +4361,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             pilot rhs_kind: word = array_get(ast_expr_kinds, rhs_idx)
             if llvm_word_expr_needs_clone(rhs_w) {
                 pilot clone_reg = next_reg()
-                ir_call_1(clone_reg, "@freak_llvm_word_clone", reg)
+                ir_call_1(clone_reg, "@freak_llvm_word_share_or_clone", reg)
                 stored_reg = clone_reg
             }
             pilot previous_reg = next_reg()
@@ -4213,7 +4395,7 @@ task llvm_emit_stmt_when(eid: word) -> void {
     pilot target_type = llvm_infer_expr_type(expr_id_w)
     pilot cases_str: word = array_get(ast_stmt_bodies, i)
     pilot saved_when_word_slots = llvm_owned_slots_count
-    if target_type.starts_with("w") and llvm_word_expr_is_owned_temporary(expr_id_w) {
+    if target_type.starts_with("w") and llvm_word_expr_needs_release(expr_id_w) {
         -- The SSA target dominates every case/exit path. Tracking the value
         -- directly avoids a loop-local alloca that grows the stack per
         -- iteration while preserving the existing exact-once cleanup paths.
@@ -4262,7 +4444,7 @@ task llvm_emit_stmt_when(eid: word) -> void {
                     if target_type.starts_with("w") {
                         pilot word_cmp = next_reg()
                         ir_call_2(word_cmp, "@freak_llvm_word_eq", target_reg, cmp_val)
-                        if llvm_word_expr_is_owned_temporary(c_expr) {
+                        if llvm_word_expr_needs_release(c_expr) {
                             ir_call_void_2("@freak_llvm_word_release_replaced", cmp_val, "0")
                         }
                         ir_icmp(cmp_res, "ne", word_cmp, "0")
@@ -4508,6 +4690,8 @@ task llvm_emit_runtime_decls() -> void {
     ir_declare("void", "@freak_v3_array_release", 1)
     ir_declare("i64", "@freak_v3_shape_new", 1)
     ir_declare("void", "@freak_v3_shape_init", 4)
+    ir_declare("void", "@freak_v3_shape_init_run", 12)
+    ir_declare("i64", "@freak_llvm_word_concat_growable", 3)
     ir_declare("i64", "@freak_v3_shape_retain", 1)
     ir_declare("void", "@freak_v3_shape_release", 1)
     ir_declare("i64", "@freak_v3_shape_take", 2)

@@ -174,7 +174,6 @@ Freak-lang/
 │   ├── hello.fk               # Canonical hello world
 │   ├── anime.fk
 │   ├── closures.fk
-│   ├── maybe.fk
 │   ├── operator_overload.fk
 │   ├── process.fk
 │   ├── bytes.fk

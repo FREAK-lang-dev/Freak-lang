@@ -300,10 +300,15 @@ def assert_builtin_signature_parity(repo: Path) -> None:
     assert "int64_t freak_word_compare(freak_word a, freak_word b);" in runtime_header
     assert "int64_t freak_word_compare(freak_word a, freak_word b) {" in runtime_c
     assert "int64_t freak_llvm_word_compare(int64_t left,int64_t right);" in runtime_header
-    assert (
+    # The LLVM wrapper may decide early on the first differing byte, but any
+    # case it cannot settle must still fall through to freak_word_compare.
+    compare_start = llvm_runtime_c.index(
         "int64_t freak_llvm_word_compare(int64_t left,int64_t right) {\n"
-        "    return freak_word_compare(freak_llvm_word_view(left),freak_llvm_word_view(right));\n}"
-        in llvm_runtime_c
+    )
+    compare_body = llvm_runtime_c[compare_start:llvm_runtime_c.index("\n}\n", compare_start)]
+    assert (
+        "    return freak_word_compare(freak_llvm_word_view(left),freak_llvm_word_view(right));"
+        in compare_body
     )
     assert 'ir_declare("i64", "@freak_llvm_word_compare", 2)' in llvm_source
     internal_lowering_intrinsics = {
@@ -349,18 +354,16 @@ def assert_builtin_signature_parity(repo: Path) -> None:
 
 def assert_ci_shell_contract(repo: Path) -> None:
     """
-    Verify that required CI workflow steps explicitly use Bash shells.
+    Verify that every CI step that runs this gate explicitly uses Bash.
     """
     workflow = (repo / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    for step_name in (
-        "V3 parser/type errors gate code generation",
-        "V3 word replacement ownership",
-    ):
-        marker = f"      - name: {step_name}\n"
-        start = workflow.index(marker)
-        end = workflow.find("\n      - name: ", start + len(marker))
-        block = workflow[start:] if end < 0 else workflow[start:end]
-        assert "\n        shell: bash\n" in block, (
+    step_name = "Test - PR-built release-shaped V3 acceptance"
+    marker = f"      - name: {step_name}\n"
+    blocks = workflow.split(marker)[1:]
+    assert blocks, f"{step_name} is missing from ci.yml"
+    for rest in blocks:
+        block = rest.split("\n      - name: ", 1)[0]
+        assert "        shell: bash\n" in block, (
             f"{step_name} must use bash so $EXT expands on Windows"
         )
 

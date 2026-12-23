@@ -4,7 +4,7 @@
 -- The visual identity of FREAK. Make it beautiful.
 -- ===================================================================
 
-pilot CLI_VERSION = FREAK_VERSION
+pilot CLI_VERSION = FREAK_BUILD_VERSION
 pilot CLI_CODENAME = "Afterburner"
 
 -- ── ANSI Reset & Styles ──────────────────────────────
@@ -242,8 +242,11 @@ task cli_fail_quote(seed: int) -> word {
 task cli_version_display() -> word {
     if FREAK_V35_BUILD_ID == "release-v" + CLI_VERSION { give back CLI_VERSION }
     if FREAK_V35_BUILD_ID.starts_with("prerelease-v") { give back FREAK_V35_BUILD_ID.substring(12, FREAK_V35_BUILD_ID.length() - 12) }
-    if FREAK_V35_BUILD_ID.starts_with("dev-") { give back CLI_VERSION + "-dev+" + FREAK_V35_BUILD_ID.substring(4, FREAK_V35_BUILD_ID.length() - 4) }
-    give back CLI_VERSION + "-dev"
+    -- Between releases CLI_VERSION already ends in "-dev" (0.16.2-dev).
+    pilot dev_version = CLI_VERSION
+    if not dev_version.ends_with("-dev") { dev_version = dev_version + "-dev" }
+    if FREAK_V35_BUILD_ID.starts_with("dev-") { give back dev_version + "+" + FREAK_V35_BUILD_ID.substring(4, FREAK_V35_BUILD_ID.length() - 4) }
+    give back dev_version
 }
 
 task cli_show_version() -> void {

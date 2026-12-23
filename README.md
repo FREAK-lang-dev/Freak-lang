@@ -578,6 +578,15 @@ IRBuilder objects retain their native section layout. Runtime objects built for
 this profile have a distinct cache identity. The profile keeps debug information
 and requires LTO to be off.
 
+Release archives carry FREAK's C runtime already compiled, in
+`runtime/prebuilt/`, so ordinary native builds only compile your program and
+link. `freak` accepts exactly the objects it was built with, and only while
+the runtime sources beside them are unchanged; anything else compiles the
+runtime from source as before. Cross, LTO, `--size-sections` and non-default
+runtime builds always use the sources. The packaged objects have no debug
+information: to step into the C runtime itself, build with
+`FREAK_RUNTIME_BUNDLE=off`.
+
 Source builds can reuse verified runtime object files across programs while
 compiling user code and linking afresh. Reuse requires a complete compiler,
 support-library, runtime, and header context, and a private cache directory.

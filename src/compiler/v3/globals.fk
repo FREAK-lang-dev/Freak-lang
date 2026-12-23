@@ -6,8 +6,14 @@
 -- ===================== VERSION =====================================
 -- Generated/synchronized by tools/release_version.py from the root VERSION.
 -- Release bumps change the version through that one command only.
+-- FREAK_VERSION names the last release (std bundles and compatibility ranges
+-- use it). FREAK_BUILD_VERSION is what a build reports: between releases it is
+-- the next patch as a prerelease, so a main build never claims a release it is
+-- not. The tagged release workflow stamps it to FREAK_VERSION
+-- (`tools/release_version.py stamp --tag vX.Y.Z`) before compiling.
 pilot FREAK_VERSION = "0.16.1"
-pilot FREAKC_VERSION = FREAK_VERSION
+pilot FREAK_BUILD_VERSION = "0.16.2-dev"
+pilot FREAKC_VERSION = FREAK_BUILD_VERSION
 pilot FREAKC_CODENAME = "Afterburner"
 pilot FREAK_V3_ABI = "freak-v3-abi-1"
 pilot FREAK_V3_RUNTIME_API = "freak-v3-runtime-api-11"
