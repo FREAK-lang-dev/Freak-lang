@@ -7126,7 +7126,15 @@ task v4_borrowck_collect_call_callee_paths(borrow_id: int, result_id: int, mir_i
             give back
         }
         if closure_contract == v4_ty_closure_mut_callable {
-            v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_path_loan_mut, v4_borrowck_value_text(mir_id, body_id, callee_rvalue), stmt_id, block_id)
+            -- Two calls in one statement (`step() + step()`) run one after
+            -- the other: each loan ends with its call, so one path is kept.
+            pilot callee_text = v4_borrowck_value_text(mir_id, body_id, callee_rvalue)
+            pilot seen = v4_borrowck_result_path_count(borrow_id, result_id) - 1
+            repeat until seen < 0 or v4_borrowck_path_stmt(borrow_id, result_id, seen) != stmt_id {
+                if v4_borrowck_path_kind(borrow_id, result_id, seen) == v4_borrowck_path_loan_mut and v4_borrowck_path_text(borrow_id, result_id, seen) == callee_text { give back }
+                seen -= 1
+            }
+            v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_path_loan_mut, callee_text, stmt_id, block_id)
             give back
         }
     }
