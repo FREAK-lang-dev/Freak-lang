@@ -1,8 +1,8 @@
 -- ===================================================================
 -- freak_ty - V4 type signature and primitive type helpers
 -- ===================================================================
--- Depends on freak_span, freak_diag, freak_lex, freak_parse,
--- freak_hir, and freak_resolve.
+-- Depends on freak_span, freak_diag, freak_hir, and freak_resolve.
+-- Reads no lexer, parser or token kind: freak_hir says what the source says.
 -- This first type layer builds item-level signatures and owns the
 -- primitive type vocabulary. MIR uses these helpers while lowering
 -- rvalues so the pipeline can start carrying concrete type facts
