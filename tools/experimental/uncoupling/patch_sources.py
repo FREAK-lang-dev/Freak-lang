@@ -91,12 +91,12 @@ replace('run.fk','''    pilot cache_file = binary + ".freak-run-cache"
     if cli_elf2 { cache_file = binary + ".freak-phase2-receipt" }
 ''')
 replace('run.fk','''        pilot expected_record = cli_run_cache_record(fingerprint, binary)
-        if expected_record != "" and fs::read(cache_file) == expected_record { cache_hit = true }
+        if expected_record != "" and cli_run_proof_matches(cache_file, expected_record) { cache_hit = true }
 ''','''        if cli_elf2 {
             cache_hit = cli_elf2_receipt(src_file, binary, fingerprint, "receipt-check")
         } else {
             pilot expected_record = cli_run_cache_record(fingerprint, binary)
-            if expected_record != "" and fs::read(cache_file) == expected_record { cache_hit = true }
+            if expected_record != "" and cli_run_proof_matches(cache_file, expected_record) { cache_hit = true }
         }
 ''')
 replace('run.fk','''        pilot confirmed_record = cli_run_cache_record(confirmed, binary)
@@ -112,13 +112,13 @@ replace('run.fk','''        fs::write(cache_file, confirmed_record)
         } else { fs::write(cache_file, confirmed_record) }
 ''')
 replace('run.fk','''    pilot launch_record = cli_run_cache_record(launch_fingerprint, binary)
-    if launch_fingerprint == "" or launch_record == "" or launch_fingerprint != fingerprint or not fs::exists(cache_file) or fs::read(cache_file) != launch_record {
+    if launch_fingerprint == "" or launch_record == "" or launch_fingerprint != fingerprint or not fs::exists(cache_file) or not cli_run_proof_matches(cache_file, launch_record) {
 ''','''    pilot launch_ok = false
     if cli_elf2 {
         launch_ok = launch_fingerprint != "" and launch_fingerprint == fingerprint and cli_elf2_receipt(src_file, binary, launch_fingerprint, "receipt-check")
     } else {
         pilot launch_record = cli_run_cache_record(launch_fingerprint, binary)
-        launch_ok = launch_fingerprint != "" and launch_record != "" and launch_fingerprint == fingerprint and fs::exists(cache_file) and fs::read(cache_file) == launch_record
+        launch_ok = launch_fingerprint != "" and launch_record != "" and launch_fingerprint == fingerprint and fs::exists(cache_file) and cli_run_proof_matches(cache_file, launch_record)
     }
     if not launch_ok {
 ''')
