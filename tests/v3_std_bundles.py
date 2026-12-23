@@ -219,9 +219,85 @@ def check_verbose_selection(h: Harness, work: Path) -> None:
             if path.is_dir():
                 path.rmdir()
             path.write_bytes(saved)
+    # The bundled manifest is not needed to identify an independently
+    # qualified selected store bundle or a digest-bound project pin.
+    bundled_manifest = payload / "std" / "std.toml"
+    bundled_bytes = bundled_manifest.read_bytes()
+    bundled_manifest.unlink()
+    bundled_manifest.mkdir()
+    pin = project / "std.lock"
+    try:
+        report("verbose selected with refused bundled manifest", "Resolved stdlib bundle: 0.16.1 (selected)")
+        digest = hashlib.sha256((store / "std.toml").read_bytes()).hexdigest()
+        pin.write_text(f'version = "0.16.1"\nmanifest_sha256 = "{digest}"\n', encoding="utf-8")
+        report("verbose digest pin with refused bundled manifest", "Resolved stdlib bundle: 0.16.1 (pinned)")
+        # A bare version pin might refer to the unobserved bundled version.
+        pin.write_text('version = "0.16.1"\n', encoding="utf-8")
+        incomplete("verbose bare pin with refused bundled manifest")
+        pin.write_text('version = "invalid"\n', encoding="utf-8")
+        report("verbose invalid pin with refused bundled manifest", "Resolved stdlib bundle: unavailable; see freak doctor --json")
+        pin.write_text('version = "bundled"\n', encoding="utf-8")
+        incomplete("verbose bundled pin with refused bundled manifest")
+        pin.unlink()
+        selected = h.config / "std" / "selected"
+        saved = selected.read_bytes()
+        selected.write_text('version = "bundled"\n', encoding="utf-8")
+        try:
+            incomplete("verbose bundled selection with refused bundled manifest")
+        finally:
+            selected.write_bytes(saved)
+    finally:
+        pin.unlink(missing_ok=True)
+        bundled_manifest.rmdir()
+        bundled_manifest.write_bytes(bundled_bytes)
+    if os.name != "nt":
+        target = bundled_manifest.with_name("actual-bundled-manifest")
+        bundled_manifest.rename(target)
+        bundled_manifest.symlink_to(target.name)
+        try:
+            h.expect("ordinary selection follows bundled manifest symlink", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "selected"')
+            report("verbose selected with bundled manifest symlink", "Resolved stdlib bundle: 0.16.1 (selected)")
+            pin.write_text(f'version = "0.16.1"\nmanifest_sha256 = "{digest}"\n', encoding="utf-8")
+            h.expect("ordinary digest pin follows bundled manifest symlink", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "pinned"')
+            report("verbose digest pin with bundled manifest symlink", "Resolved stdlib bundle: 0.16.1 (pinned)")
+            pin.write_text('version = "0.16.1"\n', encoding="utf-8")
+            h.expect("ordinary bare pin follows bundled manifest symlink", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "pinned"')
+            incomplete("verbose bare pin with bundled manifest symlink")
+        finally:
+            pin.unlink(missing_ok=True)
+            bundled_manifest.unlink()
+            target.rename(bundled_manifest)
+    # A fully read invalid marker is not an incomplete inspection. In
+    # particular, marker contents can collide with reader diagnostic tokens.
+    marker = runtime / "freak_runtime_api"
+    saved = marker.read_bytes()
+    observed_invalid = (b"", b"missing", b"unreadable", b"oversized-marker", b"resolution-error")
+    try:
+        for contents in observed_invalid:
+            marker.write_bytes(contents)
+            result = report(f"verbose selected readable invalid runtime marker {contents!r}",
+                            "Resolved stdlib bundle: 0.16.0 (bundled)", "Stdlib selection: fallback")
+            assert "metadata inspection incomplete" not in result, result
+        marker.unlink()
+        incomplete("verbose missing runtime marker")
+        marker.write_bytes(b"x" * 4097)
+        incomplete("verbose oversized runtime marker")
+    finally:
+        marker.write_bytes(saved)
     pin = project / "std.lock"
     pin.write_text('version = "0.16.1"\n', encoding="utf-8")
     report("verbose valid pin", "Resolved stdlib bundle: 0.16.1 (pinned)")
+    try:
+        for contents in observed_invalid:
+            marker.write_bytes(contents)
+            result = report(f"verbose pinned readable invalid runtime marker {contents!r}",
+                            "Resolved stdlib bundle: unavailable; see freak doctor --json")
+            assert "metadata inspection incomplete" not in result, result
+    finally:
+        marker.write_bytes(saved)
     if os.name != "nt":
         marker = runtime / "freak_runtime_api"
         target = runtime / "actual-runtime-api"

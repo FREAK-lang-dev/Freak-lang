@@ -255,6 +255,9 @@ task cli_std_is_pinned(name: word) -> bool {
 -- size limit; the bounded descriptor read also checks that the file is regular.
 pilot cli_std_report_read_problem = ""
 pilot cli_std_report_inspection_incomplete = false
+-- A refused bundled manifest matters only when that bundle participates in
+-- the active selection (including a numeric pin without a manifest digest).
+pilot cli_std_report_bundled_inspection_incomplete = false
 task cli_std_report_read_text(path: word) -> word {
     cli_std_report_read_problem = ""
     pilot read = fs::read_bytes_limit_ticket(path, FREAK_STD_BUNDLE_LIMIT)
@@ -316,10 +319,9 @@ task cli_std_fit_problem(manifest: int) -> word {
     pilot mut actual = ""
     if cli_std_version_report {
         actual = cli_payload_marker_value(cli_find_runtime_dir(), "freak_runtime_api")
-        -- Sentinel results from the anchored reader do not establish the
-        -- runtime's API level. In particular, ordinary reads can follow a
-        -- valid marker symlink that report mode deliberately refuses.
-        if actual == "missing" or actual == "unreadable" or actual == "oversized-marker" or actual == "resolution-error" {
+        -- Use read status, not marker content: a readable invalid marker is
+        -- evidence of incompatibility, unlike a refused symlink or failed read.
+        if not cli_payload_marker_inspection_complete {
             cli_std_report_inspection_incomplete = true
             give back "runtime API metadata could not be inspected"
         }
@@ -582,6 +584,8 @@ task cli_std_resolve() -> bool {
     pilot bundled = cli_std_read_manifest(bundled_dir, true)
     cli_std_bundled_version = stdm_get(bundled, "std.version")
     if cli_std_version_report { cli_std_bundled_version_observed = cli_std_manifest_from_file and stdm_problem(bundled) == "" }
+    cli_std_report_bundled_inspection_incomplete = cli_std_report_inspection_incomplete
+    cli_std_report_inspection_incomplete = false
     if cli_std_bundled_version == "" { cli_std_bundled_version = FREAK_VERSION }
     array_release(bundled)
     cli_std_last_error = ""
@@ -614,6 +618,11 @@ task cli_std_resolve() -> bool {
         if cli_std_read_present and (expected.length() != 64 or not cli_std_hex(expected)) {
             cli_std_error = cli_std_pin_file + " has a malformed manifest_sha256"
             give back false
+        }
+        -- A bare numeric pin can name the bundled version. A refused bundled
+        -- manifest leaves that choice unobserved, even if a stored version fits.
+        if cli_std_version_report and expected == "" and cli_std_report_bundled_inspection_incomplete and cli_std_valid_version(pinned) {
+            cli_std_report_inspection_incomplete = true
         }
         -- "bundled" is the explicit opt-in. A numeric pin that only names the
         -- bundled version number still has to match its recorded manifest.
