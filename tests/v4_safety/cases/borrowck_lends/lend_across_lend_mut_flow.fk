@@ -1,0 +1,18 @@
+-- A word read before a `?` operand that lends the same word mutably would
+-- have to be copied out first, so the expression is refused by name.
+-- bible: 4.1
+-- expect: reject mir
+-- error: borrowed argument across control flow is not yet supported
+
+task swap(lend mut s: word) -> maybe<word> {
+    s = "z"
+    give back some("y")
+}
+task g() -> maybe<word> {
+    pilot mut s = "a" + "b"
+    give back some(s + swap(lend mut s)?)
+}
+task main() -> int {
+    say g() or else "none"
+    give back 0
+}

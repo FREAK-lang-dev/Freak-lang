@@ -1,0 +1,15 @@
+-- Meiya tracks the parts of a temporary like any local's: a part moved out
+-- into a pilot moves on, and using it after that is refused.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: moved
+
+shape Named { name: word, tag: word }
+task make() -> Named { give back Named { name: "a" + "b", tag: "c" + "d" } }
+task eat(w: word) -> int { give back w.length() }
+task main() -> int {
+    pilot n = make().name
+    pilot k = eat(n)
+    say n
+    give back k
+}
