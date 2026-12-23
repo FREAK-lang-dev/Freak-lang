@@ -1,0 +1,76 @@
+-- `?`, `and` and `or` inside index operands, map keys, shape fields and the
+-- targets of stores: each operand runs once, left to right, and a `?` that
+-- finds nobody leaves before anything after it runs.
+
+task spot(k: int) -> maybe<int> { say "at {k}"
+ if k < 0 { give back nobody }
+ give back some(k) }
+task name_of(k: int) -> maybe<word> { if k < 0 { give back nobody }
+ give back some("k" + word_from_int(k)) }
+task sure(k: int) -> bool { say "yes {k}"
+ give back k > 0 }
+task choose(b: bool) -> int { if b { give back 1 }
+ give back 0 }
+task run(a: int, b: int) -> maybe<word> {
+    pilot xs = ["p" + "0", "p" + "1", "p" + "2"]
+    pilot grid = [[1, 2], [3, 4]]
+    pilot mut m: Map<word, int> = {"k1": 10, "k2": 20}
+    m.set(name_of(b)?, spot(7)?)
+    pilot n = grid[spot(a)?][spot(b)?] + grid[choose(sure(a) and sure(b))][1]
+    say n
+    say m[name_of(a)?]
+    say xs[spot(a)?] + xs[spot(b)?]
+    check m.get(name_of(b)?) { got v -> { say v } nobody -> { say "none" } }
+    give back some(xs[spot(b)?] + "!")
+}
+shape P { n: int, name: word }
+task slot(k: int) -> maybe<int> { say "at {k}"
+ give back some(k) }
+task nm(k: int) -> maybe<word> { give back some("w" + word_from_int(k)) }
+task stores() -> maybe<int> {
+    pilot mut xs = [1, 2, 3]
+    pilot mut ws = ["a" + "b", "c" + "d"]
+    pilot mut m: Map<word, int> = {"a": 1}
+    pilot mut ps = [P { n: 1, name: "x" }]
+    pilot key = "a"
+    xs[0] += slot(4)?
+    ws[1] += nm(3)?
+    ws[slot(0)?] += nm(5)?
+    m[key] += slot(6)?
+    m[nm(1)?] = slot(7)?
+    ps[0].n += slot(8)?
+    ps[slot(0)?].name = nm(9)?
+    ps[slot(0)?].name += nm(1)?
+    say xs[0]
+    say ws[0] + ws[1]
+    say m[key] + m["w1"]
+    say ps[0].name + word_from_int(ps[0].n)
+    give back some(0)
+}
+shape Q { name: word, n: int }
+task order() -> maybe<int> {
+    pilot mut xs = [1, 2, 3]
+    xs[shown(1)] = spot(9)?
+    xs[shown(2)] = shown(8)
+    give back some(xs[1] + xs[2])
+}
+task shown(k: int) -> int {
+    say "shown {k}"
+    give back k
+}
+task fields(k: int) -> maybe<word> {
+    pilot q = Q { name: name_of(k)?, n: spot(k)? }
+    pilot x = "abc"
+    -- `?` belongs to the call before it, not to the whole sum.
+    give back some(x + q.name + name_of(q.n)? + "<" + word_from_int(1 + spot(2)?) + ">")
+}
+task main() -> int {
+    say run(1, 0) or else "none"
+    say run(1, 0 - 1) or else "none"
+    say run(0 - 1, 0) or else "none"
+    say stores() or else 1
+    say order() or else 0
+    say fields(4) or else "none"
+    say fields(0 - 4) or else "none"
+    give back 0
+}
