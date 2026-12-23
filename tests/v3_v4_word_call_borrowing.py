@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Measure real heap-word copies and execute conservative C call ownership.
 
-The linker's clone wrapper counts actual copied bytes, so the hot-reader test
-detects a compiler that merely hides emitted clone text. ASan/UBSan and the
+The linker's clone wrapper counts the bytes copied by the clones the generated
+program asks for, so the hot-reader test detects a compiler that merely hides
+emitted clone text. A copy a runtime method makes for its own new result (as
+`replace` does) is not a call-ownership copy and is not counted. ASan/UBSan and the
 runtime owner audit verify borrowed inputs, independent results and rejected
 escape/effect cases. An optional baseline compiler proves the same observable
 semantics with the original owning path and its higher hot-reader copy count.
