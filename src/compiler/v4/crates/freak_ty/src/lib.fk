@@ -3448,7 +3448,55 @@ task v4_ty_types_compatible(expected_ty: word, actual_ty: word) -> bool {
         }
         give back true
     }
-    give back false
+    give back v4_ty_task_type_accepts(expected_ty, actual_ty)
+}
+
+-- A task type spells a named parameter's contract in front of the name
+-- (`lend text:word`) and an unnamed one's in front of the type (`lend word`).
+-- One text for both; `mut` is the task's own business, not the caller's.
+task v4_ty_function_type_param_contract(type_text: word, param_id: int) -> word {
+    pilot name = v4_ty_function_type_param_name(type_text, param_id)
+    pilot surface = v4_ty_function_type_param_surface(type_text, param_id)
+    pilot last_space = 0 - 1
+    pilot idx = 0
+    repeat until idx >= name.length() {
+        if name.char_at(idx) == " " { last_space = idx }
+        idx += 1
+    }
+    if last_space < 0 { give back surface }
+    pilot contract = v4_slice(name, 0, last_space)
+    if contract == "mut" { give back surface }
+    give back contract + " " + surface
+}
+
+-- `task(int) -> int` names no parameter, so a task of that shape fits it
+-- whatever its own parameter is called. A name the expected type does spell
+-- must match. Types and result are compared exactly: a task value is called
+-- through a pointer, so nothing converts on the way.
+task v4_ty_task_types_same_frame(expected_ty: word, actual_ty: word) -> bool {
+    if not v4_ty_is_surface_task_function_type(expected_ty) or not v4_ty_is_surface_task_function_type(actual_ty) { give back false }
+    if v4_ty_function_type_abi_specs(expected_ty) != v4_ty_function_type_abi_specs(actual_ty) { give back false }
+    pilot count = v4_ty_function_type_param_count(expected_ty)
+    if count != v4_ty_function_type_param_count(actual_ty) { give back false }
+    pilot param_id = 0
+    repeat until param_id >= count {
+        pilot name = v4_ty_function_type_param_name(expected_ty, param_id)
+        if name != "" and name != v4_ty_function_type_param_name(actual_ty, param_id) { give back false }
+        param_id += 1
+    }
+    give back true
+}
+
+task v4_ty_task_type_accepts(expected_ty: word, actual_ty: word) -> bool {
+    if not v4_ty_task_types_same_frame(expected_ty, actual_ty) { give back false }
+    if v4_ty_function_type_return_text(expected_ty) != v4_ty_function_type_return_text(actual_ty) { give back false }
+    pilot count = v4_ty_function_type_param_count(expected_ty)
+    pilot param_id = 0
+    repeat until param_id >= count {
+        if v4_ty_function_type_param_contract(expected_ty, param_id) != v4_ty_function_type_param_contract(actual_ty, param_id) { give back false }
+        param_id += 1
+    }
+    give back true
 }
 
 task v4_ty_is_declared_simple_type_name(ty_id: int, type_name: word) -> bool {
@@ -13201,6 +13249,18 @@ task v4_ty_match_signature_type_env_mode(ty_id: int, sig_id: int, expected_ty: w
             give back v4_ty_generic_env_fail
         }
         give back v4_ty_match_signature_type_env_mode(ty_id, sig_id, v4_ty_fixed_array_element_type(expected_ty), v4_ty_fixed_array_element_type(actual_ty), env, false)
+    }
+    if v4_ty_task_types_same_frame(expected_ty, actual_ty) {
+        pilot next_env = v4_ty_match_signature_type_env_mode(ty_id, sig_id, v4_ty_function_type_return_text(expected_ty), v4_ty_function_type_return_text(actual_ty), env, false)
+        pilot param_id = 0
+        pilot param_count = v4_ty_function_type_param_count(expected_ty)
+        repeat until param_id >= param_count or next_env == v4_ty_generic_env_fail {
+            next_env = v4_ty_match_signature_type_env_mode(ty_id, sig_id, v4_ty_function_type_param_contract(expected_ty, param_id), v4_ty_function_type_param_contract(actual_ty, param_id), next_env, false)
+            param_id += 1
+        }
+        if next_env == v4_ty_generic_env_fail { give back next_env }
+        if v4_ty_task_type_accepts(v4_ty_apply_generic_env(expected_ty, next_env), actual_ty) { give back next_env }
+        give back v4_ty_generic_env_fail
     }
     if v4_ty_types_compatible(expected_ty, actual_ty) {
         give back env
