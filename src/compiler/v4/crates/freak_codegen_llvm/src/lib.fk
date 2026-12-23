@@ -1785,12 +1785,76 @@ task v4_codegen_llvm_local_slot(local_id: int) -> word {
     give back "%local." + word_from_int(local_id) + ".addr"
 }
 
+-- Names the native runtime takes from the C library, POSIX, Win32 and
+-- Winsock, plus the rest of the C names a program links. A FREAK task may
+-- use any of them (`task connect`, `task time`): without a private symbol it
+-- would replace the library's function for the runtime too, or clash with it
+-- at link time. check_v4_native_c_names compares this list with what the
+-- runtime objects import on each host, so extend it when that gate asks.
+task v4_codegen_llvm_c_library_names() -> word {
+    pilot names = " AdjustWindowRect AssignProcessToJobObject BitBlt CloseHandle CommandLineToArgvW CompareStringOrdinal "
+    names = names + "ConvertThreadToFiber CreateCompatibleDC CreateDIBSection CreateDirectoryW CreateFiberEx CreateFileW "
+    names = names + "CreateFontA CreateJobObjectW CreatePipe CreateProcessW CreateWindowExA DefWindowProcA DeleteDC DeleteFiber "
+    names = names + "DeleteFileW DeleteObject DeleteProcThreadAttributeList DestroyWindow DispatchMessageA DuplicateHandle "
+    names = names + "FindClose FindFirstFileA FindFirstFileW FindNextFileA FindNextFileW FlushFileBuffers FormatMessageA "
+    names = names + "FreeEnvironmentStringsW FreeLibrary GdiFlush GetClientRect GetCommandLineW GetConsoleMode GetConsoleWindow "
+    names = names + "GetCurrentProcess GetCurrentProcessId GetCurrentThread GetDC GetEnvironmentStringsW GetEnvironmentVariableA "
+    names = names + "GetEnvironmentVariableW GetExitCodeProcess GetFileAttributesExW GetFileAttributesW "
+    names = names + "GetFileInformationByHandle GetFileInformationByHandleEx GetFileType GetFinalPathNameByHandleW "
+    names = names + "GetFullPathNameW GetLastError GetModuleFileNameW GetModuleHandleA GetModuleHandleW GetProcAddress "
+    names = names + "GetProcessHeap GetStdHandle GetSystemInfo GetSystemTimeAsFileTime GetTextExtentPoint32A "
+    names = names + "GetVolumeInformationByHandleW HeapAlloc HeapFree InitOnceExecuteOnce InitializeProcThreadAttributeList "
+    names = names + "IntersectClipRect IntersectRect IsRectEmpty IsThreadAFiber IsWindowVisible LoadCursorA LoadLibraryA "
+    names = names + "LoadLibraryExW LoadLibraryW LocalFree MoveFileExW MultiByteToWideChar OpenFileById OpenProcess PeekMessageA "
+    names = names + "PeekNamedPipe QueryPerformanceCounter QueryPerformanceFrequency ReOpenFile ReadFile RegisterClassA ReleaseDC "
+    names = names + "RemoveDirectoryW ResumeThread RtlSecureZeroMemory ScreenToClient SelectClipRgn SelectObject SetBkMode "
+    names = names + "SetConsoleCP SetConsoleMode SetConsoleOutputCP SetEnvironmentVariableA SetEnvironmentVariableW "
+    names = names + "SetFileInformationByHandle SetHandleInformation SetInformationJobObject SetLastError SetNamedPipeHandleState "
+    names = names + "SetTextColor SetWindowTextA ShowWindow Sleep SwitchToFiber TerminateJobObject TerminateProcess TextOutA "
+    names = names + "TranslateMessage UpdateProcThreadAttribute UpdateWindow VirtualAlloc WSAGetLastError WSAPoll WSASetLastError "
+    names = names + "WSAStartup WaitForSingleObject WideCharToMultiByte WriteConsoleW WriteFile abort abs accept accept4 access "
+    names = names + "acos alarm arc4random_buf asin atan atan2 atexit atof atoi atoll bind bsearch calloc cbrt ceil chdir chmod "
+    names = names + "chown clock clock_gettime close closedir closesocket connect cos cosh difftime dirfd div dlclose dlerror "
+    names = names + "dlopen dlsym dup dup2 environ epoll_create1 epoll_ctl epoll_wait erf execv execve execvp exit exp exp2 "
+    names = names + "explicit_bzero fabs faccessat fchmod fclose fcntl fcopyfile fdopen fdopendir ferror fflush fgetc fgetpos "
+    names = names + "fgets fileno flock floor fmax fmin fmod fopen fork fprintf fputc fputs fread free freeaddrinfo freopen frexp "
+    names = names + "fscanf fseek fsetpos fstat fstatat fsync ftell ftruncate fwrite getaddrinfo getc getchar getcwd getenv "
+    names = names + "geteuid gethostname getline getpeername getpgrp getpid getppid getrandom getrlimit gets getsockname "
+    names = names + "getsockopt getuid gmtime_r gmtime_s htonl htons hypot index inet_ntop inet_pton ioctlsocket isalnum isalpha "
+    names = names + "isatty iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit kevent kill kqueue labs "
+    names = names + "ldexp ldiv link linkat listen llabs lldiv localtime localtime_r log log10 log1p log2 longjmp lround lseek "
+    names = names + "lstat malloc memchr memcmp memcpy memmove memset mkdir mkdirat mkdtemp mknod mkstemp mktime mmap modf "
+    names = names + "mprotect munmap nanosleep nearbyint ntohl ntohs open openat opendir pause pclose perror pipe poll popen "
+    names = names + "posix_spawn posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2 "
+    names = names + "posix_spawn_file_actions_addopen posix_spawn_file_actions_destroy posix_spawn_file_actions_init pow prctl "
+    names = names + "pread printf putc putchar puts pwrite qsort raise rand read readdir readlink readv realloc realpath recv "
+    names = names + "recvfrom recvmsg remove rename renameat renameatx_np renamex_np rewind rewinddir rint rmdir round scanf "
+    names = names + "select send sendfile sendmsg sendto setbuf setenv setjmp setpgid setrlimit setsockopt setvbuf shutdown "
+    names = names + "sigaction sigaddset sigaltstack sigemptyset sigismember signal sigpending sigprocmask sigtimedwait sigwait "
+    names = names + "sin sinh sleep snprintf socket sprintf sqrt srand sscanf stat stderr stdin stdout strcat strchr strcmp "
+    names = names + "strcoll strcpy strcspn strdup strerror strftime strlen strncat strncmp strncpy strpbrk strrchr strspn strstr "
+    names = names + "strtod strtok strtol strtoll strtoul strtoull strxfrm symlink syscall sysconf system tan tanh tcgetpgrp "
+    names = names + "tcsetpgrp time tmpfile tmpnam tolower toupper trunc truncate umask uname ungetc unlink unlinkat usleep vfork "
+    names = names + "vfprintf vprintf vsnprintf vsprintf wait waitid waitpid wcschr wcscmp wcslen wcsncmp wmemcmp write writev "
+    -- Clang also calls these on its own while optimizing.
+    names = names + "bcmp bzero cosf exp10 expf fputs_unlocked fwrite_unlocked logf memccpy mempcpy memset_pattern16 powf putchar_unlocked sincos sincosf sinf sqrtf stpcpy stpncpy strndup strnlen "
+    give back names
+}
+
+pilot v4_codegen_llvm_c_names: word = ""
+
+task v4_codegen_llvm_is_c_library_name(name: word) -> bool {
+    if v4_codegen_llvm_c_names == "" { v4_codegen_llvm_c_names = v4_codegen_llvm_c_library_names() }
+    give back v4_codegen_llvm_c_names.contains(" " + name + " ")
+}
+
 -- The source entry remains a normal FREAK task. Only the generated C entry
 -- knows argc/argv and the runtime setup ABI; calls to source main stay FREAK.
 task v4_codegen_llvm_callable_symbol(mir_id: int, name: word) -> word {
     if name == "main" and v4_codegen_llvm_find_mir_body(mir_id, name) >= 0 {
         give back "@freak.user.main"
     }
+    if v4_codegen_llvm_is_c_library_name(name) and v4_codegen_llvm_find_mir_body(mir_id, name) >= 0 { give back "@freak.user." + name }
     give back v4_codegen_llvm_symbol(name)
 }
 
@@ -6369,7 +6433,9 @@ task v4_codegen_llvm_scalar_sum_bridge_instruction(mir: int, body: int, value: i
     pilot child = v4_mir_rvalue_call_arg(mir, body, value, 0)
     pilot carrier = v4_codegen_llvm_type(v4_mir_rvalue_ty(mir, body, value))
     pilot payload_type = v4_codegen_llvm_scalar_sum_bridge_payload(kind)
-    pilot out = "store i64 0, ptr " + tag_slot + "\n  store " + payload_type + " zeroinitializer, ptr " + payload_slot + "\n"
+    pilot zero = "zeroinitializer"
+    if payload_type == "i64" { zero = "0" }
+    pilot out = "store i64 0, ptr " + tag_slot + "\n  store " + payload_type + " " + zero + ", ptr " + payload_slot + "\n"
     out = out + "  call void " + symbol + "(i64 " + v4_codegen_llvm_rvalue_value(mir, body, child) + ", ptr " + tag_slot + ", ptr " + payload_slot + ")\n"
     out = out + "  " + target + ".raw.tag = load i64, ptr " + tag_slot + "\n  " + target + ".payload = load " + payload_type + ", ptr " + payload_slot + "\n"
     out = out + "  " + target + ".tag = icmp ne i64 " + target + ".raw.tag, 0\n"
@@ -6730,7 +6796,10 @@ task v4_codegen_llvm_word_intrinsic_args(mir_id: int, body_id: int, rvalue_id: i
         pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
         pilot expected = v4_ty_word_intrinsic_param_type(kind, arg_id)
         pilot value = v4_codegen_llvm_expected_value(mir_id, body_id, child, expected, v4_codegen_llvm_word_arg_temp(body_id, rvalue_id, arg_id))
-        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_type(expected) + " " + value)
+        if expected == v4_ty_bool {
+            -- Runtime entries take a bool as an i64 (from_bool names its own).
+            v4_codegen_llvm_fragment_push(parts, "i64 " + v4_codegen_llvm_word_arg_temp(body_id, rvalue_id, arg_id) + ".wide")
+        } else { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_type(expected) + " " + value) }
         arg_id += 1
     }
     pilot out = word_join(parts)
@@ -8783,6 +8852,14 @@ task v4_codegen_llvm_map_eq_lines(mir_id: int, key_ty: word, left: word, right: 
     give back "  " + out + " = icmp eq " + v4_codegen_llvm_type(key_ty) + " " + left + ", " + right + "\n"
 }
 
+-- The stack cell v4_codegen_llvm_map_clone_lines copies a counted value
+-- through; it belongs in the helper's entry block, like every other slot.
+task v4_codegen_llvm_map_clone_cell(mir_id: int, value_ty: word, prefix: word) -> word {
+    if v4_ty_canonical_type(v4_mir_ty_id(mir_id), value_ty) == v4_ty_word { give back "" }
+    if v4_codegen_llvm_type_holds_shared(mir_id, value_ty) or v4_codegen_llvm_type_has_route_words(mir_id, value_ty, 0) { give back "  " + prefix + ".cell = alloca " + v4_codegen_llvm_type(value_ty) + "\n" }
+    give back ""
+}
+
 -- A fresh copy of the value at `address` (every word leaf cloned, and every
 -- Shared or Weak handle counted once more, by the list clone glue).
 task v4_codegen_llvm_map_clone_lines(mir_id: int, value_ty: word, address: word, prefix: word, target: word) -> word {
@@ -8793,7 +8870,7 @@ task v4_codegen_llvm_map_clone_lines(mir_id: int, value_ty: word, address: word,
     }
     if v4_codegen_llvm_type_holds_shared(mir_id, value_ty) or v4_codegen_llvm_type_has_route_words(mir_id, value_ty, 0) {
         pilot cell = prefix + ".cell"
-        pilot counted = "  " + cell + " = alloca " + llvm + "\n  " + prefix + ".raw = load " + llvm + ", ptr " + address + "\n  store " + llvm + " " + prefix + ".raw, ptr " + cell + "\n"
+        pilot counted = "  " + prefix + ".raw = load " + llvm + ", ptr " + address + "\n  store " + llvm + " " + prefix + ".raw, ptr " + cell + "\n"
         give back counted + v4_codegen_llvm_clone_glue_at(mir_id, value_ty, cell, address, prefix, 0) + "  " + target + " = load " + llvm + ", ptr " + cell + "\n"
     }
     pilot paths = v4_codegen_llvm_word_leaf_paths(mir_id, value_ty, "")
@@ -8989,7 +9066,7 @@ task v4_codegen_llvm_map_type_runtime_lines(mir_id: int, type_text: word, with_g
         if with_get {
             -- get: a fresh maybe copy of the value, or nobody.
             pilot maybe_llvm = v4_codegen_llvm_type(v4_ty_canonical_type(v4_mir_ty_id(mir_id), "maybe<" + value_ty + ">"))
-            out = out + "define internal " + maybe_llvm + " " + v4_codegen_llvm_map_helper(mir_id, type_text, "get") + "(ptr %h, " + key + " %k)" + open
+            out = out + "define internal " + maybe_llvm + " " + v4_codegen_llvm_map_helper(mir_id, type_text, "get") + "(ptr %h, " + key + " %k)" + open + v4_codegen_llvm_map_clone_cell(mir_id, value_ty, "%copy")
             out = out + "  %at = call i64 " + find + "(ptr %h, " + key + " %k)\n  %found = icmp sge i64 %at, 0\n  br i1 %found, label %hit, label %miss\nhit:\n"
             out = out + "  %entries = load ptr, ptr %h\n  %ep = getelementptr inbounds " + entry + ", ptr %entries, i64 %at\n"
             out = out + "  %vp = getelementptr inbounds " + entry + ", ptr %ep, i32 0, i32 1\n"
@@ -11152,7 +11229,11 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
             repeat until arg_id >= arg_count {
                 pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
                 pilot expected = v4_ty_word_intrinsic_param_type(word_kind, arg_id)
-                v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, child, expected, v4_codegen_llvm_word_arg_temp(body_id, rvalue_id, arg_id)))
+                pilot arg_temp = v4_codegen_llvm_word_arg_temp(body_id, rvalue_id, arg_id)
+                v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, child, expected, arg_temp))
+                if expected == v4_ty_bool and word_kind != "from_bool" {
+                    v4_codegen_llvm_fragment_push(parts, "  " + arg_temp + ".wide = zext i1 " + v4_codegen_llvm_expected_value(mir_id, body_id, child, expected, arg_temp) + " to i64\n")
+                }
                 arg_id += 1
             }
         }
