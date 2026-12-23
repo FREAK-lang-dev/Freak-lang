@@ -643,9 +643,10 @@ MACRO_IMPLEMENTATION_INTERNAL_MARKERS = [
     "v4_macro_runtime_",
 ]
 
-# The mechanical split leaves a bounded source-facing compatibility surface in
-# freak_mir_build. This is an exact, shrinking allowlist: additions and removals
-# both fail the boundary check until the list is deliberately reviewed.
+# Architecture lane A1: freak_mir_build reads no syntax. The lexer, parser,
+# token kind and expansion families are empty and must stay empty: a new source
+# question belongs in a freak_hir source form. The span and diagnostic names are
+# exact, so additions and removals both fail until the list is reviewed.
 MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES = {
     "span": (
         r"\bv4_span_[A-Za-z0-9_]+\b",
@@ -669,114 +670,68 @@ MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES = {
             }
         ),
     ),
-    "lexer": (
-        r"\bv4_lex_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_lex_token_syntax_value",
-                "v4_lex_is_digit",
-                "v4_lex_is_ident_continue",
-                "v4_lex_is_ident_start",
-                "v4_lex_token_count",
-                "v4_lex_token_span",
-                "v4_lex_token_type",
-                "v4_lex_token_value",
-            }
-        ),
-    ),
-    "parser": (
-        r"\bv4_parse_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_parse_closure_close_pipe",
-                "v4_parse_node_span",
-                "v4_parse_stream_id",
-            }
-        ),
-    ),
-    "token kind": (
-        r"\bv4_tok_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_tok_bool",
-                "v4_tok_char",
-                "v4_tok_float",
-                "v4_tok_ident",
-                "v4_tok_int",
-                "v4_tok_keyword",
-                "v4_tok_lifetime",
-                "v4_tok_string",
-                "v4_tok_trivia",
-            }
-        ),
-    ),
+    "lexer": (r"\bv4_lex_[A-Za-z0-9_]+\b", frozenset()),
+    "parser": (r"\bv4_parse_[A-Za-z0-9_]+\b", frozenset()),
+    "token kind": (r"\bv4_tok_[A-Za-z0-9_]+\b", frozenset()),
+    "expansion": (r"\bv4_expand_[A-Za-z0-9_]+\b", frozenset()),
     "span sentinel": (r"\bV4_NO_SPAN\b", frozenset({"V4_NO_SPAN"})),
 }
 
-# Architecture lane A1: freak_ty is the other crate past HIR that still reads
-# tokens. Same rule as MIR Build: an exact, shrinking allowlist of helper
-# names, checked outside the source identity shim below. Removing a family
-# from TY means deleting its names here in the same change.
+# Architecture lane A1: freak_ty reads no syntax either. Same rule as MIR Build:
+# these families are empty and must stay empty.
 TY_TRANSITIONAL_DIRECT_DEPENDENCIES = {
-    "lexer": (
-        r"\bv4_lex_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_lex_is_digit",
-                "v4_lex_is_ident_continue",
-                "v4_lex_is_ident_start",
-                "v4_lex_token_count",
-                "v4_lex_token_span",
-                "v4_lex_token_syntax_value",
-                "v4_lex_token_type",
-                "v4_lex_token_value",
-            }
-        ),
-    ),
-    "parser": (
-        r"\bv4_parse_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_parse_extern_member_end_token",
-                "v4_parse_extern_member_start_token",
-                "v4_parse_node_span",
-            }
-        ),
-    ),
-    "token kind": (
-        r"\bv4_tok_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_tok_bool",
-                "v4_tok_char",
-                "v4_tok_eof",
-                "v4_tok_float",
-                "v4_tok_ident",
-                "v4_tok_int",
-                "v4_tok_keyword",
-                "v4_tok_lifetime",
-                "v4_tok_string",
-                "v4_tok_trivia",
-            }
-        ),
-    ),
+    "lexer": (r"\bv4_lex_[A-Za-z0-9_]+\b", frozenset()),
+    "parser": (r"\bv4_parse_[A-Za-z0-9_]+\b", frozenset()),
+    "token kind": (r"\bv4_tok_[A-Za-z0-9_]+\b", frozenset()),
+    "expansion": (r"\bv4_expand_[A-Za-z0-9_]+\b", frozenset()),
 }
 
-# Architecture lane A1: TY's identity and revision checks read no syntax. They
-# live behind one reviewed shim; each shim task is the only place its helper
-# appears in freak_ty.
-TY_SOURCE_IDENTITY_SHIM = {
-    "v4_ty_source_ready": frozenset({"v4_parse_ready", "v4_lex_ready"}),
-    "v4_ty_source_tree_in_range": frozenset({"v4_parse_tree_files"}),
-    "v4_ty_source_tree_exists": frozenset({"v4_parse_tree_exists"}),
-    "v4_ty_source_tree_file": frozenset({"v4_parse_file_id"}),
-    "v4_ty_source_tree_revision": frozenset({"v4_parse_tree_revision"}),
-    "v4_ty_source_tree_stream": frozenset({"v4_parse_stream_id"}),
-    "v4_ty_source_stream_in_range": frozenset({"v4_lex_stream_files"}),
-    "v4_ty_source_stream_exists": frozenset({"v4_lex_stream_exists"}),
-    "v4_ty_source_stream_file": frozenset({"v4_lex_stream_file"}),
-    "v4_ty_source_stream_revision": frozenset({"v4_lex_stream_revision"}),
+# Architecture lane A1: the editor asks freak_hir what an offset means. It may
+# name a buffer's stream and its query key, and nothing else from the lexer.
+EDITOR_LEXER_ENTRY_POINTS = frozenset({"v4_lex_query_key", "v4_lex_text_cached"})
+
+# Identity and revision checks read no syntax: they say whether a tree or stream
+# still belongs to a file. TY reaches them through these freak_hir tasks; each
+# wraps only its own expansion or lexer identity helper.
+HIR_SOURCE_IDENTITY_SHIM = {
+    "v4_hir_source_ready": frozenset({"v4_expand_parents_ready"}),
+    "v4_hir_source_tree_in_range": frozenset({"v4_expand_parent_tree_in_range"}),
+    "v4_hir_source_tree_exists": frozenset({"v4_expand_parent_tree_exists"}),
+    "v4_hir_source_tree_file": frozenset({"v4_expand_parent_tree_file"}),
+    "v4_hir_source_tree_revision": frozenset({"v4_expand_parent_tree_revision"}),
+    "v4_hir_source_tree_stream": frozenset({"v4_expand_parent_tree_stream"}),
+    "v4_hir_source_stream_in_range": frozenset({"v4_lex_stream_files"}),
+    "v4_hir_source_stream_exists": frozenset({"v4_lex_stream_exists"}),
+    "v4_hir_source_stream_file": frozenset({"v4_lex_stream_file"}),
+    "v4_hir_source_stream_revision": frozenset({"v4_lex_stream_revision"}),
 }
+
+# freak_hir's source forms answer questions about a region of source on demand.
+# They replace token reads in expression lowering. A reader of a stored HIR fact
+# (a parameter, return, field, case or annotation) must not fall back to them,
+# so the stored-fact guards below reject these prefixes next to v4_lex_.
+HIR_SOURCE_FORM_PREFIXES = (
+    "v4_hir_form_",
+    "v4_hir_ctor_",
+    "v4_hir_expr_",
+    "v4_hir_call_",
+    "v4_hir_place_",
+    "v4_hir_stmt_",
+    "v4_hir_loop_",
+    "v4_hir_arc_",
+    "v4_hir_trust_",
+    "v4_hir_pattern_",
+    "v4_hir_word_interp_",
+    "v4_hir_literal_",
+    "v4_hir_cursor_",
+    "v4_hir_doc_",
+    "v4_hir_task_return_type_end",
+)
+# The literal scans take the text to look for, and the cursor and doc families
+# hand text back to the editor. In a later compiler stage either would be the
+# token mirror A1 removes, so each has a fixed set of crates.
+HIR_PRIVATE_SOURCE_SCAN_PATTERN = r"\bv4_hir_form_scan_[A-Za-z0-9_]*\b"
+HIR_EDITOR_SOURCE_PATTERN = r"\bv4_hir_(?:cursor|doc)_[A-Za-z0-9_]*\b"
 
 # Architecture lane A3: codegen makes no HIR, Resolve, expansion, lexer or
 # parser calls (forbidden outright in CRATE_BOUNDARY_FORBIDDEN). Its remaining
@@ -14314,64 +14269,62 @@ def freak_task_chunks(source: str) -> dict[str, str]:
     return chunks
 
 
-def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[str]:
-    """A1 and A3 guards: the freak_ty token allowlist, the TY identity shim and
-    codegen's TY name lookups."""
+def allowlist_drift(crate: str, families: dict, source: str) -> list[str]:
     violations: list[str] = []
-    chunks = freak_task_chunks(ty_source)
-    shim_helpers = frozenset().union(*TY_SOURCE_IDENTITY_SHIM.values())
-    syntax_reference = re.compile(r"\bv4_(?:lex|parse|tok)_[A-Za-z0-9_]*\b")
-    for shim_task, helpers in TY_SOURCE_IDENTITY_SHIM.items():
-        if shim_task not in chunks:
-            violations.append(f"boundary missing: freak_ty source identity shim {shim_task}")
+    for family, (pattern, allowed) in families.items():
+        observed = frozenset(re.findall(pattern, source))
+        if observed == allowed:
             continue
-        # Only the shim's own body is exempt; text after its closing brace
-        # (module-level declarations before the next task) is checked as
-        # ordinary TY code under a separate key.
-        body = freak_task_body(ty_source, shim_task)
-        chunk = chunks[shim_task]
-        if body is None or body not in chunk:
-            violations.append(f"boundary missing: freak_ty source identity shim {shim_task} has no task body")
-            body = ""
-        else:
-            chunks[shim_task] = body
-            residual = chunk.replace(body, "", 1)
-            if syntax_reference.search(residual):
-                chunks[f"{shim_task} (outside its body)"] = residual
+        details: list[str] = []
+        added = sorted(observed - allowed)
+        removed = sorted(allowed - observed)
+        if added:
+            details.append("added=" + ",".join(added))
+        if removed:
+            details.append("removed=" + ",".join(removed))
+        violations.append(f"boundary violation: {crate} transitional {family} allowlist drift: " + " ".join(details))
+    return violations
+
+
+def source_form_violations(hir_source: str, sources: dict[str, str]) -> list[str]:
+    """A1 guards on freak_hir's source readers: the identity tasks wrap only
+    identity helpers, the literal scans stay private, the cursor and doc readers
+    serve the editor alone, and the editor names no token."""
+    violations: list[str] = []
+    syntax_reference = re.compile(r"\bv4_(?:lex|parse|tok|expand)_[A-Za-z0-9_]*\b")
+    masked_hir = freak_mask_line_comments(hir_source)
+    for shim_task, helpers in HIR_SOURCE_IDENTITY_SHIM.items():
+        body = freak_task_body(masked_hir, shim_task)
+        if body is None:
+            violations.append(f"boundary missing: freak_hir source identity task {shim_task}")
+            continue
         observed = frozenset(syntax_reference.findall(body))
         for helper in sorted(helpers - observed):
-            violations.append(
-                f"boundary missing: freak_ty source identity shim {shim_task} no longer wraps {helper}"
-            )
+            violations.append(f"boundary missing: freak_hir source identity task {shim_task} no longer wraps {helper}")
         for extra in sorted(observed - helpers):
             violations.append(
-                f"boundary violation: freak_ty source identity shim {shim_task} reads {extra}; "
-                "a shim wraps only its own identity helpers"
+                f"boundary violation: freak_hir source identity task {shim_task} reads {extra}; "
+                "it wraps only its own identity helpers"
             )
-    outside = "\n".join(text for name, text in chunks.items() if name not in TY_SOURCE_IDENTITY_SHIM)
-    for name, text in chunks.items():
-        if name in TY_SOURCE_IDENTITY_SHIM:
-            continue
-        leaked = sorted(set(_FREAK_IDENT_RE.findall(text)) & shim_helpers)
-        if leaked:
-            violations.append(
-                f"boundary violation: freak_ty.{name or '<top level>'} bypasses the source identity shim: "
-                + ", ".join(leaked)
-            )
-    for family, (pattern, allowed) in TY_TRANSITIONAL_DIRECT_DEPENDENCIES.items():
-        observed = frozenset(re.findall(pattern, outside)) - shim_helpers
-        if observed != allowed:
-            details: list[str] = []
-            added = sorted(observed - allowed)
-            removed = sorted(allowed - observed)
-            if added:
-                details.append("added=" + ",".join(added))
-            if removed:
-                details.append("removed=" + ",".join(removed))
-            violations.append(
-                f"boundary violation: freak_ty transitional {family} allowlist drift: "
-                + " ".join(details)
-            )
+    for crate, source in sources.items():
+        masked = freak_mask_line_comments(source)
+        for scan in sorted(set(re.findall(HIR_PRIVATE_SOURCE_SCAN_PATTERN, masked))):
+            violations.append(f"boundary violation: {crate} searches source by literal text: {scan} is private to freak_hir")
+        if crate == "freak_editor":
+            observed = frozenset(syntax_reference.findall(masked))
+            for extra in sorted(observed - EDITOR_LEXER_ENTRY_POINTS):
+                violations.append(f"boundary violation: freak_editor reads tokens itself: {extra}")
+        else:
+            for reader in sorted(set(re.findall(HIR_EDITOR_SOURCE_PATTERN, masked))):
+                violations.append(f"boundary violation: {crate} uses an editor source reader: {reader}")
+    return violations
+
+
+def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[str]:
+    """A1 and A3 guards: freak_ty reads no syntax and codegen's TY name lookups."""
+    violations = allowlist_drift(
+        "freak_ty", TY_TRANSITIONAL_DIRECT_DEPENDENCIES, freak_mask_line_comments(ty_source)
+    )
     codegen_masked = freak_mask_line_comments(codegen_source)
     observed_lookups = frozenset(re.findall(CODEGEN_TY_NAME_LOOKUP_PATTERN, codegen_masked))
     if observed_lookups != CODEGEN_TY_NAME_LOOKUPS:
@@ -14394,7 +14347,7 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
     if method_arrow_body is None or "v4_ty_infer_arrow_expr_return" not in method_arrow_body:
         violations.append("method arrow shorthand return fallback is not separately pinned")
     for body in (method_return_body or "", method_arrow_body or ""):
-        if "v4_ty_type_text" in body or "v4_ty_return_type_end" in body or "v4_ty_find_top_level_token" in body:
+        if "v4_ty_type_text" in body or "v4_hir_form_type_text" in body or "v4_hir_form_return_arrow" in body or "v4_hir_task_return_type_end" in body:
             violations.append("impl/doctrine method return reader reconstructs a declared type from tokens")
             break
     # A1 task parameters: every public parameter reader answers from HIR (the
@@ -14406,7 +14359,7 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
         arm = body.find("v4_ty_signature_extern_param_member(")
         if arm < 0 or "v4_hir_extern_" not in body:
             violations.append(f"{name} has no HIR extern parameter arm")
-        if "_fallback" in body or "nonordinary" in body or "_token" in body or "v4_lex_" in body:
+        if "_fallback" in body or "nonordinary" in body or "_token" in body or "v4_lex_" in body or any(prefix in body for prefix in HIR_SOURCE_FORM_PREFIXES):
             violations.append(f"{name} reads task parameters from tokens")
     if re.search(r"(?m)^task v4_ty_nonordinary_signature_param_", ty_source):
         violations.append("TY still defines a token fallback for task parameters")
@@ -14415,42 +14368,43 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
         violations.append("extern parameter dispatch does not check the HIR member range")
     for name in ("v4_ty_impl_method_count_uncached", "v4_ty_doctrine_method_count", "v4_ty_doctrine_method_start_token", "v4_ty_item_method_cache_finalize_hir"):
         body = freak_task_body(ty_source, name)
-        if body is None or "v4_ty_skip_item" in body or "v4_lex_token_syntax_value" in body:
+        if body is None or "v4_lex_" in body or any(step in body for step in ("v4_hir_form_next(", "v4_hir_form_first(", "v4_hir_form_item_", "v4_hir_cursor_")):
             violations.append(f"{name} walks method tokens instead of reading HIR method facts")
     return violations
 
 
-# A1 method type arguments: MIR Build reads HIR's method type argument rows
+# A1 method type arguments: calls are read from HIR's method type argument rows
 # instead of pairing angle brackets or spelling the list from tokens.
 MIR_BUILD_METHOD_TYPE_ARG_READERS = (
-    "v4_mir_generic_method_type_arg_open_for_close",
-    "v4_mir_method_type_arg_open",
+    "v4_hir_call_method_type_arg_open_for_close",
+    "v4_hir_call_method_type_arg_open",
     "v4_mir_reject_method_type_args",
 )
 MIR_BUILD_METHOD_TYPE_ARG_TOKEN_READS = (
     "v4_lex_token_syntax_value",
     "v4_lex_token_type",
-    "v4_mir_skip_trivia",
-    "v4_mir_prev_nontrivia",
+    "v4_hir_form_next",
+    "v4_hir_form_first",
+    "v4_hir_form_previous",
     "v4_ty_type_text",
     "v4_mir_raw_pointer_method_type_arg_close",
 )
 
 
-def mir_build_method_type_arg_violations(source: str) -> list[str]:
+def mir_build_method_type_arg_violations(source: str, hir_source: str) -> list[str]:
     violations: list[str] = []
     for name in MIR_BUILD_METHOD_TYPE_ARG_READERS:
-        body = freak_task_body(source, name)
+        body = freak_task_body(hir_source if name.startswith("v4_hir_") else source, name)
         if body is None:
-            violations.append(f"boundary missing: freak_mir_build method type argument reader {name}")
+            violations.append(f"boundary missing: method type argument reader {name}")
             continue
-        if "v4_hir_method_type_arg_" not in body and "v4_mir_method_type_arg_" not in body:
+        if "v4_hir_method_type_arg_" not in body:
             violations.append(f"{name} does not read HIR method type argument facts")
         for forbidden in MIR_BUILD_METHOD_TYPE_ARG_TOKEN_READS:
             if forbidden in body:
                 violations.append(f"{name} reads method type arguments from tokens: {forbidden}")
-    shape = freak_task_body(source, "v4_mir_is_generic_instance_method_call_shape") or ""
-    if "v4_mir_method_type_arg_open(" not in shape or '== "<"' in shape:
+    shape = freak_task_body(hir_source, "v4_hir_call_is_generic_method") or ""
+    if "v4_hir_call_method_type_arg_open(" not in shape or '== "<"' in shape:
         violations.append("generic instance method call shape does not read HIR method type argument facts")
     # Raw-pointer `.cast<T>()` reads where the list closes, what it holds and
     # the token after its `>` from the same rows.
@@ -14462,8 +14416,8 @@ def mir_build_method_type_arg_violations(source: str) -> list[str]:
     for forbidden in ("v4_ty_type_text", "type_open + 1", "type_close + 1", "v4_mir_cast_target_starts_like_type"):
         if forbidden in raw_pointer:
             violations.append(f"raw-pointer cast reads its type argument list from tokens: {forbidden}")
-    hir_source = freak_task_body(source, "v4_mir_type_arg_hir") or ""
-    if "v4_mir_build_hir_id" not in hir_source or "v4_parse_stream_id(v4_hir_tree_id(" not in hir_source:
+    bound_file = freak_task_body(hir_source, "v4_hir_form_type_arg_hir") or ""
+    if "v4_hir_form_hir_id" not in bound_file or "v4_hir_source_stream(hir_id) != stream_id" not in bound_file:
         violations.append("method type argument facts are read without checking the lowered HIR file")
     return violations
 
@@ -14492,11 +14446,21 @@ def check_crate_boundaries() -> None:
     # Authority owns records and validation. Construction and later-stage
     # analysis remain separate even when all crates compile into one source.
     violations.extend(mir_authority_violations(read_text(crate_path("freak_mir"))))
-    violations.extend(mir_build_method_type_arg_violations(read_text(crate_path("freak_mir_build"))))
+    violations.extend(
+        mir_build_method_type_arg_violations(
+            read_text(crate_path("freak_mir_build")), read_text(crate_path("freak_hir"))
+        )
+    )
     violations.extend(mir_transform_meiya_query_violations(read_text(crate_path("freak_mir_transform"))))
     violations.extend(
         architecture_lane_violations(
             read_text(crate_path("freak_ty")), read_text(crate_path("freak_codegen_llvm"))
+        )
+    )
+    violations.extend(
+        source_form_violations(
+            read_text(crate_path("freak_hir")),
+            {crate: read_text(crate_path(crate)) for crate in ("freak_ty", "freak_mir_build", "freak_editor")},
         )
     )
 
@@ -14610,21 +14574,11 @@ def check_crate_boundaries() -> None:
                 f"boundary missing: freak_borrowck compatibility query {task_name}"
             )
 
-    mir_build_call_surface = "\n".join(mir_build_bodies.values())
-    for family, (pattern, allowed) in MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES.items():
-        observed = frozenset(re.findall(pattern, mir_build_call_surface))
-        if observed != allowed:
-            added = sorted(observed - allowed)
-            removed = sorted(allowed - observed)
-            details: list[str] = []
-            if added:
-                details.append("added=" + ",".join(added))
-            if removed:
-                details.append("removed=" + ",".join(removed))
-            violations.append(
-                f"boundary violation: freak_mir_build transitional {family} allowlist drift: "
-                + " ".join(details)
-            )
+    violations.extend(
+        allowlist_drift(
+            "freak_mir_build", MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES, "\n".join(mir_build_bodies.values())
+        )
+    )
 
     if violations:
         for violation in violations:
@@ -14869,7 +14823,7 @@ def task_return_explicit_call_closure_violations(ty_source: str) -> list[str]:
         "v4_parse_",
         "v4_expand_",
         "_token",
-        "v4_ty_span_from_tokens",
+        *HIR_SOURCE_FORM_PREFIXES,
     )
     for task_name in sorted(reached):
         body = freak_task_body(ty_source, task_name) or ""
@@ -15014,7 +14968,7 @@ def check_alias_hir_boundary() -> None:
             "v4_expand_",
             "_token",
             "v4_ty_type_text",
-            "v4_ty_span_from_tokens",
+            *HIR_SOURCE_FORM_PREFIXES,
         ):
             if forbidden in body:
                 violations.append(
@@ -15212,7 +15166,7 @@ def check_mir_local_annotation_boundary() -> None:
             "v4_expand_",
             "_token",
             "v4_ty_type_text",
-            "v4_ty_span_from_tokens",
+            *HIR_SOURCE_FORM_PREFIXES,
         ):
             if forbidden in body:
                 violations.append(
@@ -15256,7 +15210,7 @@ def check_mir_local_annotation_boundary() -> None:
         ):
             if required not in lower_body:
                 violations.append(f"local annotation MIR builder lowerer bypasses TY: {required}")
-        for forbidden in ("v4_ty_type_text", "v4_mir_compact_type_text"):
+        for forbidden in ("v4_ty_type_text", "v4_hir_form_compact_text", "v4_hir_form_type_text"):
             if forbidden in lower_body:
                 violations.append(
                     f"local annotation MIR builder lowerer reconstructs type text: uses {forbidden}"
@@ -15276,8 +15230,6 @@ def check_mir_local_annotation_boundary() -> None:
 
     allowed_type_text_tasks = {
         "v4_mir_try_lower_associated_method_call",
-        "v4_mir_shape_ctor_name",
-        "v4_mir_constructor_head_name",
         "v4_mir_try_lower_route_case_expr",
         # size_of<T>() / align_of<T>() / null<T>() / zeroed<T>() read their
         # expression-level type argument like .cast<U>() does.
@@ -15382,7 +15334,7 @@ def check_task_return_hir_boundary() -> None:
             "_token",
             "v4_ty_type_text",
             "v4_ty_task_return_from_tokens",
-            "v4_ty_span_from_tokens",
+            *HIR_SOURCE_FORM_PREFIXES,
         ):
             if forbidden in body:
                 violations.append(
@@ -15409,7 +15361,7 @@ def check_task_return_hir_boundary() -> None:
     else:
         if "v4_ty_ordinary_task_explicit_return_span_from_hir" not in span_body or "v4_ty_nonordinary_signature_return_span_fallback" not in span_body:
             violations.append("task return signature span dispatch does not separate HIR and nonordinary fallbacks")
-        if "v4_ty_task_return_span_from_tokens" in span_body or "v4_ty_span_from_tokens" in span_body:
+        if "v4_ty_task_return_span_from_tokens" in span_body or any(prefix in span_body for prefix in HIR_SOURCE_FORM_PREFIXES):
             violations.append("ordinary task return signature span directly reconstructs tokens")
 
     arrow_body = freak_task_body(ty_source, "v4_ty_ordinary_task_arrow_return_fallback")
@@ -15737,7 +15689,7 @@ def route_boundary_violations(hir_source: str, ty_source: str, editor_source: st
     # indices, never rediscover separators from token values or token kinds.
     segment_terminals = {
         "v4_hir_init", "v4_ty_init",
-        "v4_ty_signature_stream_id", "v4_ty_first_token_at_or_after",
+        "v4_ty_signature_stream_id", "v4_hir_first_token_at_or_after",
         "v4_lex_token_span", "v4_lex_token_count", "v4_lex_stream_file",
         "v4_lex_stream_exists",
     }
@@ -15759,7 +15711,7 @@ def route_boundary_violations(hir_source: str, ty_source: str, editor_source: st
                 pending.extend(calls(name) - reached)
             elif name.startswith(("v4_hir_", "v4_ty_")):
                 violations.add(f"route segment task missing: {name}")
-        for required in ("v4_hir_route_case_segment_span", "v4_ty_first_token_at_or_after"):
+        for required in ("v4_hir_route_case_segment_span", "v4_hir_first_token_at_or_after"):
             if required not in reached:
                 violations.add(f"route segment adapter does not consume {required}: {root}")
     return sorted(violations)
@@ -15877,7 +15829,7 @@ def extern_return_boundary_violations(hir_source: str, ty_source: str) -> list[s
     ):
         violations.add("extern arrow recovery must be gated by the stored HIR fallback flag")
     closure(recovery, {
-        "v4_hir_item_stream_id", "v4_ty_first_token_at_or_after", "v4_ty_find_token_value",
+        "v4_hir_item_stream_id", "v4_hir_first_token_at_or_after", "v4_hir_form_arrow_body",
         "v4_ty_infer_arrow_expr_return", "v4_span_start", "v4_span_end",
     })
     for required in ("v4_hir_extern_member_span", "v4_ty_infer_arrow_expr_return"):
@@ -15949,6 +15901,14 @@ def task_param_ordinary_call_closure_violations(ty_source: str) -> list[str]:
             violations.append(
                 f"task parameter ordinary arm does not consume {hir_accessor}: {task_name}"
             )
+        # HIR's readers are not TY tasks, so the closure below never reaches
+        # them: the arm itself must not ask how the parameter was written.
+        for prefix in HIR_SOURCE_FORM_PREFIXES:
+            if prefix in ordinary_arm:
+                violations.append(
+                    f"task parameter ordinary HIR call closure reconstructs syntax: "
+                    f"{task_name} uses {prefix}"
+                )
         reached.update(
             freak_task_call_closure(
                 ty_source,
@@ -15963,7 +15923,7 @@ def task_param_ordinary_call_closure_violations(ty_source: str) -> list[str]:
         "v4_lex_",
         "v4_parse_",
         "v4_expand_",
-        "v4_ty_span_from_tokens",
+        *HIR_SOURCE_FORM_PREFIXES,
         "_token",
     )
     for task_name in sorted(reached):
@@ -16171,7 +16131,7 @@ def check_task_param_hir_boundary() -> None:
         masked_ty_source = freak_mask_line_comments(ty_source)
         mutated_body = param_count_body.replace(
             canonical_count_return,
-            "give back v4_ty_param_count_from_tokens(v4_ty_signature_stream_id(ty_id), 0, 1)",
+            "give back v4_hir_form_param_count(v4_ty_signature_stream_id(ty_id), 0, 1)",
             1,
         )
         if param_count_body not in masked_ty_source:
@@ -16179,7 +16139,7 @@ def check_task_param_hir_boundary() -> None:
         mutated_source = masked_ty_source.replace(param_count_body, mutated_body, 1)
         probe_violations = task_param_ordinary_call_closure_violations(mutated_source)
         if not any(
-            "v4_ty_param_count_from_tokens" in violation
+            "v4_ty_signature_param_count uses v4_hir_form_" in violation
             for violation in probe_violations
         ):
             violations.append("task parameter boundary guard self-test accepted ordinary token fallback")
