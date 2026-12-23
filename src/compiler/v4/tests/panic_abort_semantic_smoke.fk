@@ -38,16 +38,6 @@ task v4_panic_semantic_run() -> void {
     if process::args_count() > 1 { mode = process::arg(1) }
     pilot borrow = v4_borrowck_text_cached("panic-semantic.fk", v4_panic_source(mode))
     pilot mir = v4_borrowck_mir_id(borrow)
-    if mode == "13" {
-        pilot found: bool = false
-        pilot idx = 0
-        repeat until idx >= v4_mir_diag_count(mir) { if v4_mir_diag(mir, idx).contains("borrowed argument across control flow is not yet supported") { found = true }; idx += 1 }
-        v4_panic_assert(found, "cross-CFG borrow named fence")
-        pilot rejected = v4_codegen_llvm_lower_owned_mir_with_panic(0, mir, "abort")
-        v4_panic_assert(v4_codegen_llvm_module_text(rejected, v4_target_spec_new("x86_64-unknown-linux-gnu")) == "", "fenced no module")
-        say "panic-abort semantic=13 named-fence=true no-module=true"
-        give back
-    }
     v4_panic_dump(mir, borrow)
     v4_panic_assert(v4_ty_diag_count(v4_mir_ty_id(mir)) == 0 and v4_mir_diag_count(mir) == 0 and v4_borrowck_diag_count(borrow) == 0, "clean semantic stages")
     v4_panic_assert(v4_mir_control_plan_preflight(mir) == "", "normalized control graph")
