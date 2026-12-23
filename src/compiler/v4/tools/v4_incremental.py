@@ -5,7 +5,8 @@ joins every module into one input, COMPILER-PIPELINE.md). What is per
 module is the work after type checking and the native object:
 `build_v4.py --incremental` asks the compiler for `units=on`, which adds
 one `v4-unit-edge` line per module dependency, one `v4-unit-scope` line per
-name that got a module scope, one `v4-unit-body` line per emitted body and
+name that got a module scope, one `v4-unit-body` line per emitted body, one
+`v4-unit-skipped` line per module it was told to skip and
 one `v4-unit-facts` line. This file then
 
 1. keys each module on its own text (with the text of its package's
@@ -54,7 +55,7 @@ import time
 
 # Bump when the split, linkage or key rules change: every cached object of
 # an older schema is then a miss (the schema is part of the build identity).
-SCHEMA = "freak-v4-incremental-4"
+SCHEMA = "freak-v4-incremental-5"
 MANIFEST_NAME = "hangar.toml"
 
 # Display length of a module key in the report (the full SHA-256 names the
@@ -63,6 +64,7 @@ KEY_DISPLAY = 12
 
 UNIT_EDGE = re.compile(r"^v4-unit-edge (\d+) (\d+)\r?$", re.MULTILINE)
 # A name the compiler gave a module scope: another module declares it too.
+UNIT_SKIPPED = re.compile(r"^v4-unit-skipped (\d+)\r?$", re.MULTILINE)
 UNIT_SCOPE = re.compile(r"^v4-unit-scope (\d+) (.+?)\r?$", re.MULTILINE)
 UNIT_FACTS = re.compile(r"^v4-unit-facts ([a-z,]*)\r?$", re.MULTILINE)
 # The compiler's per-stage diagnostic counts for a build that succeeded.
@@ -94,6 +96,7 @@ class Module:
     start: int
     end: int
     path: Path
+    spelling: str            # `path` as the compiler wrote it (forward slashes on Windows)
     text_hash: str = ""
     key: str = ""
     reach: set[int] = field(default_factory=set)
@@ -110,7 +113,7 @@ class Entity:
 
 
 def parse_units(output: str) -> tuple[list[Module], set[tuple[int, int]], dict[str, tuple[int, str]]]:
-    modules = [Module(int(i), origin, int(start), int(end), Path(path))
+    modules = [Module(int(i), origin, int(start), int(end), Path(path), path)
                for i, origin, start, end, path in MODULE_ROW.findall(output)]
     edges = {(int(a), int(b)) for a, b in UNIT_EDGE.findall(output)}
     bodies = {symbol: (int(module), kind) for module, kind, symbol in UNIT_BODY.findall(output)}
@@ -501,6 +504,7 @@ class Result:
 class Reuse:
     """What plan_reuse predicts: the key of every module to skip, by path."""
     keys: dict[str, str] = field(default_factory=dict)
+    spellings: dict[str, str] = field(default_factory=dict)    # those paths as the compiler compares them
     facts: str = ""
     tls: bool = False    # an earlier object needs the std::tls runtime
 
@@ -508,7 +512,7 @@ class Reuse:
         """The compiler arguments that skip those modules."""
         if not self.keys:
             return []
-        return [*(f"reuse={path}" for path in self.keys), f"facts={self.facts}"]
+        return [*(f"reuse={self.spellings[path]}" for path in self.keys), f"facts={self.facts}"]
 
 
 OBJECT_SUFFIX = ".obj" if os.name == "nt" else ".o"
@@ -553,6 +557,7 @@ def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
                          row.get("scopes", []))
         if key == row.get("key") and (cache / f"{key}{OBJECT_SUFFIX}").is_file() and (cache / f"{key}.json").is_file():
             plan.keys[path] = key
+            plan.spellings[path] = row["spelling"]
     return plan
 
 
@@ -661,8 +666,10 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
         state, why = states[module.index]
         lines.append(f"v4-incremental module={display(module.path)} state={state} reason={why} key={module.key[:KEY_DISPLAY]}")
     compiled = len(todo)
+    # What the compiler says it skipped, not what it was asked to skip.
+    skipped = len(UNIT_SKIPPED.findall(compiler_output))
     lines.append(f"v4-incremental modules={len(modules)} compiled={compiled} reused={len(modules) - compiled} "
-                 f"split_ms={split_seconds * 1000:.0f} objects_ms={object_seconds * 1000:.0f} skipped={len(reuse.keys)}")
+                 f"split_ms={split_seconds * 1000:.0f} objects_ms={object_seconds * 1000:.0f} skipped={skipped}")
     facts = UNIT_FACTS.search(compiler_output)
     counts = DIAGNOSTIC_COUNTS.search(compiler_output)
     clean = facts is not None and counts is not None and all(
@@ -670,7 +677,7 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
     paths = {module.index: str(module.path) for module in modules}
     record = {"identity": identity, "clean": clean, "tls": tls, "facts": facts.group(1) if facts else "",
               "modules": {str(module.path): {"text": module.text_hash, "key": module.key,
-                                             "scopes": module.scopes,
+                                             "scopes": module.scopes, "spelling": module.spelling,
                                              "reaches": sorted(paths[i] for i in module.reach)}
                           for module in modules}}
     manifest_tmp = manifest_path.with_name(f"{manifest_path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
