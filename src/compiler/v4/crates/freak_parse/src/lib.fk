@@ -2094,7 +2094,9 @@ task v4_parse_parse_error(tree_id: int, stream_id: int, token_id: int, root_id: 
     pilot err_span = v4_parse_make_span(stream_id, token_id, end_token)
     pilot val = v4_lex_token_value(stream_id, token_id)
     v4_parse_add_node(tree_id, v4_node_error, val, err_span, root_id)
-    v4_parse_add_diag(tree_id, v4_diag_error, err_span, "unexpected token at top level", val)
+    -- The bracket check already blamed an extra closer: that is one mistake.
+    pilot blamed = (val == "}" or val == "]" or val == ")") and v4_parse_diag_count(tree_id) > 0
+    if not blamed { v4_parse_add_diag(tree_id, v4_diag_error, err_span, "unexpected token at top level", val) }
     give back end_token
 }
 
@@ -2411,7 +2413,8 @@ task v4_parse_validate_broken_syntax(tree_id: int, stream_id: int) -> void {
                 message = "FREAK has no " + value + value
                 help = "write " + value + "= 1"
                 idx += 1
-            } else if token_type != v4_tok_ident and v4_parse_operator_wants_value(stream_id, idx, value) {
+            } else if token_type != v4_tok_ident and (depth > 0 or value != "=") and v4_parse_operator_wants_value(stream_id, idx, value) {
+                -- The root item parser names a declaration without its value.
                 message = "expected a value after " + value
                 help = "the right side is missing"
             } else if value == "?" and v4_parse_question_is_ternary(stream_id, idx) {
