@@ -90,6 +90,27 @@ no user destructors to run; landing pads replace it when those land. Bounds
 failures (`index i out of bounds (len n)`, `map key not found`) go through the
 same entry.
 
+### Panic sites
+
+A failed check also reports where it happened: file, line and column, the
+source line with carets, the values, and the task. `build_llvm.fk` turns this
+on for every build with `v4_codegen_llvm_panic_sites_enable`; without it the
+module text has no sites and only the first line is printed.
+
+Codegen passes a site as two arguments: a constant holding
+`file\nline\ntask\nsource` (one per source line that can fail) and an integer
+packing the column and the byte length of the expression. They are only used
+on the failure edge:
+
+- an index or `pop()` calls `freak_v4_panic_index_*` / `freak_v4_panic_pop_*`;
+- checked numbers call an always-inlined `@freak_v4_<kind>_<op>_at` wrapper,
+  which names the operands and then calls the numeric helper that fails;
+- word requests that can fail are preceded by `freak_v4_panic_word_at`;
+- `panic(...)`, a missing map key and a busy `Shared` call
+  `freak_v4_panic_at` before the panic entry.
+
+The first line and the exit status are the runtime's, with or without sites.
+
 ## The compiler's own runtime
 
 The V4 compiler is itself a bootstrap-mode FREAK program, so it runs on the
