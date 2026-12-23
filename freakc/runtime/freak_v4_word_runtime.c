@@ -18,6 +18,17 @@ static _Noreturn void freak_v4_word_panic(const char* reason) {
     abort();
 }
 
+void (*freak_v4_word_fail_details)(freak_v4_word_request, int64_t, int64_t, int64_t) = NULL;
+
+static _Noreturn void freak_v4_word_request_panic(const char* reason, freak_v4_word_request request,
+                                                  int64_t first, int64_t second, int64_t length) {
+    if (!freak_v4_word_fail_details) freak_v4_word_panic(reason);
+    fprintf(stderr, "FREAK: V4 word panic: %s\n", reason);
+    freak_v4_word_fail_details(request, first, second, length);
+    fflush(stderr);
+    abort();
+}
+
 /* Read one complete Unicode scalar, including scalar zero. No byte past the
    sized input is examined, and invalid encodings never become word values. */
 static size_t freak_v4_word_scalar_width(
@@ -417,7 +428,7 @@ static int64_t freak_v4_word_copy_scalar_range(
 int64_t freak_v4_word_char_at(int64_t value, int64_t scalar_index) {
     size_t count = freak_v4_word_scalar_count(value);
     if (scalar_index < 0 || (uint64_t)scalar_index >= (uint64_t)count) {
-        freak_v4_word_panic("character index out of bounds");
+        freak_v4_word_request_panic("character index out of bounds", FREAK_V4_WORD_CHAR_AT, scalar_index, 0, (int64_t)count);
     }
     size_t index = (size_t)scalar_index;
     return freak_v4_word_copy_scalar_range(value, index, index + 1);
@@ -426,7 +437,7 @@ int64_t freak_v4_word_char_at(int64_t value, int64_t scalar_index) {
 int64_t freak_v4_word_slice(int64_t value, int64_t start, int64_t end) {
     size_t count = freak_v4_word_scalar_count(value);
     if (start < 0 || end < start || (uint64_t)end > (uint64_t)count) {
-        freak_v4_word_panic("slice range out of bounds");
+        freak_v4_word_request_panic("slice range out of bounds", FREAK_V4_WORD_SLICE, start, end, (int64_t)count);
     }
     return freak_v4_word_copy_scalar_range(value, (size_t)start, (size_t)end);
 }
@@ -435,7 +446,7 @@ int64_t freak_v4_word_substring(int64_t value, int64_t start, int64_t count) {
     size_t length = freak_v4_word_scalar_count(value);
     if (start < 0 || count < 0 || (uint64_t)start > (uint64_t)length ||
             (uint64_t)count > (uint64_t)length - (uint64_t)start) {
-        freak_v4_word_panic("substring range out of bounds");
+        freak_v4_word_request_panic("substring range out of bounds", FREAK_V4_WORD_SUBSTRING, start, count, (int64_t)length);
     }
     return freak_v4_word_copy_scalar_range(value, (size_t)start, (size_t)start + (size_t)count);
 }
@@ -790,7 +801,7 @@ int64_t freak_v4_word_checksum(int64_t value) {
    freak_char_to_word. Surrogates and values past U+10FFFF are rejected. */
 int64_t freak_v4_word_chr(int64_t code) {
     if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
-        freak_v4_word_panic("chr code point is not a Unicode scalar value");
+        freak_v4_word_request_panic("chr code point is not a Unicode scalar value", FREAK_V4_WORD_CHR, code, 0, 0);
     }
     unsigned char buf[4];
     size_t len = 0;
