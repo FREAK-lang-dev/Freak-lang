@@ -102,8 +102,13 @@ Definition loans_on (G : ctx) (x : name) (mut_only : bool) : bool :=
 (* After `if`: the outer bindings, live only where both arms left them
    live. A loan may borrow what either arm left it borrowing, and it is
    dead if any of that was declared inside an arm (it died with it). *)
+(* S1 then the names of S2 not already in S1: repeated joins of the same
+   sources keep the list the same length instead of doubling it. *)
+Definition union_names (S1 S2 : list name) : list name :=
+  S1 ++ filter (fun y => negb (in_names y S1)) S2.
+
 Definition join_binding (G0 G1 G2 : ctx) (x : name) (b : binding) : binding :=
-  let Sr := srcs_in G1 x ++ srcs_in G2 x in
+  let Sr := union_names (srcs_in G1 x) (srcs_in G2 x) in
   mkBinding (b_ty b) (rekind (b_kind b) Sr)
     (live_in G1 x && live_in G2 x && forallb (in_dom G0) Sr).
 

@@ -191,6 +191,14 @@ Proof.
       destruct (String.eqb_spec z x); congruence.
 Qed.
 
+Lemma union_names_r S1 S2 : incl S2 (union_names S1 S2).
+Proof.
+  intros z Iz. unfold union_names. apply in_or_app.
+  destruct (in_names z S1) eqn:E.
+  - left. apply in_names_iff; exact E.
+  - right. apply filter_In. rewrite E. auto.
+Qed.
+
 Lemma lookup_join G0 G1 G2 x :
   lookup x (join G0 G1 G2) = option_map (join_binding G0 G1 G2 x) (lookup x G0).
 Proof. unfold join. apply (lookup_map_snd (join_binding G0 G1 G2)). Qed.
@@ -1478,7 +1486,7 @@ Proof.
       destruct (val_ty_bool _ V1) as [bb ->].
       assert (Arm : forall s' Gi, ty_stmt P G0 s' Gi ->
                     (forall y, live_in (join G0 G1 G2) y = true -> live_in Gi y = true) ->
-                    (forall y, incl (srcs_in Gi y) (srcs_in G1 y ++ srcs_in G2 y)) ->
+                    (forall y, incl (srcs_in Gi y) (union_names (srcs_in G1 y) (srcs_in G2 y))) ->
                     match eval_stmt n P F H1 s' with
                     | Ok (_, H2) => wf_frame (join G0 G1 G2) F (kill_from (length H1) H2) base /\
                                     heap_ok (kill_from (length H1) H2) /\
@@ -1519,7 +1527,7 @@ Proof.
         destruct (eval_stmt n P F H1 s1) as [[F2 H2]| |]; [|exact A|exact I].
         destruct A as [W2 [HO2 Pr2]]. simpl. splits; auto.
       * pose proof (Arm s2 G2 T2 (fun y Ly => proj2 (LJ y Ly))
-                      (fun y => incl_appr _ (incl_refl _))) as A. simpl.
+                      (fun y => union_names_r _ _)) as A. simpl.
         destruct (eval_stmt n P F H1 s2) as [[F2 H2]| |]; [|exact A|exact I].
         destruct A as [W2 [HO2 Pr2]]. simpl. splits; auto.
     + (* while: every pass starts from the loop invariant Gi *)
