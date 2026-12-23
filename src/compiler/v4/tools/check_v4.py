@@ -18881,6 +18881,10 @@ NATIVE_SUM_RECURSIVE_EXPECTED = "a!\nb!\nc!\n3\nc!\n1\nleaf\nleaf\nleaf\nleaf\n1
 # `.clone()` on builtin containers and lent maybe/result parameters:
 # examples/clone_values_native.fk, exit 0.
 NATIVE_CLONE_VALUES_EXPECTED = ("hangar\n21\ncaptain\n3\n2\n3\n6\n13\ndock\nok 3\ncdab\nqr\nqr\nbravo\n3\nxyxy\n4\n4\n0\n")
+# Tasks named like C library functions: examples/c_names_native.fk, exit 0.
+NATIVE_C_NAMES_EXPECTED = "<a><bc>\n42\n9\nlocalhost:8080\n9\n"
+# Task types without parameter names: examples/task_values_native.fk, exit 0.
+NATIVE_TASK_VALUES_EXPECTED = "11\n5\n7\n42\n5\n2.25\n"
 # Repeat and list fills through a program's own Cloneable impl:
 # examples/fill_cloneable_native.fk, exit 0.
 NATIVE_FILL_CLONEABLE_EXPECTED = "122\nclone t1\nclone t1\nt1t1't1'\nclone x1\nclone x1\nx1'x1'\n12\nb1+\n5\ncloned\nclone g1\nclone g1\ng1'\n"
@@ -19564,6 +19568,47 @@ def check_native_abi_oracle(module: str, triple: str) -> int:
     return len(claims)
 
 
+def check_v4_native_c_names() -> None:
+    """Every C name the runtime objects import on this host is a name codegen
+    keeps away from FREAK tasks (v4_codegen_llvm_c_library_names)."""
+    from build_v4 import native_runtime_objects
+
+    clang = shutil.which("clang")
+    if clang is None:
+        raise RuntimeError("clang is required for the V4 C-name check")
+    nm = debug_lines_tool(clang, "llvm-nm") or shutil.which("nm")
+    if nm is None:
+        raise RuntimeError("llvm-nm or nm is required for the V4 C-name check")
+    codegen = (V4_ROOT / "crates" / "freak_codegen_llvm" / "src" / "lib.fk").read_text(encoding="utf-8")
+    body = codegen.split("task v4_codegen_llvm_c_library_names() -> word {", 1)[1].split("\n}\n", 1)[0]
+    kept = set(" ".join(re.findall(r'"([^"]*)"', body)).split())
+    objects = native_runtime_objects(clang, needs_tls=True, needs_ui=sys.platform == "win32")
+    defined, undefined = set(), set()
+    for path in objects:
+        listed = run_with_heartbeat([nm, str(path)], label=f"V4 runtime symbols {path.name}", timeout_seconds=30, memory_limit_mb=256)
+        if listed.returncode != 0:
+            raise RuntimeError(f"nm could not read {path}:\n{listed.stdout}{listed.stderr}")
+        for line in listed.stdout.splitlines():
+            row = line.split()
+            if len(row) >= 2:
+                (undefined if row[-2] == "U" else defined).add(row[-1])
+    imported = set()
+    for name in undefined - defined:
+        # Win32 imports through a pointer; Mach-O prefixes every C name and
+        # marks variants after a `$` (`_open$NOCANCEL`).
+        name = name.removeprefix("__imp_")
+        if sys.platform == "darwin":
+            name = name.removeprefix("_").split("$", 1)[0]
+        # Names in the implementation's own space (`__stack_chk_fail`).
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+            imported.add(name)
+    missing = sorted(imported - kept)
+    if missing or not {"malloc", "free"} <= imported:
+        raise RuntimeError("the V4 runtime links C names a FREAK task could replace; add them to "
+                           f"v4_codegen_llvm_c_library_names: {' '.join(missing) or 'no imports were read'}")
+    print(f"V4 native C names: kept={len(kept)} runtime-imports={len(imported)}")
+
+
 def check_v4_native_maybe_result() -> None:
     """Tier 3 general maybe/result: exact run and exit, layouts on all targets, named rejections."""
     source = V4_ROOT / "examples" / "maybe_result_native.fk"
@@ -19879,6 +19924,8 @@ def check_v4_native_shapes() -> None:
         ("sum_slots", "sum_slots_native.fk", NATIVE_SUM_SLOTS_EXPECTED),
         ("sum_recursive", "sum_recursive_native.fk", NATIVE_SUM_RECURSIVE_EXPECTED),
         ("clone_values", "clone_values_native.fk", NATIVE_CLONE_VALUES_EXPECTED),
+        ("c_names", "c_names_native.fk", NATIVE_C_NAMES_EXPECTED),
+        ("task_values", "task_values_native.fk", NATIVE_TASK_VALUES_EXPECTED),
         ("fill_cloneable", "fill_cloneable_native.fk", NATIVE_FILL_CLONEABLE_EXPECTED),
         ("when_places", "when_places_native.fk", NATIVE_WHEN_PLACES_EXPECTED),
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
@@ -20191,6 +20238,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_patterns,
         check_v4_native_c_widths,
         check_v4_native_maybe_result,
+        check_v4_native_c_names,
         check_v4_native_c_abi,
         check_v4_native_c_words,
         check_v4_native_closures,
