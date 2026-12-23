@@ -7074,7 +7074,7 @@ task v4_codegen_llvm_aggregate_literal_error(mir_id: int, body_id: int, rvalue_i
         if kind == v4_mir_rvalue_construct { give back "invalid native shape construct: " + type_text }
         give back "invalid native aggregate literal: " + type_text
     }
-    if kind == v4_mir_rvalue_array and slots > 256 and not v4_codegen_llvm_aggregate_literal_is_zero(mir_id, body_id, rvalue_id) { give back "native array literals with more than 256 slots are not yet supported (except zero fills): " + type_text }
+    if kind == v4_mir_rvalue_array and slots > 4096 and not v4_codegen_llvm_aggregate_literal_is_zero(mir_id, body_id, rvalue_id) { give back "native array literals with more than 256 slots are not yet supported (except zero fills): " + type_text }
     if fill and slots > 1 and not v4_codegen_llvm_is_clone_fill(mir_id, body_id, rvalue_id) and not v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), v4_ty_fixed_array_element_type(type_text)) { give back "native repeat fills through a Cloneable impl are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
     pilot slot = 0
     repeat until slot >= count {
@@ -9196,7 +9196,7 @@ task v4_codegen_llvm_native_shared_payload_error(mir_id: int, type_text: word, d
     -- The handle is one owned leaf, but its drop helper releases every word
     -- the payload holds: the payload pays the owned-leaf budget too.
     pilot leaves = v4_codegen_llvm_word_leaf_count(mir_id, payload, 0)
-    if leaves > 256 or leaves < 0 { give back "native Shared payloads owning more than 256 words are not yet supported: " + type_text }
+    if leaves > 4096 or leaves < 0 { give back "native Shared payloads owning more than 256 words are not yet supported: " + type_text }
     -- The box is the boundary: by-value cycle tracking restarts inside the
     -- payload, while visiting still holds every type in progress.
     pilot saved_by_value = v4_codegen_llvm_shape_by_value
@@ -11582,7 +11582,7 @@ task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> w
         pilot kind = v4_mir_rvalue_kind(mir_id, body, value)
         pilot type_text = v4_mir_rvalue_ty(mir_id, body, value)
         pilot leaves = v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0)
-        if leaves > 256 or leaves < 0 { error = "native aggregates owning more than 256 words are not yet supported: " + type_text }
+        if leaves > 4096 or leaves < 0 { error = "native aggregates owning more than 256 words are not yet supported: " + type_text }
         -- Moving one owning slot out of a temporary, or projecting a temporary
         -- that is not a FREAK aggregate call result, is not supported yet.
         -- Which projections release the rest is Runtime MIR's to say
@@ -11601,7 +11601,7 @@ task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> w
     pilot local = 0
     repeat until local >= v4_mir_body_local_count(mir_id, body) {
         pilot leaves = v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_local_ty(mir_id, body, local), 0)
-        if leaves > 256 or leaves < 0 { give back "native aggregates owning more than 256 words are not yet supported: " + v4_mir_local_ty(mir_id, body, local) }
+        if leaves > 4096 or leaves < 0 { give back "native aggregates owning more than 256 words are not yet supported: " + v4_mir_local_ty(mir_id, body, local) }
         local += 1
     }
     give back ""
