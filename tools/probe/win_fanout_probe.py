@@ -60,6 +60,7 @@ def fan_out(exe, env):
         for t in threads: t.start()
         dog = threading.Thread(target=watchdog, daemon=True); dog.start()
         for t in threads: t.join(35)
+        dog.join(600)
         return failures, len(seen)
     finally:
         s.abort()
