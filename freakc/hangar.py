@@ -35,7 +35,7 @@ def _read_manifest(project_dir: Path) -> Dict[str, Any]:
     manifest = project_dir / "hangar.toml"
     if not manifest.exists():
         raise FileNotFoundError(
-            f"No hangar.toml found in {project_dir}. Run 'freak hangar init' first."
+            f"No hangar.toml found in {project_dir}. Run 'hangar init' first."
         )
     # Use tomllib (Python 3.11+) with fallback to simple parser
     try:
