@@ -18368,6 +18368,8 @@ NATIVE_CLOSURES_BODIES = 23
 NATIVE_CLOSURES_EXPECTED = ("42\n15\n1\n5\n9\n7\n9\n13\n6\ntrue\n12\n22\n40\n11\n12\n"
                             "Takemikazuchi!\nTakemikazuchi!\n13\nTakemikazuchi\n3\ntrue\n11\n12\n3\n30\n1\n42\n")
 # Nested closures, closures capturing closures, word parameters and results.
+NATIVE_CLOSURES_OWNED_EXPECTED = ("w1w2\n1\nxy\n7\n2\n2\n2\n2\nw1\nw9\n2\nw4!\n2\n4\nzero!\nw7abc\n2\nend\nabw1w2\n2\nw2?\n3\nw4\nnewer\n"
+                                  "w4w3\nw5\n5\nw56\n6\ntw0w1w2\n14\nw9w8\n6\n5\n")
 NATIVE_CLOSURES_NESTED_BODIES = 28
 NATIVE_CLOSURES_NESTED_EXPECTED = ("14\n11\n106\n12\n7\n201\n202\n6\n202\n4\n3\nx\nYuuko?\nYuuko?!\nYuuko\n5\n0\n"
                                    "[Takemikazuchi]\n8\n42\ntrue\n101\n")
@@ -18467,10 +18469,6 @@ NATIVE_CLOSURES_GENERIC_REJECTED = (
     ("tier3_closure_generic_mut_through_lend", "task reset<T>(lend x: T, y: T) -> int {\n    pilot put = mut |_| { x = y }\n"
      "    put()\n    give back 0\n}\ntask main() -> int {\n    pilot n = 1\n    say reset(lend n, 2)\n    give back 0\n}\n",
      "a mut closure cannot capture an immutable lend: x"),
-    # An instance whose T is word meets the word fences of nongeneric closures.
-    ("tier3_closure_generic_word_move", "task hold<T>(a: T) -> T {\n    pilot take = move |_| => a\n    give back take()\n}\n"
-     "task main() -> int {\n    say hold(\"w\")\n    give back 0\n}\n",
-     "native closure captures that move words are not yet supported: a"),
     # Closures in impl methods are not lowered, generic owners included.
     ("tier3_closure_generic_impl_method", "shape Box<T> { value: T, count: int }\nimpl Box<T> {\n    task tally(self) -> int {\n"
      "        pilot f = |_| => self.count\n        give back f()\n    }\n}\ntask main() -> int {\n"
@@ -18537,9 +18535,6 @@ NATIVE_LISTS_REJECTED = (
     ("tier3_list_equality", "task main() -> int {\n    pilot xs: List<int> = [1]\n    pilot ys: List<int> = [1]\n"
      "    if xs == ys { give back 1 }\n    give back 0\n}\n",
      "native list operators are not yet supported"),
-    ("tier3_list_move_capture", "task main() -> int {\n    pilot xs: List<word> = [\"a\"]\n"
-     "    pilot f = move |k: int| {\n        give back k + xs.length()\n    }\n    give back f(1)\n}\n",
-     "native closure captures that move words are not yet supported: xs"),
     # The list helpers link libc's allocator under its C names.
     ("tier3_list_allocator_symbol", "extern [C] {\n    task free(p: *void) -> void\n}\n"
      "task main() -> int {\n    pilot xs: List<int> = [1]\n    give back 0\n}\n",
@@ -18591,10 +18586,6 @@ NATIVE_NESTED_LISTS_REJECTED = (
     ("tier3_nested_list_task_value", "task count(xs: List<int>) -> int { give back xs.length() }\n"
      "task main() -> int {\n    pilot held = (count, 1)\n    pilot f = held.0\n    pilot xs: List<int> = [1]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
      "Meiya refuses a use of an unavailable list binding"),
-    ("tier3_nested_list_move_capture", "shape Bag { items: List<int>, n: int }\n"
-     "task main() -> int {\n    pilot b = Bag { items: [1], n: 2 }\n    pilot f = move |k: int| {\n        give back k + b.n\n    }\n"
-     "    give back f(1)\n}\n",
-     "native closure captures that move words are not yet supported: b"),
     ("tier3_nested_list_tuple_equality", "task main() -> int {\n    pilot a: (List<int>, int) = ([1], 1)\n"
      "    pilot b: (List<int>, int) = ([1], 1)\n    if a == b { give back 1 }\n    give back 0\n}\n",
      "native list operators are not yet supported"),
@@ -19234,10 +19225,6 @@ NATIVE_GENERICS_REJECTED = (
      "@extern_callback parameter type is not FFI-safe"),
     # Closures inside generic instances run; an instance whose T is word
     # still meets the mutable word capture fence.
-    ("tier3_generic_closure", "task bump<T>(x: T, y: T) -> int {\n    pilot mut slot: T = x\n"
-     "    pilot set = mut |v: T| { slot = v }\n    set(y)\n    give back 0\n}\n"
-     "task main() -> int { give back bump(\"a\", \"b\") }\n",
-     "native mutable closure captures of words are not yet supported: slot"),
     # A generic callback with concrete C surfaces is fenced before any
     # trampoline names the template, whether or not an instance exists.
     ("tier3_generic_c_callback_concrete", "use std::ffi::c_int\n@extern_callback(\"C\")\n"
@@ -19794,12 +19781,7 @@ NATIVE_DYN_OWNED_REJECTED = (
     ("tier3_dyn_owned_shared", "use std::mem::{Shared, Weak}\n" + NATIVE_DYN_OWNED_UNIT
      + "task main() -> int {\n    pilot s = Shared<dyn Unit>::new(make(1))\n    give back 0\n}\n",
      "native Shared::new of an owned dyn value is not yet supported; share the concrete value: Shared < dyn Unit > :: new ( make ( 1 ) )"),
-    # A closure environment has no drop, so it borrows a box and never owns one;
-    # task values and closures take single boxes, not types that hold them.
-    ("tier3_dyn_owned_closure_move", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot u = make(2)\n    pilot g = move |k: int| => k + u.power()\n    give back g(1)\n}\n",
-     "native closure captures that move words are not yet supported: u"),
-    ("tier3_dyn_owned_closure_holder", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot g = |h: Holder| => h.u.power()\n    give back g(Holder { u: make(2) })\n}\n",
-     "native closures with word-bearing aggregate parameters or results are not yet supported: closure[Callable,borrow](h:Holder)->int"),
+    # Task values take single boxes, not types that hold them.
     ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = total\n    pilot us: List<dyn Unit> = [make(1)]\n    pilot n = g(us)\n    give back n + us.length()\n}\n",
      "Meiya refuses a use of an unavailable list binding"),
     # Meiya keeps moves of owned dyn values single-owner.
@@ -20243,6 +20225,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_closures,
         check_v4_native_closures_nested,
         check_v4_native_closures_generic,
+        check_v4_native_closures_owned,
         check_v4_native_dyn,
         check_v4_native_bitwise,
         check_v4_native_scalar_conversions,
@@ -23288,20 +23271,9 @@ def check_v4_native_closures() -> None:
          "Meiya cannot store a loan-capturing closure inside fixed aggregate storage yet"),
         ("tier3_closure_immediate_call", "task main() -> int {\n    pilot k: int = 5\n    say (|x: int| => x + k)(2)\n    give back 0\n}\n",
          "native immediately called closures are not yet supported: | x : int | => x + k"),
-        ("tier3_closure_move_word", "task main() -> int {\n    pilot title: word = \"Yuuko\"\n    pilot shout = move |_| { say title }\n"
-         "    shout()\n    give back 0\n}\n",
-         "native closure captures that move words are not yet supported: title"),
         ("tier3_closure_copy_word", "task main() -> int {\n    pilot title: word = \"Yuuko\"\n    pilot shout = copy |_| { say title }\n"
          "    shout()\n    give back 0\n}\n",
          "Yuuko cannot copy this closure capture"),
-        ("tier3_closure_mut_word", "task main() -> int {\n    pilot mut title: word = \"Yuuko\"\n"
-         "    pilot grow = mut |_| { title = title + \"!\" }\n    grow()\n    give back 0\n}\n",
-         "native mutable closure captures of words are not yet supported: title"),
-        # Plain word parameters and results now run (closures_nested_native.fk);
-        # word-bearing aggregates do not yet.
-        ("tier3_closure_word_aggregate_param", "shape Named { w: word }\ntask main() -> int {\n    pilot f = |p: Named| => p.w.length()\n"
-         "    say f(Named { w: \"abc\" })\n    give back 0\n}\n",
-         "native closures with word-bearing aggregate parameters or results are not yet supported: closure[Callable,borrow](p:Named)->int"),
         ("tier3_closure_untyped_param", "task main() -> int {\n    pilot k: int = 5\n    pilot f = |x| => x + k\n"
          "    pilot r: int = f(2)\n    say r\n    give back 0\n}\n",
          "native closure parameters need declared types: closure[Callable,borrow](x:unknown)->unknown"),
@@ -23337,9 +23309,6 @@ def check_v4_native_closures() -> None:
         ("tier3_closure_shadowed_pipe", "task f(n: int) -> int { give back 100 }\ntask main() -> int {\n    pilot k: int = 5\n"
          "    pilot f = |x: int| => x + k\n    say 1 |> f\n    give back 0\n}\n",
          "unknown task: f"),
-        ("tier3_closure_system_intrinsic", "task main() -> int {\n    pilot f = |_| => process::args_count()\n"
-         "    say f()\n    give back 0\n}\n",
-         "native closure bodies with scalar sums or system intrinsics are not yet supported"),
     )
     for stem, text, reason in rejected_cases:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
@@ -23468,6 +23437,87 @@ def check_v4_native_closures_nested() -> None:
             raise RuntimeError(f"V4 nested closure case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
     print(f"V4 native nested closures: run=exact bodies={NATIVE_CLOSURES_NESTED_BODIES} layout-probes={probes} abi-probes={abi_probes} "
           f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)}")
+
+
+def check_v4_native_closures_owned() -> None:
+    """A4 closure environments that own values: exact run, one release per owning environment on every layout target."""
+    source = V4_ROOT / "examples" / "closures_owned_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier3_native_closures_owned.exe" if sys.platform == "win32" else "tier3_native_closures_owned.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native owned closures", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native owned closures program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native owned closures execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_CLOSURES_OWNED_EXPECTED:
+        raise RuntimeError(f"V4 native owned closures printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    probes = 0
+    releases = 0
+    for triple in NATIVE_LAYOUT_TRIPLES:
+        module_path = RUNTIME_BUILD_ROOT / f"tier3_native_closures_owned_{triple}.ll"
+        module_path.unlink(missing_ok=True)
+        emitted = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            label=f"V4 owned closures module {triple}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if emitted.returncode != 0 or not module_path.exists():
+            raise RuntimeError(f"V4 could not emit the owned closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
+        module_text = module_path.read_text(encoding="utf-8")
+        # Each release is defined once, is the first word of its environment
+        # where that closure is created, and is reached only through it.
+        defined = re.findall(r'^define internal void @"freak\.closure\.env\.drop\.([^"]+)"\(ptr %env\)', module_text, re.MULTILINE)
+        stored = re.findall(r'^  store ptr @"freak\.closure\.env\.drop\.([^"]+)", ptr %closure\.env\.\S+$', module_text, re.MULTILINE)
+        if not defined or len(set(defined)) != len(defined) or sorted(set(stored)) != sorted(defined):
+            raise RuntimeError(f"V4 owned closures on {triple}: releases {defined} do not match the environments that name them {stored}")
+        if 'call void @"freak.closure.env.drop.' in module_text:
+            raise RuntimeError(f"V4 owned closures on {triple} call an environment's release by name instead of through the environment")
+        for name in defined:
+            if not re.search(r'^%"freak\.closure\.env\.' + re.escape(name) + r'" = type \{ ptr, ', module_text, re.MULTILINE):
+                raise RuntimeError(f"V4 owned closure environment {name} on {triple} does not start with its release")
+        releases = len(defined)
+        probes += check_native_layout_oracle(module_text, triple)
+        assembled = run_with_heartbeat(
+            [shutil.which("clang"), f"--target={triple}", "-c", "-w", str(module_path), "-o", str(module_path.with_suffix(".o"))],
+            label=f"V4 owned closures object {triple}", timeout_seconds=60, memory_limit_mb=512,
+        )
+        if assembled.returncode != 0:
+            raise RuntimeError(f"Clang rejected the V4 owned closures module for {triple}:\n{assembled.stderr}")
+    rejected_cases = (
+        # Callable values are Copy, so an escaping one could free its
+        # environment twice; task values never own an environment.
+        ("tier3_closure_owned_returned", "task make() -> task(int) -> word {\n    pilot w = \"a\" + \"b\"\n"
+         "    give back move |x: int| => w + word_from_int(x)\n}\ntask main() -> int {\n    pilot f = make()\n    say f(1)\n    give back 0\n}\n",
+         "but got closure[OneShot,move](x:int)->word"),
+        ("tier3_closure_owned_passed", "task apply(f: task(int) -> word) -> word { give back f(1) }\ntask main() -> int {\n"
+         "    pilot w = \"a\" + \"b\"\n    pilot f = move |x: int| => w + word_from_int(x)\n    say apply(f)\n    give back 0\n}\n",
+         "but got closure[OneShot,move](x:int)->word"),
+        ("tier3_closure_owned_in_tuple", "task main() -> int {\n    pilot w = \"a\" + \"b\"\n"
+         "    pilot pair = (move |x: int| => w + word_from_int(x), 0)\n    say pair.1\n    give back 0\n}\n",
+         "native closures inside other types are not yet supported"),
+        ("tier3_closure_owned_called_twice", "task main() -> int {\n    pilot w = \"a\" + \"b\"\n"
+         "    pilot f = move |x: int| => w + word_from_int(x)\n    say f(1)\n    say f(2)\n    give back 0\n}\n",
+         "f was moved at statement"),
+        ("tier3_closure_owned_owner_read", "task main() -> int {\n    pilot w = \"a\" + \"b\"\n"
+         "    pilot f = move |x: int| => w + word_from_int(x)\n    say w\n    say f(2)\n    give back 0\n}\n",
+         "w was moved at statement"),
+        ("tier3_closure_view_part_in_place", "use std::mem::Shared\nshape S { k: int }\ntask main() -> int {\n"
+         "    pilot h = Shared::new(S { k: 1 })\n    say h.borrow().k\n    give back 0\n}\n",
+         "part of a Shared view cannot be read in place"),
+    )
+    for stem, text, reason in rejected_cases:
+        rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
+        rejected_source.write_text(text, encoding="utf-8")
+        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
+        output.unlink(missing_ok=True)
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
+            raise RuntimeError(f"V4 owned closure case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
+    print(f"V4 native owned closures: run=exact releases={releases} layout-probes={probes} rejections={len(rejected_cases)}")
 
 
 def check_v4_native_closures_generic() -> None:
