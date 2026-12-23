@@ -60,6 +60,85 @@ task main() -> int {
         self.assertIn('(let fixed x (word "a"))', out)
         self.assertIn("(call f (lend x) (lendmut y))", out)
 
+    def test_shadowing_renames(self):
+        out = fk2kernel.translate(EAT + """
+task main() -> int {
+    pilot a = "x"
+    if true {
+        pilot a = "y"
+        eat(a)
+    }
+    pilot a = "z"
+    say a
+    give back 0
+}""")
+        self.assertIn('(let mut a (word "x"))', out)
+        self.assertIn('(let mut a$1 (word "y")) (expr (call eat (val (var a$1))))', out)
+        self.assertIn('(let mut a$2 (word "z")) (expr (len a$2))', out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_loan_locals_end_at_last_use(self):
+        out = fk2kernel.translate("""
+shape P { x: int }
+task main() -> int {
+    pilot mut a = P { x: 4 }
+    pilot r = lend a
+    pilot k = r.x
+    a.x = 9
+    give back a.x + k
+}""")
+        self.assertIn("(letref mut r (lend a)) (let mut k (call $get.P.x (lend r))) (end r)", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_write_while_loan_is_live_is_refused(self):
+        out = fk2kernel.translate("""
+shape P { x: int }
+task main() -> int {
+    pilot mut a = P { x: 4 }
+    pilot r = lend a
+    a.x = 9
+    pilot k = r.x
+    give back 0
+}""")
+        self.assertIn("(let mut k (call $get.P.x (lend r))) (end r)", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out).split()[0], "check=reject")
+
+    def test_loan_rebind_and_lend_through(self):
+        out = fk2kernel.translate("""
+task look(lend w: word) -> int { give back w.length() }
+task main() -> int {
+    pilot a = "hi"
+    pilot b = "there"
+    pilot mut r = lend a
+    say r
+    r = lend b
+    pilot n = look(r)
+    give back n
+}""")
+        self.assertIn("(expr (len r)) (end r) (setref r (lend b))", out)
+        self.assertIn("(let mut n (call look (lend r))) (end r)", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_loan_used_by_give_back_stays_live(self):
+        out = fk2kernel.translate("""
+task look(lend w: word) -> int { give back w.length() }
+task main() -> int {
+    pilot a = "hi"
+    pilot r = lend a
+    give back look(r)
+}""")
+        self.assertNotIn("(end r)", out)
+        self.assertIn("(call look (lend r))", out)
+
+    def test_mentions_ignores_word_literals_and_longer_names(self):
+        self.assertTrue(fk2kernel.mentions("(expr (len r))", "r"))
+        self.assertFalse(fk2kernel.mentions('(expr (call f (val (word "r"))))', "r"))
+        self.assertFalse(fk2kernel.mentions("(expr (len r2))", "r"))
+
     def test_shapes_become_opaque_move_values(self):
         out = fk2kernel.translate("""
 shape P { x: int, w: word }
@@ -191,7 +270,12 @@ task main() -> int {
         cases = {
             "use std::io\ntask main() -> int { give back 0 }": "top-level 'use'",
             "task main() -> int {\n pilot a: List<int> = []\n give back 0\n}": "type List",
-            "task main() -> int {\n pilot a = 1\n pilot a = 2\n give back 0\n}": "shadowing",
+            "task main() -> int {\n pilot a = 1\n pilot r = lend a\n give back r + 1\n}":
+                "value use of a loan local",
+            "shape P { x: int }\ntask main() -> int {\n pilot a = P { x: 1 }\n"
+            " pilot r = lend a.x\n give back 0\n}": "non-local place",
+            "task main() -> int {\n pilot a = 1\n pilot r = lend a\n pilot q = lend r\n"
+            " give back 0\n}": "reborrow",
             "task main() -> int {\n if true { give back 1 }\n give back 0\n}": "early give back",
             "task main() -> int {\n pilot x = 9223372036854775807\n give back 0\n}": "int range",
         }
