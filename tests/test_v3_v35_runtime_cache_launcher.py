@@ -401,12 +401,14 @@ class InertLifelineControls(unittest.TestCase):
         self.assertTrue(path.is_file(), "inert child readiness exceeded three seconds")
         return json.loads(path.read_text())
 
+    # The child renames the readiness file into place: ready() must never see
+    # the moment between its creation and its content.
     def command(self, ready):
         return [sys.executable, "-B", "-u", "-c",
                 'import json,os,time;from pathlib import Path;'
                 'os.write(1,bytes.fromhex("7061727469616c00ff"));'
                 'os.write(2,bytes.fromhex("6572726f72fe"));'
-                f'Path({str(ready)!r}).write_text(json.dumps({{"pid":os.getpid(),"pgid":os.getpgrp(),"sid":os.getsid(0)}}));'
+                f'part=Path({str(ready)!r}+".part");part.write_text(json.dumps({{"pid":os.getpid(),"pgid":os.getpgrp(),"sid":os.getsid(0)}}));part.replace({str(ready)!r});'
                 'time.sleep(60)']
 
     def assert_reaped(self, row):
@@ -651,7 +653,7 @@ class InertParentDeathControls(unittest.TestCase):
         code = ('import json,os,subprocess,sys,time\nfrom pathlib import Path\n'
                 'child=subprocess.Popen([sys.executable,"-B","-c","import time;time.sleep(60)"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n'
                 'os.write(1,b"nested\\x00\\xff");os.write(2,b"leaf\\xfe")\n'
-                f'Path({str(ready)!r}).write_text(json.dumps({{"pid":os.getpid(),"pgid":os.getpgrp(),"sid":os.getsid(0),"grandchild":child.pid}}))\n'
+                f'part=Path({str(ready)!r}+".part");part.write_text(json.dumps({{"pid":os.getpid(),"pgid":os.getpgrp(),"sid":os.getsid(0),"grandchild":child.pid}}));part.replace({str(ready)!r})\n'
                 'time.sleep(60)\n')
         return [sys.executable, "-B", "-u", "-c", code]
 
