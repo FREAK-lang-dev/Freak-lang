@@ -1,4 +1,4 @@
-"""Pin the split V3 jobs in ci.yml: every test step runs in exactly one part."""
+"""Pin the split CI jobs: every test and upload step runs in exactly one part."""
 
 from __future__ import annotations
 
@@ -6,21 +6,25 @@ import re
 import unittest
 from pathlib import Path
 
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-# The jobs ci.yml splits over `matrix.part`, with the parts each must have.
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+# The jobs split over `matrix.part`, by workflow, with the parts each must have.
 SPLIT_JOBS = {
-    "build-and-test": ["suites", "acceptance"],
-    "irbuilder-differential": ["differential", "release-gate"],
+    ("ci.yml", "build-and-test"): ["suites", "acceptance"],
+    ("ci.yml", "irbuilder-differential"): ["differential", "release-gate"],
+    ("v4-ci.yml", "v4-runtime-helpers"): ["helpers", "word-bounds"],
 }
 # The one check every part repeats: it proves the freak that part just linked
 # really uses the IRBuilder.
 RUNS_IN_EVERY_PART = {"IRBuilder is live"}
-TEST_COMMAND = re.compile(r"(?:^|[\s/])tests/[\w/.-]+")
+# A test script, a unittest discovery run, or an upload (two parts uploading
+# the same artifact name would fail the job).
+ASSIGNED_STEP = re.compile(r"(?:^|[\s/])tests/[\w/.-]+|-s tests |uses: actions/upload-artifact@")
 
 
-def job_text(workflow: str, job: str) -> str:
+def job_text(file: str, job: str) -> str:
+    workflow = (WORKFLOWS / file).read_text(encoding="utf-8")
     match = re.search(rf"(?ms)^  {re.escape(job)}:\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", workflow)
-    assert match, f"ci.yml has no job {job}"
+    assert match, f"{file} has no job {job}"
     return match[1]
 
 
@@ -41,23 +45,20 @@ def part_of(step: str) -> list[str]:
 
 
 class JobParts(unittest.TestCase):
-    def setUp(self) -> None:
-        self.workflow = WORKFLOW.read_text(encoding="utf-8")
-
     def test_matrix_lists_the_expected_parts(self) -> None:
-        for job, parts in SPLIT_JOBS.items():
+        for (file, job), parts in SPLIT_JOBS.items():
             with self.subTest(job=job):
-                self.assertIn(f"        part: [{', '.join(parts)}]\n", job_text(self.workflow, job))
+                self.assertIn(f"        part: [{', '.join(parts)}]\n", job_text(file, job))
 
     def test_every_test_step_names_exactly_one_known_part(self) -> None:
-        for job, parts in SPLIT_JOBS.items():
+        for (file, job), parts in SPLIT_JOBS.items():
             used = set()
-            for name, step in steps(job_text(self.workflow, job)).items():
+            for name, step in steps(job_text(file, job)).items():
                 with self.subTest(job=job, step=name):
                     named = part_of(step)
                     if name in RUNS_IN_EVERY_PART:
                         self.assertEqual(named, [])
-                    elif TEST_COMMAND.search(step):
+                    elif ASSIGNED_STEP.search(step):
                         self.assertEqual(len(named), 1)
                     self.assertLessEqual(set(named), set(parts))
                     used.update(named)
@@ -65,7 +66,7 @@ class JobParts(unittest.TestCase):
 
     def test_an_unassigned_test_step_is_noticed(self) -> None:
         step = "name: New suite\n        run: python -u tests/new_suite.py\n"
-        self.assertTrue(TEST_COMMAND.search(step))
+        self.assertTrue(ASSIGNED_STEP.search(step))
         self.assertEqual(part_of(step), [])
 
 
