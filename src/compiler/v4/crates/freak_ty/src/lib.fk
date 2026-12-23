@@ -162,51 +162,6 @@ pilot v4_ty_facts_type_buckets = 0
 pilot v4_ty_facts_type_capacity = 0
 pilot v4_ty_ready = 0
 
--- Source identity shim (architecture lane A1). These are the only tasks in
--- freak_ty that ask the parser and lexer which stream backs a tree, whether
--- tree and stream still exist, and at which revision. None of them reads
--- syntax. check_v4.py keeps every identity helper inside this block, so the
--- token-read allowlist can shrink without these checks hiding in it.
-task v4_ty_source_ready() -> bool {
-    give back v4_parse_ready != 0 and v4_lex_ready != 0
-}
-
-task v4_ty_source_tree_in_range(tree_id: int) -> bool {
-    give back tree_id >= 0 and tree_id < array_len(v4_parse_tree_files)
-}
-
-task v4_ty_source_tree_exists(tree_id: int) -> bool {
-    give back v4_parse_tree_exists(tree_id)
-}
-
-task v4_ty_source_tree_file(tree_id: int) -> int {
-    give back v4_parse_file_id(tree_id)
-}
-
-task v4_ty_source_tree_revision(tree_id: int) -> int {
-    give back v4_parse_tree_revision(tree_id)
-}
-
-task v4_ty_source_tree_stream(tree_id: int) -> int {
-    give back v4_parse_stream_id(tree_id)
-}
-
-task v4_ty_source_stream_in_range(stream_id: int) -> bool {
-    give back stream_id >= 0 and stream_id < array_len(v4_lex_stream_files)
-}
-
-task v4_ty_source_stream_exists(stream_id: int) -> bool {
-    give back v4_lex_stream_exists(stream_id)
-}
-
-task v4_ty_source_stream_file(stream_id: int) -> int {
-    give back v4_lex_stream_file(stream_id)
-}
-
-task v4_ty_source_stream_revision(stream_id: int) -> int {
-    give back v4_lex_stream_revision(stream_id)
-}
-
 task v4_ty_init() -> void {
     if v4_ty_ready == 0 {
         v4_ty_files = array_new()
@@ -697,11 +652,11 @@ task v4_ty_item_method_cache_is_ready(hir_id: int) -> bool {
     if hir_revision < 0 or hir_revision != word_to_int(array_get(packed, 3)) { give back false }
     pilot tree_id = v4_hir_tree_id(hir_id)
     if tree_id != word_to_int(array_get(packed, 1)) { give back false }
-    pilot parse_revision = v4_ty_source_tree_revision(tree_id)
+    pilot parse_revision = v4_hir_source_tree_revision(tree_id)
     if parse_revision < 0 or parse_revision != word_to_int(array_get(packed, 4)) { give back false }
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_tree_stream(tree_id)
     if stream_id != word_to_int(array_get(packed, 2)) { give back false }
-    pilot lex_revision = v4_ty_source_stream_revision(stream_id)
+    pilot lex_revision = v4_hir_source_stream_revision(stream_id)
     if lex_revision < 0 or lex_revision != word_to_int(array_get(packed, 5)) { give back false }
     give back v4_hir_item_count(hir_id) == word_to_int(array_get(packed, 6))
 }
@@ -738,12 +693,12 @@ task v4_ty_item_method_cache_finalize_hir(hir_id: int) -> bool {
     if v4_hir_file_exists(hir_id) == false { give back false }
     if v4_ty_item_method_cache_is_ready(hir_id) { give back true }
     pilot tree_id = v4_hir_tree_id(hir_id)
-    if v4_ty_source_tree_exists(tree_id) == false { give back false }
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    if v4_ty_source_stream_exists(stream_id) == false { give back false }
+    if v4_hir_source_tree_exists(tree_id) == false { give back false }
+    pilot stream_id = v4_hir_source_tree_stream(tree_id)
+    if v4_hir_source_stream_exists(stream_id) == false { give back false }
     pilot hir_revision = v4_hir_revision(hir_id)
-    pilot parse_revision = v4_ty_source_tree_revision(tree_id)
-    pilot lex_revision = v4_ty_source_stream_revision(stream_id)
+    pilot parse_revision = v4_hir_source_tree_revision(tree_id)
+    pilot lex_revision = v4_hir_source_stream_revision(stream_id)
     if hir_revision < 0 or parse_revision < 0 or lex_revision < 0 { give back false }
     if v4_ty_child_handle_ensure_slot(v4_ty_item_method_caches, hir_id, "-1") == false { give back false }
     pilot packed = v4_ty_item_method_cache_handle(hir_id)
@@ -763,8 +718,8 @@ task v4_ty_item_method_cache_finalize_hir(hir_id: int) -> bool {
     pilot item_id = 0
     repeat until item_id >= items {
         pilot row = v4_ty_item_method_cache_header + v4_ty_item_method_cache_item_width * item_id
-        pilot start_token = v4_ty_hir_item_start_token_uncached(hir_id, item_id)
-        pilot end_token = v4_ty_hir_item_end_token_uncached(hir_id, item_id)
+        pilot start_token = v4_hir_item_first_position(hir_id, item_id)
+        pilot end_token = v4_hir_item_end_position(hir_id, item_id)
         array_set(packed, row, word_from_int(start_token))
         array_set(packed, row + 1, word_from_int(end_token))
         array_set(packed, row + 2, "-1")
@@ -774,7 +729,7 @@ task v4_ty_item_method_cache_finalize_hir(hir_id: int) -> bool {
         if v4_hir_item_kind(hir_id, item_id) == v4_hir_impl {
             pilot open_token = v4_hir_form_body_open(stream_id, start_token, end_token)
             pilot close_token = 0 - 1
-            if open_token >= 0 { close_token = v4_ty_find_matching_brace(stream_id, open_token, end_token) }
+            if open_token >= 0 { close_token = v4_hir_form_block_close(stream_id, open_token, end_token) }
             array_set(packed, row + 2, word_from_int(open_token))
             array_set(packed, row + 3, word_from_int(close_token))
             array_set(packed, row + 4, word_from_int(active_end))
@@ -816,7 +771,7 @@ task v4_ty_item_method_cache_finalize_hir(hir_id: int) -> bool {
         item_id += 1
     }
     -- Do not publish a hybrid if an owner changed while facts were collected.
-    if v4_hir_revision(hir_id) != hir_revision or v4_ty_source_tree_revision(tree_id) != parse_revision or v4_ty_source_stream_revision(stream_id) != lex_revision { give back false }
+    if v4_hir_revision(hir_id) != hir_revision or v4_hir_source_tree_revision(tree_id) != parse_revision or v4_hir_source_stream_revision(stream_id) != lex_revision { give back false }
     array_set(packed, 1, word_from_int(tree_id))
     array_set(packed, 2, word_from_int(stream_id))
     array_set(packed, 3, word_from_int(hir_revision))
@@ -2249,7 +2204,7 @@ task v4_ty_lend_lifetime(ty_name: word) -> word {
     if ty_name.char_at(payload_start) != "'" {
         give back ""
     }
-    pilot lifetime_end = v4_ty_lifetime_name_end(ty_name, payload_start)
+    pilot lifetime_end = v4_hir_shape_lifetime_name_end(ty_name, payload_start)
     if lifetime_end <= payload_start {
         give back ""
     }
@@ -2698,33 +2653,12 @@ task v4_ty_is_lifetime_name(ty_name: word) -> bool {
     give back ty_name.length() > 1 and ty_name.char_at(0) == "'"
 }
 
-task v4_ty_lifetime_name_end(type_text: word, start_pos: int) -> int {
-    if start_pos < 0 or start_pos >= type_text.length() {
-        give back start_pos
-    }
-    if type_text.char_at(start_pos) != "'" {
-        give back start_pos
-    }
-    if start_pos + 1 >= type_text.length() {
-        give back start_pos
-    }
-    if v4_lex_is_ident_start(type_text.char_at(start_pos + 1)) == false {
-        give back start_pos
-    }
-
-    pilot idx = start_pos + 2
-    repeat until idx >= type_text.length() or v4_lex_is_ident_continue(type_text.char_at(idx)) == false {
-        idx += 1
-    }
-    give back idx
-}
-
 task v4_ty_type_lifetime_count(type_text: word) -> int {
     pilot count = 0
     pilot idx = 0
     repeat until idx >= type_text.length() {
         if type_text.char_at(idx) == "'" {
-            pilot lifetime_end = v4_ty_lifetime_name_end(type_text, idx)
+            pilot lifetime_end = v4_hir_shape_lifetime_name_end(type_text, idx)
             if lifetime_end > idx {
                 count += 1
                 idx = lifetime_end
@@ -2747,7 +2681,7 @@ task v4_ty_type_lifetime_name(type_text: word, lifetime_id: int) -> word {
     pilot idx = 0
     repeat until idx >= type_text.length() {
         if type_text.char_at(idx) == "'" {
-            pilot lifetime_end = v4_ty_lifetime_name_end(type_text, idx)
+            pilot lifetime_end = v4_hir_shape_lifetime_name_end(type_text, idx)
             if lifetime_end > idx {
                 if seen == lifetime_id {
                     give back v4_slice(type_text, idx, lifetime_end)
@@ -4552,9 +4486,7 @@ task v4_ty_extern_member_start_token(ty_id: int, sig_id: int, member_id: int) ->
     if hir_id < 0 or hir_item < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, hir_item)
-    give back v4_parse_extern_member_start_token(tree_id, parse_node, member_id)
+    give back v4_hir_extern_member_first_position(hir_id, hir_item, member_id)
 }
 
 task v4_ty_extern_member_end_token(ty_id: int, sig_id: int, member_id: int) -> int {
@@ -4566,9 +4498,7 @@ task v4_ty_extern_member_end_token(ty_id: int, sig_id: int, member_id: int) -> i
     if hir_id < 0 or hir_item < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, hir_item)
-    give back v4_parse_extern_member_end_token(tree_id, parse_node, member_id)
+    give back v4_hir_extern_member_end_position(hir_id, hir_item, member_id)
 }
 
 task v4_ty_extern_member_return_type(ty_id: int, sig_id: int, member_id: int) -> word {
@@ -4718,37 +4648,6 @@ task v4_ty_signature_call_abi(ty_id: int, sig_id: int) -> word {
     give back ""
 }
 
-task v4_ty_skip_trivia(stream_id: int, token_id: int) -> int {
-    pilot idx = token_id
-    pilot count = v4_lex_token_count(stream_id)
-    repeat until idx >= count or v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-        idx += 1
-    }
-    give back idx
-}
-
-task v4_ty_next_nontrivia(stream_id: int, token_id: int, end_token: int) -> int {
-    pilot idx = token_id
-    repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            give back idx
-        }
-        idx += 1
-    }
-    give back end_token
-}
-
-task v4_ty_prev_nontrivia(stream_id: int, token_id: int, start_token: int) -> int {
-    pilot idx = token_id
-    repeat until idx < start_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            give back idx
-        }
-        idx -= 1
-    }
-    give back 0 - 1
-}
-
 task v4_ty_type_text(stream_id: int, start_token: int, end_token: int) -> word {
     give back v4_hir_form_type_text(stream_id, start_token, end_token)
 }
@@ -4809,13 +4708,7 @@ task v4_ty_doctrine_candidates_hir_id(ty_id: int) -> int {
     if resolve_id < 0 or resolve_id >= array_len(v4_resolve_files) { give back 0 - 1 }
     pilot hir_id = v4_resolve_hir_id(resolve_id)
     if hir_id < 0 or hir_id >= v4_hir_file_len { give back 0 - 1 }
-    if v4_expand_ready == 0 or v4_ty_source_ready() == false { give back 0 - 1 }
-    pilot expansion_id = v4_hir_expansion_id(hir_id)
-    if expansion_id < 0 or expansion_id >= v4_expand_file_len { give back 0 - 1 }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    if v4_ty_source_tree_in_range(tree_id) == false { give back 0 - 1 }
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    if v4_ty_source_stream_in_range(stream_id) == false { give back 0 - 1 }
+    if not v4_hir_source_is_live(hir_id) { give back 0 - 1 }
     give back hir_id
 }
 
@@ -4837,10 +4730,10 @@ task v4_ty_signature_stream_id(ty_id: int) -> int {
         give back 0 - 1
     }
     pilot tree_id = v4_hir_tree_id(hir_id)
-    if v4_ty_source_tree_exists(tree_id) == false {
+    if v4_hir_source_tree_exists(tree_id) == false {
         give back 0 - 1
     }
-    give back v4_ty_source_tree_stream(tree_id)
+    give back v4_hir_source_tree_stream(tree_id)
 }
 
 task v4_ty_signature_item_start_token(ty_id: int, sig_id: int) -> int {
@@ -4855,12 +4748,9 @@ task v4_ty_signature_item_start_token(ty_id: int, sig_id: int) -> int {
     if hir_id < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, hir_item)
     pilot member_id = v4_ty_signature_extern_member_id(ty_id, sig_id)
     if member_id >= 0 {
-        give back v4_parse_extern_member_start_token(tree_id, parse_node, member_id)
+        give back v4_hir_extern_member_first_position(hir_id, hir_item, member_id)
     }
     give back v4_ty_hir_item_start_token(hir_id, hir_item)
 }
@@ -4877,38 +4767,11 @@ task v4_ty_signature_item_end_token(ty_id: int, sig_id: int) -> int {
     if hir_id < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, hir_item)
     pilot member_id = v4_ty_signature_extern_member_id(ty_id, sig_id)
     if member_id >= 0 {
-        give back v4_parse_extern_member_end_token(tree_id, parse_node, member_id)
+        give back v4_hir_extern_member_end_position(hir_id, hir_item, member_id)
     }
     give back v4_ty_hir_item_end_token(hir_id, hir_item)
-}
-
-task v4_ty_span_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
-    if stream_id < 0 or start_token < 0 or end_token <= start_token {
-        give back V4_NO_SPAN
-    }
-
-    pilot first = v4_ty_skip_trivia(stream_id, start_token)
-    if first >= end_token {
-        give back V4_NO_SPAN
-    }
-
-    pilot last = end_token
-    repeat until last <= first {
-        last -= 1
-        if v4_lex_token_type(stream_id, last) != v4_tok_trivia {
-            pilot start_span = v4_lex_token_span(stream_id, first)
-            pilot end_span = v4_lex_token_span(stream_id, last)
-            give back v4_span_new(v4_span_file(start_span), v4_span_start(start_span), v4_span_end(end_span))
-        }
-    }
-
-    pilot only_span = v4_lex_token_span(stream_id, first)
-    give back v4_span_new(v4_span_file(only_span), v4_span_start(only_span), v4_span_end(only_span))
 }
 
 task v4_ty_hir_item_start_token(hir_id: int, item_id: int) -> int {
@@ -4917,7 +4780,7 @@ task v4_ty_hir_item_start_token(hir_id: int, item_id: int) -> int {
         v4_ty_item_method_cache_hits += 1
         give back v4_ty_item_method_cache_value(hir_id, row)
     }
-    give back v4_ty_hir_item_start_token_uncached(hir_id, item_id)
+    give back v4_hir_item_first_position(hir_id, item_id)
 }
 
 task v4_ty_hir_item_end_token(hir_id: int, item_id: int) -> int {
@@ -4926,172 +4789,23 @@ task v4_ty_hir_item_end_token(hir_id: int, item_id: int) -> int {
         v4_ty_item_method_cache_hits += 1
         give back v4_ty_item_method_cache_value(hir_id, row + 1)
     }
-    give back v4_ty_hir_item_end_token_uncached(hir_id, item_id)
-}
-
-task v4_ty_hir_item_start_token_uncached(hir_id: int, item_id: int) -> int {
-    if hir_id < 0 {
-        give back 0 - 1
-    }
-    if item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
-        give back 0 - 1
-    }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, item_id)
-    pilot item_span = v4_parse_node_span(tree_id, parse_node)
-    give back v4_hir_first_token_at_or_after(stream_id, v4_span_start(item_span))
-}
-
-task v4_ty_hir_item_end_token_uncached(hir_id: int, item_id: int) -> int {
-    if hir_id < 0 {
-        give back 0 - 1
-    }
-    if item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
-        give back 0 - 1
-    }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    pilot parse_node = v4_hir_item_parse_node(hir_id, item_id)
-    pilot item_span = v4_parse_node_span(tree_id, parse_node)
-    pilot end_token = v4_hir_first_token_at_or_after(stream_id, v4_span_end(item_span))
-    if end_token <= v4_ty_hir_item_start_token(hir_id, item_id) {
-        end_token = v4_lex_token_count(stream_id)
-    }
-    give back end_token
-}
-
-task v4_ty_find_matching_paren(stream_id: int, open_token: int, end_token: int) -> int {
-    pilot idx = open_token
-    pilot depth = 0
-    repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if val == "(" {
-                depth += 1
-            } else if val == ")" {
-                depth -= 1
-                if depth == 0 {
-                    give back idx
-                }
-            }
-        }
-        idx += 1
-    }
-    give back 0 - 1
-}
-
-task v4_ty_find_matching_square(stream_id: int, open_token: int, end_token: int) -> int {
-    pilot idx = open_token
-    pilot depth = 0
-    repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if val == "[" {
-                depth += 1
-            } else if val == "]" {
-                depth -= 1
-                if depth == 0 {
-                    give back idx
-                }
-            }
-        }
-        idx += 1
-    }
-    give back 0 - 1
-}
-
-task v4_ty_find_matching_brace(stream_id: int, open_token: int, end_token: int) -> int {
-    pilot idx = open_token
-    pilot depth = 0
-    repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if val == "{" {
-                depth += 1
-            } else if val == "}" {
-                depth -= 1
-                if depth == 0 {
-                    give back idx
-                }
-            }
-        }
-        idx += 1
-    }
-    give back 0 - 1
-}
-
-task v4_ty_find_matching_angle(stream_id: int, open_token: int, end_token: int) -> int {
-    pilot idx = open_token
-    pilot depth = 0
-    repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if val == "<" {
-                depth += 1
-            } else if val == ">" {
-                depth -= 1
-                if depth == 0 {
-                    give back idx
-                }
-            }
-        }
-        idx += 1
-    }
-    give back 0 - 1
-}
-
-task v4_ty_depth_after_token(depth: int, val: word) -> int {
-    pilot next_depth = depth
-    if val == "(" or val == "[" or val == "{" or val == "<" {
-        next_depth += 1
-    } else if val == ")" or val == "]" or val == "}" or val == ">" {
-        if next_depth > 0 {
-            next_depth -= 1
-        }
-    }
-    give back next_depth
+    give back v4_hir_item_end_position(hir_id, item_id)
 }
 
 task v4_ty_item_name_token_from_tokens(stream_id: int, start_token: int, end_token: int) -> int {
     if stream_id < 0 or start_token < 0 or end_token <= start_token {
         give back 0 - 1
     }
-    pilot name_token = v4_ty_skip_trivia(stream_id, start_token + 1)
+    pilot name_token = v4_hir_form_next(stream_id, start_token + 1)
     if name_token >= end_token {
         give back 0 - 1
     }
     give back name_token
 }
 
-task v4_ty_item_header_end_token_from_tokens(stream_id: int, start_token: int, end_token: int) -> int {
-    if stream_id < 0 or start_token < 0 or end_token <= start_token {
-        give back 0 - 1
-    }
-
-    pilot idx = start_token + 1
-    pilot depth = 0
-    repeat until idx >= end_token {
-        pilot tok_type = v4_lex_token_type(stream_id, idx)
-        pilot val = v4_lex_token_syntax_value(stream_id, idx)
-        if tok_type == v4_tok_trivia {
-            if v4_lex_token_value(stream_id, idx) == "\n" and depth == 0 {
-                give back idx
-            }
-        } else {
-            if depth == 0 and (val == "(" or val == "{" or val == "=" or val == "=>" or val == "->") {
-                give back idx
-            }
-            depth = v4_ty_depth_after_token(depth, val)
-        }
-        idx += 1
-    }
-    give back end_token
-}
-
 task v4_ty_item_generic_open_token_from_tokens(stream_id: int, start_token: int, end_token: int) -> int {
     pilot name_token = v4_ty_item_name_token_from_tokens(stream_id, start_token, end_token)
-    pilot header_end = v4_ty_item_header_end_token_from_tokens(stream_id, start_token, end_token)
+    pilot header_end = v4_hir_item_header_end(stream_id, start_token, end_token)
     if name_token < 0 or header_end <= name_token {
         give back 0 - 1
     }
@@ -5103,7 +4817,7 @@ task v4_ty_item_generic_close_token_from_tokens(stream_id: int, start_token: int
     if open_token < 0 {
         give back 0 - 1
     }
-    give back v4_ty_find_matching_angle(stream_id, open_token, v4_ty_item_header_end_token_from_tokens(stream_id, start_token, end_token))
+    give back v4_hir_form_angle_close(stream_id, open_token, v4_hir_item_header_end(stream_id, start_token, end_token))
 }
 
 task v4_ty_item_generic_text_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
@@ -5119,8 +4833,7 @@ task v4_ty_hir_item_generic_text(hir_id: int, item_id: int) -> word {
     if hir_id < 0 or item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
         give back ""
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     give back v4_ty_item_generic_text_from_tokens(stream_id, v4_ty_hir_item_start_token(hir_id, item_id), v4_ty_hir_item_end_token(hir_id, item_id))
 }
 
@@ -5157,7 +4870,7 @@ task v4_ty_signature_generic_count_compute(ty_id: int, sig_id: int) -> int {
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
     pilot open_token = v4_ty_signature_generic_open_token(ty_id, sig_id)
     pilot close_token = v4_ty_signature_generic_close_token(ty_id, sig_id)
-    give back v4_ty_param_count_from_tokens(stream_id, open_token, close_token)
+    give back v4_hir_form_param_count(stream_id, open_token, close_token)
 }
 
 -- Extern member parameters are HIR facts (architecture lane A1). The token
@@ -5187,102 +4900,25 @@ task v4_ty_is_variadic_param_surface(type_text: word) -> bool {
     give back v4_ty_trim_spaces(type_text) == "..."
 }
 
-task v4_ty_param_count_from_tokens(stream_id: int, open_token: int, close_token: int) -> int {
-    if stream_id < 0 or open_token < 0 or close_token <= open_token {
-        give back 0
-    }
-
-    pilot first = v4_ty_skip_trivia(stream_id, open_token + 1)
-    if first >= close_token {
-        give back 0
-    }
-
-    pilot count = 1
-    pilot depth = 0
-    pilot idx = open_token + 1
-    repeat until idx >= close_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if depth == 0 and val == "," {
-                count += 1
-            } else {
-                depth = v4_ty_depth_after_token(depth, val)
-            }
-        }
-        idx += 1
-    }
-    give back count
-}
-
-task v4_ty_param_segment_start_from_tokens(stream_id: int, open_token: int, close_token: int, param_id: int) -> int {
-    if stream_id < 0 or open_token < 0 or close_token <= open_token or param_id < 0 {
-        give back 0 - 1
-    }
-
-    pilot current = 0
-    pilot segment_start = v4_ty_skip_trivia(stream_id, open_token + 1)
-    pilot depth = 0
-    pilot idx = open_token + 1
-    repeat until idx >= close_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if depth == 0 and val == "," {
-                if current == param_id {
-                    give back segment_start
-                }
-                current += 1
-                segment_start = v4_ty_skip_trivia(stream_id, idx + 1)
-            } else {
-                depth = v4_ty_depth_after_token(depth, val)
-            }
-        }
-        idx += 1
-    }
-    if current == param_id and segment_start < close_token {
-        give back segment_start
-    }
-    give back 0 - 1
-}
-
-task v4_ty_param_segment_end_from_tokens(stream_id: int, start_token: int, close_token: int) -> int {
-    if stream_id < 0 or start_token < 0 or close_token <= start_token {
-        give back 0 - 1
-    }
-
-    pilot depth = 0
-    pilot idx = start_token
-    repeat until idx >= close_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if depth == 0 and val == "," {
-                give back idx
-            }
-            depth = v4_ty_depth_after_token(depth, val)
-        }
-        idx += 1
-    }
-    give back close_token
-}
-
 task v4_ty_signature_generic_segment_start(ty_id: int, sig_id: int, generic_id: int) -> int {
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
     pilot open_token = v4_ty_signature_generic_open_token(ty_id, sig_id)
     pilot close_token = v4_ty_signature_generic_close_token(ty_id, sig_id)
-    give back v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, generic_id)
+    give back v4_hir_form_param_first(stream_id, open_token, close_token, generic_id)
 }
 
 task v4_ty_signature_generic_segment_end(ty_id: int, sig_id: int, generic_id: int) -> int {
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
     pilot start_token = v4_ty_signature_generic_segment_start(ty_id, sig_id, generic_id)
     pilot close_token = v4_ty_signature_generic_close_token(ty_id, sig_id)
-    give back v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
+    give back v4_hir_form_param_end(stream_id, start_token, close_token)
 }
 
 task v4_ty_signature_generic_segment_span(ty_id: int, sig_id: int, generic_id: int) -> word {
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
     pilot start_token = v4_ty_signature_generic_segment_start(ty_id, sig_id, generic_id)
     pilot end_token = v4_ty_signature_generic_segment_end(ty_id, sig_id, generic_id)
-    give back v4_ty_span_from_tokens(stream_id, start_token, end_token)
+    give back v4_hir_form_trimmed_span(stream_id, start_token, end_token)
 }
 
 task v4_ty_generic_name_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
@@ -5304,7 +4940,7 @@ task v4_ty_generic_bounds_from_tokens(stream_id: int, start_token: int, end_toke
     if colon_token < 0 {
         give back ""
     }
-    pilot bound_start = v4_ty_skip_trivia(stream_id, colon_token + 1)
+    pilot bound_start = v4_hir_form_next(stream_id, colon_token + 1)
     if bound_start >= end_token {
         give back ""
     }
@@ -5319,7 +4955,7 @@ task v4_ty_generic_has_empty_bound_clause_from_tokens(stream_id: int, start_toke
     if colon_token < 0 {
         give back false
     }
-    give back v4_ty_skip_trivia(stream_id, colon_token + 1) >= end_token
+    give back v4_hir_form_next(stream_id, colon_token + 1) >= end_token
 }
 
 task v4_ty_signature_generic_name(ty_id: int, sig_id: int, generic_id: int) -> word {
@@ -5350,8 +4986,8 @@ task v4_ty_signature_generic_kind(ty_id: int, sig_id: int, generic_id: int) -> w
     if stream_id < 0 or start_token < 0 or end_token <= start_token {
         give back v4_ty_generic_kind_type
     }
-    pilot first = v4_ty_skip_trivia(stream_id, start_token)
-    if first < end_token and v4_lex_token_type(stream_id, first) == v4_tok_lifetime {
+    pilot first = v4_hir_form_next(stream_id, start_token)
+    if first < end_token and v4_hir_form_is_lifetime(stream_id, first) {
         give back v4_ty_generic_kind_lifetime
     }
     give back v4_ty_generic_kind_type
@@ -5704,51 +5340,6 @@ task v4_ty_signature_param_index_for_name(ty_id: int, sig_id: int, wanted_name: 
     give back 0 - 1
 }
 
-task v4_ty_param_name_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
-    if stream_id < 0 or start_token < 0 or end_token <= start_token {
-        give back ""
-    }
-    pilot first = v4_ty_skip_trivia(stream_id, start_token)
-    if first >= end_token {
-        give back ""
-    }
-    if v4_lex_token_syntax_value(stream_id, first) == "lend" {
-        first = v4_ty_skip_trivia(stream_id, first + 1)
-        if first < end_token and v4_lex_token_syntax_value(stream_id, first) == "mut" {
-            first = v4_ty_skip_trivia(stream_id, first + 1)
-        }
-        if first < end_token and v4_lex_token_type(stream_id, first) == v4_tok_lifetime {
-            first = v4_ty_skip_trivia(stream_id, first + 1)
-        }
-    }
-    if first >= end_token {
-        give back ""
-    }
-    pilot param_name = v4_lex_token_value(stream_id, first)
-    if param_name == ":" or param_name == "," or param_name == ")" {
-        give back ""
-    }
-    give back param_name
-}
-
-task v4_ty_param_mode_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
-    if stream_id < 0 or start_token < 0 or end_token <= start_token {
-        give back v4_ty_param_mode_value
-    }
-    pilot first = v4_ty_skip_trivia(stream_id, start_token)
-    if first >= end_token {
-        give back v4_ty_param_mode_value
-    }
-    if v4_lex_token_syntax_value(stream_id, first) != "lend" {
-        give back v4_ty_param_mode_value
-    }
-    pilot after_lend = v4_ty_skip_trivia(stream_id, first + 1)
-    if after_lend < end_token and v4_lex_token_syntax_value(stream_id, after_lend) == "mut" {
-        give back v4_ty_param_mode_lend_mut
-    }
-    give back v4_ty_param_mode_lend
-}
-
 task v4_ty_param_mode_prefix(mode: word) -> word {
     if mode == v4_ty_param_mode_lend {
         give back "lend "
@@ -5801,13 +5392,13 @@ task v4_ty_param_type_span_from_tokens(stream_id: int, start_token: int, end_tok
 
     pilot colon_token = v4_hir_form_colon(stream_id, start_token, end_token)
     if colon_token < 0 {
-        give back v4_ty_span_from_tokens(stream_id, start_token, end_token)
+        give back v4_hir_form_trimmed_span(stream_id, start_token, end_token)
     }
-    pilot type_start = v4_ty_skip_trivia(stream_id, colon_token + 1)
+    pilot type_start = v4_hir_form_next(stream_id, colon_token + 1)
     if type_start >= end_token {
-        give back v4_ty_span_from_tokens(stream_id, start_token, end_token)
+        give back v4_hir_form_trimmed_span(stream_id, start_token, end_token)
     }
-    give back v4_ty_span_from_tokens(stream_id, type_start, end_token)
+    give back v4_hir_form_trimmed_span(stream_id, type_start, end_token)
 }
 
 task v4_ty_signature_param_surface_type(ty_id: int, sig_id: int, param_id: int) -> word {
@@ -5951,7 +5542,7 @@ task v4_ty_param_type_from_tokens(stream_id: int, start_token: int, end_token: i
     if colon_token < 0 {
         give back v4_ty_unknown
     }
-    pilot type_start = v4_ty_skip_trivia(stream_id, colon_token + 1)
+    pilot type_start = v4_hir_form_next(stream_id, colon_token + 1)
     pilot param_ty = v4_ty_type_text(stream_id, type_start, end_token)
     if param_ty == "" {
         give back v4_ty_unknown
@@ -5959,54 +5550,26 @@ task v4_ty_param_type_from_tokens(stream_id: int, start_token: int, end_token: i
     give back param_ty
 }
 
-task v4_ty_return_type_end(stream_id: int, start_token: int, end_token: int) -> int {
-    pilot idx = start_token
-    pilot depth = 0
-    repeat until idx >= end_token {
-        pilot tok_type = v4_lex_token_type(stream_id, idx)
-        pilot val = v4_lex_token_syntax_value(stream_id, idx)
-        if tok_type == v4_tok_trivia {
-            if v4_lex_token_value(stream_id, idx) == "\n" and depth == 0 {
-                give back idx
-            }
-        } else {
-            if depth == 0 and (val == "{" or val == "=>") {
-                give back idx
-            }
-            if val == "(" or val == "[" or val == "<" {
-                depth += 1
-            } else if val == ")" or val == "]" or val == ">" {
-                if depth > 0 {
-                    depth -= 1
-                }
-            }
-        }
-        idx += 1
-    }
-    give back end_token
-}
-
 task v4_ty_infer_arrow_expr_return(stream_id: int, start_token: int, end_token: int) -> word {
-    pilot first = v4_ty_skip_trivia(stream_id, start_token)
+    pilot first = v4_hir_form_next(stream_id, start_token)
     if first >= end_token {
         give back v4_ty_void
     }
 
-    pilot first_type = v4_lex_token_type(stream_id, first)
-    pilot first_value = v4_lex_token_value(stream_id, first)
-    if first_type == v4_tok_int {
+    pilot literal = v4_hir_expr_literal_kind(stream_id, first, first)
+    if literal == "int" {
         give back v4_ty_int
     }
-    if first_type == v4_tok_float {
+    if literal == "float" {
         give back v4_ty_num
     }
-    if first_type == v4_tok_string {
+    if literal == "word" {
         give back v4_ty_word
     }
-    if first_type == v4_tok_bool {
+    if literal == "bool" {
         give back v4_ty_bool
     }
-    if first_value == "nobody" {
+    if v4_hir_expr_head(stream_id, first) == "nobody" {
         give back "maybe<unknown>"
     }
     give back v4_ty_unknown
@@ -6033,117 +5596,12 @@ task v4_ty_closure_param_type_for_name(ty_id: int, hir_item: int, closure_id: in
     give back v4_ty_unknown
 }
 
--- Closure results (tier 3). Closures declare no result_ty, so TY infers one
--- from the body: an arrow body's expression, or every `give back` of a block
--- body (skipping closures nested in it). The typer reads only facts TY owns:
--- literals, operators, this and enclosing closures' parameters, the owning
--- task's parameters and annotated `pilot` locals visible at the use, task
--- calls, shape_sig literals and fields. Anything else is `unknown`, and MIR Build
--- seals the result from the lowered body (native and analysis MIR alike):
--- TY's result is provisional (pattern bindings such as `some(x)` arms are not
--- scope facts TY reads), and MIR's sealed type is the one every consumer sees.
-task v4_ty_closure_is_operand_end(stream_id: int, token: int) -> bool {
-    pilot token_type = v4_lex_token_type(stream_id, token)
-    pilot value = v4_lex_token_syntax_value(stream_id, token)
-    if value == ")" or value == "]" or value == "}" { give back true }
-    if token_type == v4_tok_int or token_type == v4_tok_float or token_type == v4_tok_string or token_type == v4_tok_bool { give back true }
-    if token_type == v4_tok_ident { give back true }
-    if token_type == v4_tok_keyword {
-        give back value != "and" and value != "or" and value != "not" and value != "give" and value != "back" and value != "else" and value != "as"
-    }
-    give back false
-}
-
--- 1 or, 2 and, 3 comparison, 4 + -, 5 * / %, else 0.
-task v4_ty_closure_binary_level(value: word) -> int {
-    if value == "or" { give back 1 }
-    if value == "and" { give back 2 }
-    if value == "==" or value == "!=" or value == "<" or value == ">" or value == "<=" or value == ">=" { give back 3 }
-    if value == "+" or value == "-" { give back 4 }
-    if value == "*" or value == "/" or value == "%" { give back 5 }
-    give back 0
-}
-
--- The `>` closing the type arguments a `<` at open_token opens in a generic
--- constructor or path head (a `Box<int>` literal, `Pair<int, word>(...)`,
--- `List<int>::new()`), or -1 when that `<` is a comparison (`x < y`).
-task v4_ty_closure_type_args_close(stream_id: int, open_token: int, end: int) -> int {
-    pilot angle = 0
-    pilot idx = open_token
-    repeat until idx >= end {
-        pilot token_type = v4_lex_token_type(stream_id, idx)
-        if token_type != v4_tok_trivia {
-            pilot value = v4_lex_token_syntax_value(stream_id, idx)
-            if value == "<" {
-                angle += 1
-            } else if value == ">" {
-                angle -= 1
-                if angle == 0 {
-                    pilot after = v4_ty_next_nontrivia(stream_id, idx + 1, end)
-                    if after >= end { give back 0 - 1 }
-                    pilot after_value = v4_lex_token_syntax_value(stream_id, after)
-                    if after_value == "{" or after_value == "(" or after_value == "::" { give back idx }
-                    give back 0 - 1
-                }
-            } else if value == "and" or value == "or" or value == "not" {
-                give back 0 - 1
-            } else if not (token_type == v4_tok_ident or token_type == v4_tok_keyword or token_type == v4_tok_int or value == "," or value == "::" or value == "[" or value == "]" or value == ";" or value == "*") {
-                give back 0 - 1
-            }
-        }
-        idx += 1
-    }
-    give back 0 - 1
-}
-
--- The top-level binary operator token that splits [first, end): the lowest
--- precedence, last of its level; -1 for none, -2 for a form TY does not
--- type (pipes, `?`, casts, `or else`, ranges, closures).
-task v4_ty_closure_expr_split(stream_id: int, first: int, end: int) -> int {
-    pilot depth = 0
-    pilot best = 0 - 1
-    pilot best_level = 99
-    pilot previous = 0 - 1
-    pilot idx = first
-    repeat until idx >= end {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot value = v4_lex_token_syntax_value(stream_id, idx)
-            if value == "(" or value == "[" or value == "{" {
-                depth += 1
-            } else if value == ")" or value == "]" or value == "}" {
-                depth -= 1
-            } else if depth == 0 {
-                -- A generic constructor head's type arguments are one operand.
-                pilot type_close = 0 - 1
-                if value == "<" and previous >= 0 and v4_lex_token_type(stream_id, previous) == v4_tok_ident { type_close = v4_ty_closure_type_args_close(stream_id, idx, end) }
-                if type_close > idx {
-                    idx = type_close
-                } else {
-                    if value == "|>" or value == "?" or value == "as" or value == ".." or value == "|" or value == "=>" or value == "else" { give back 0 - 2 }
-                    -- Bitwise forms (bible 1.16) are MIR's to type; two
-                    -- touching `>` are a shift, not two comparisons.
-                    if value == "&" or value == "^" or value == "~" or value == "<<" { give back 0 - 2 }
-                    if value == ">" and idx + 1 < end and v4_lex_token_syntax_value(stream_id, idx + 1) == ">" { give back 0 - 2 }
-                    pilot level = v4_ty_closure_binary_level(value)
-                    if level > 0 and previous >= 0 and v4_ty_closure_is_operand_end(stream_id, previous) and level <= best_level {
-                        best = idx
-                        best_level = level
-                    }
-                }
-            }
-            previous = idx
-        }
-        idx += 1
-    }
-    give back best
-}
-
 -- The type of a name used at use_token in a closure: "" when TY sees no
 -- binding for it, `unknown` for a binding it cannot type.
 task v4_ty_closure_name_type(ty_id: int, hir_item: int, closure_id: int, stream_id: int, name: word, use_token: int) -> word {
     pilot hir_id = v4_ty_signature_hir_id(ty_id)
     pilot owner_sig = v4_ty_signature_for_hir_item(ty_id, hir_item)
-    pilot use_offset = v4_span_start(v4_lex_token_span(stream_id, use_token))
+    pilot use_offset = v4_hir_form_offset(stream_id, use_token)
     -- The innermost closure holding the use that declares name.
     pilot param_closure = 0 - 1
     pilot param_start = 0 - 1
@@ -6170,57 +5628,13 @@ task v4_ty_closure_name_type(ty_id: int, hir_item: int, closure_id: int, stream_
     pilot decl_start = 0 - 1
     pilot decl_ty = ""
     if owner_sig >= 0 {
-        pilot names = array_new()
-        pilot depths = array_new()
-        pilot starts = array_new()
-        pilot active = 0
-        pilot depth = 0
-        pilot idx = v4_ty_signature_item_start_token(ty_id, owner_sig)
-        repeat until idx < 0 or idx >= use_token {
-            if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-                pilot value = v4_lex_token_syntax_value(stream_id, idx)
-                if value == "{" {
-                    depth += 1
-                } else if value == "}" {
-                    depth -= 1
-                    pilot keep = active
-                    pilot scoped = true
-                    repeat until keep <= 0 or not scoped {
-                        if word_to_int(array_get(depths, keep - 1)) > depth { keep -= 1 } else { scoped = false }
-                    }
-                    active = keep
-                } else if value == "pilot" or value == "each" {
-                    pilot name_token = v4_ty_next_nontrivia(stream_id, idx + 1, use_token)
-                    if name_token < use_token and v4_lex_token_syntax_value(stream_id, name_token) == "mut" { name_token = v4_ty_next_nontrivia(stream_id, name_token + 1, use_token) }
-                    if name_token < use_token and v4_lex_token_syntax_value(stream_id, name_token) == name {
-                        pilot start_token = idx
-                        -- A `for each` binding lives in the loop body only.
-                        pilot binding_depth = depth
-                        if value == "each" { binding_depth = depth + 1 }
-                        if active < array_len(names) {
-                            array_set(names, active, name)
-                            array_set(depths, active, word_from_int(binding_depth))
-                            array_set(starts, active, word_from_int(start_token))
-                        } else {
-                            array_push(names, name)
-                            array_push(depths, word_from_int(binding_depth))
-                            array_push(starts, word_from_int(start_token))
-                        }
-                        active += 1
-                    }
-                }
-            }
-            idx += 1
-        }
-        if active > 0 {
-            pilot start_token = word_to_int(array_get(starts, active - 1))
+        pilot binding = v4_hir_closure_outer_binding(stream_id, name, v4_ty_signature_item_start_token(ty_id, owner_sig), use_token)
+        if binding >= 0 {
             decl_ty = v4_ty_unknown
-            decl_start = v4_span_start(v4_lex_token_span(stream_id, start_token))
-            if v4_lex_token_syntax_value(stream_id, start_token) == "pilot" {
-                -- `fixed pilot` / `grounded pilot` statements start one token earlier.
-                pilot stmt_start = decl_start
-                pilot before = v4_ty_prev_nontrivia(stream_id, start_token - 1, 0)
-                if before >= 0 and (v4_lex_token_syntax_value(stream_id, before) == "fixed" or v4_lex_token_syntax_value(stream_id, before) == "grounded") { stmt_start = v4_span_start(v4_lex_token_span(stream_id, before)) }
+            decl_start = v4_hir_form_offset(stream_id, binding)
+            if v4_hir_stmt_is_pilot(stream_id, binding) {
+                -- `fixed pilot` / `grounded pilot` statements start earlier.
+                pilot stmt_start = v4_hir_stmt_pilot_offset(stream_id, binding)
                 pilot annotation = v4_ty_signature_local_annotation_at_offset(ty_id, owner_sig, decl_start)
                 if annotation >= 0 {
                     pilot stmt_span = v4_ty_signature_local_annotation_stmt_span(ty_id, owner_sig, annotation)
@@ -6228,9 +5642,6 @@ task v4_ty_closure_name_type(ty_id: int, hir_item: int, closure_id: int, stream_
                 }
             }
         }
-        array_release(names)
-        array_release(depths)
-        array_release(starts)
     }
     if param_closure >= 0 and (decl_ty == "" or decl_start < param_start) { give back param_ty }
     if decl_ty != "" { give back decl_ty }
@@ -6247,22 +5658,21 @@ task v4_ty_closure_name_type(ty_id: int, hir_item: int, closure_id: int, stream_
 
 task v4_ty_closure_expr_type(ty_id: int, hir_item: int, closure_id: int, stream_id: int, start: int, end: int, depth: int) -> word {
     if depth > 24 { give back v4_ty_unknown }
-    pilot first = v4_ty_next_nontrivia(stream_id, start, end)
+    pilot first = v4_hir_form_first(stream_id, start, end)
     if first >= end { give back v4_ty_void }
-    pilot last = v4_ty_prev_nontrivia(stream_id, end - 1, first)
-    pilot first_value = v4_lex_token_syntax_value(stream_id, first)
-    if first_value == "(" and v4_ty_find_matching_paren(stream_id, first, end) == last {
+    pilot last = v4_hir_form_previous(stream_id, end - 1, first)
+    if v4_hir_form_is_group(stream_id, first, last, end) {
         give back v4_ty_closure_expr_type(ty_id, hir_item, closure_id, stream_id, first + 1, last, depth + 1)
     }
-    pilot split = v4_ty_closure_expr_split(stream_id, first, end)
+    pilot split = v4_hir_closure_expr_split(stream_id, first, end)
     if split == 0 - 2 { give back v4_ty_unknown }
     if split >= 0 {
-        pilot level = v4_ty_closure_binary_level(v4_lex_token_syntax_value(stream_id, split))
-        if level <= 3 { give back v4_ty_bool }
+        pilot op = v4_hir_expr_operator_name(stream_id, split)
+        -- Levels 1 to 3 are the logic and comparison operators.
+        if v4_hir_expr_operator_level(op) <= 3 { give back v4_ty_bool }
         pilot left = v4_ty_closure_expr_type(ty_id, hir_item, closure_id, stream_id, first, split, depth + 1)
         pilot right = v4_ty_closure_expr_type(ty_id, hir_item, closure_id, stream_id, split + 1, end, depth + 1)
         if left != right or left == v4_ty_unknown or left == v4_ty_void { give back v4_ty_unknown }
-        pilot op = v4_lex_token_syntax_value(stream_id, split)
         if left == v4_ty_word and op != "+" { give back v4_ty_unknown }
         -- Division's result_ty type is MIR's call; TY leaves it open.
         if op == "/" { give back v4_ty_unknown }
@@ -6270,85 +5680,76 @@ task v4_ty_closure_expr_type(ty_id: int, hir_item: int, closure_id: int, stream_
         if left == v4_ty_int or left == v4_ty_num or left == v4_ty_word { give back left }
         give back v4_ty_unknown
     }
-    if first_value == "not" {
+    pilot unary = v4_hir_expr_unary(stream_id, first)
+    if unary == "not" {
         if v4_ty_closure_expr_type(ty_id, hir_item, closure_id, stream_id, first + 1, end, depth + 1) == v4_ty_bool { give back v4_ty_bool }
         give back v4_ty_unknown
     }
-    if first_value == "-" {
+    if unary == "-" {
         pilot negated = v4_ty_closure_expr_type(ty_id, hir_item, closure_id, stream_id, first + 1, end, depth + 1)
         if negated == v4_ty_int or negated == v4_ty_num { give back negated }
         give back v4_ty_unknown
     }
-    pilot first_type = v4_lex_token_type(stream_id, first)
     if first == last {
-        if first_type == v4_tok_int { give back v4_ty_int_literal_type(v4_lex_token_value(stream_id, first), v4_ty_unknown) }
-        if first_type == v4_tok_float { give back v4_ty_float_literal_type(v4_lex_token_value(stream_id, first), v4_ty_unknown) }
-        if first_type == v4_tok_string { give back v4_ty_word }
-        if first_type == v4_tok_bool { give back v4_ty_bool }
-        if first_value == "nobody" { give back "maybe<unknown>" }
-        if first_type == v4_tok_ident or first_type == v4_tok_keyword {
-            pilot named = v4_ty_closure_name_type(ty_id, hir_item, closure_id, stream_id, first_value, first)
-            if named == "" { give back v4_ty_unknown }
-            give back named
-        }
-        give back v4_ty_unknown
+        pilot literal = v4_hir_expr_literal_kind(stream_id, first, last)
+        pilot spelled = v4_hir_expr_head(stream_id, first)
+        if literal == "int" { give back v4_ty_int_literal_type(spelled, v4_ty_unknown) }
+        if literal == "float" { give back v4_ty_float_literal_type(spelled, v4_ty_unknown) }
+        if literal == "word" { give back v4_ty_word }
+        if literal == "bool" { give back v4_ty_bool }
     }
-    if first_type != v4_tok_ident and first_type != v4_tok_keyword { give back v4_ty_unknown }
-    pilot second = v4_ty_next_nontrivia(stream_id, first + 1, end)
-    pilot second_value = v4_lex_token_syntax_value(stream_id, second)
+    pilot head = v4_hir_form_name(stream_id, first)
+    if head == "" { give back v4_ty_unknown }
+    if first == last {
+        if head == "nobody" { give back "maybe<unknown>" }
+        pilot named = v4_ty_closure_name_type(ty_id, hir_item, closure_id, stream_id, head, first)
+        if named == "" { give back v4_ty_unknown }
+        give back named
+    }
     -- A task call by name that no local or parameter shadows.
-    if second_value == "(" and v4_ty_find_matching_paren(stream_id, second, end) == last {
-        if first_value == "some" or first_value == "ok" or first_value == "err" { give back v4_ty_unknown }
-        if v4_ty_closure_name_type(ty_id, hir_item, closure_id, stream_id, first_value, first) != "" { give back v4_ty_unknown }
-        pilot callee = v4_ty_task_signature_id_for_name(ty_id, first_value)
+    if v4_hir_call_args_open(stream_id, first, last) >= 0 {
+        if head == "some" or head == "ok" or head == "err" { give back v4_ty_unknown }
+        if v4_ty_closure_name_type(ty_id, hir_item, closure_id, stream_id, head, first) != "" { give back v4_ty_unknown }
+        pilot callee = v4_ty_task_signature_id_for_name(ty_id, head)
         if callee < 0 or v4_ty_signature_kind(ty_id, callee) != v4_ty_task_sig or v4_ty_signature_type_generic_count(ty_id, callee) != 0 { give back v4_ty_unknown }
         pilot result_ty = v4_ty_signature_return_type(ty_id, callee)
         if result_ty == "" { give back v4_ty_unknown }
         give back result_ty
     }
     -- A shape_sig literal.
-    if second_value == "{" and v4_ty_find_matching_brace(stream_id, second, end) == last {
-        pilot shape_sig = v4_ty_shape_signature_id_for_name(ty_id, first_value)
+    pilot body_open = v4_hir_form_first(stream_id, first + 1, end)
+    if v4_hir_form_opens_block(stream_id, body_open) and v4_hir_form_block_close(stream_id, body_open, end) == last {
+        pilot shape_sig = v4_ty_shape_signature_id_for_name(ty_id, head)
         if shape_sig < 0 or v4_ty_signature_type_generic_count(ty_id, shape_sig) != 0 { give back v4_ty_unknown }
-        pilot shape_ty = v4_ty_canonical_type(ty_id, first_value)
+        pilot shape_ty = v4_ty_canonical_type(ty_id, head)
         if shape_ty == "" { give back v4_ty_unknown }
         give back shape_ty
     }
     -- A generic shape_sig literal with explicit type arguments.
-    if second_value == "<" {
-        pilot type_close = v4_ty_closure_type_args_close(stream_id, second, end)
-        if type_close <= second { give back v4_ty_unknown }
-        pilot open_brace = v4_ty_next_nontrivia(stream_id, type_close + 1, end)
-        if open_brace >= end or v4_lex_token_syntax_value(stream_id, open_brace) != "{" or v4_ty_find_matching_brace(stream_id, open_brace, end) != last { give back v4_ty_unknown }
-        if v4_ty_shape_signature_id_for_name(ty_id, first_value) < 0 { give back v4_ty_unknown }
-        pilot type_text = ""
-        pilot type_token = first
-        repeat until type_token > type_close {
-            if v4_lex_token_type(stream_id, type_token) != v4_tok_trivia {
-                pilot piece = v4_lex_token_syntax_value(stream_id, type_token)
-                if piece == "," { type_text = type_text + ", " } else { type_text = type_text + piece }
-            }
-            type_token += 1
-        }
-        pilot generic_ty = v4_ty_canonical_type(ty_id, type_text)
+    pilot type_open = v4_hir_call_type_args_open(stream_id, first, last)
+    if type_open >= 0 {
+        pilot type_close = v4_hir_closure_type_args_close(stream_id, type_open, end)
+        if type_close <= type_open { give back v4_ty_unknown }
+        pilot open_brace = v4_hir_form_first(stream_id, type_close + 1, end)
+        if open_brace >= end or not v4_hir_form_opens_block(stream_id, open_brace) or v4_hir_form_block_close(stream_id, open_brace, end) != last { give back v4_ty_unknown }
+        if v4_ty_shape_signature_id_for_name(ty_id, head) < 0 { give back v4_ty_unknown }
+        pilot generic_ty = v4_ty_canonical_type(ty_id, v4_hir_call_instance_text(stream_id, first, type_close))
         if generic_ty == "" { give back v4_ty_unknown }
         give back generic_ty
     }
     -- A field of a typed shape_sig binding, or a word's length.
-    if second_value == "." {
-        pilot member = v4_ty_next_nontrivia(stream_id, second + 1, end)
-        if member >= end { give back v4_ty_unknown }
-        pilot base_ty = v4_ty_closure_name_type(ty_id, hir_item, closure_id, stream_id, first_value, first)
+    pilot member = v4_hir_place_member(stream_id, first, end)
+    if member >= 0 {
+        pilot base_ty = v4_ty_closure_name_type(ty_id, hir_item, closure_id, stream_id, head, first)
         if base_ty == "" or base_ty == v4_ty_unknown { give back v4_ty_unknown }
-        pilot member_value = v4_lex_token_syntax_value(stream_id, member)
+        pilot member_value = v4_hir_place_name(stream_id, member)
         if member == last {
             if v4_ty_shape_signature_id_for_name(ty_id, base_ty) < 0 { give back v4_ty_unknown }
             pilot field_ty = v4_ty_shape_field_type_for_name(ty_id, base_ty, member_value)
             if field_ty == "" { give back v4_ty_unknown }
             give back field_ty
         }
-        pilot open_call = v4_ty_next_nontrivia(stream_id, member + 1, end)
-        if base_ty == v4_ty_word and member_value == "length" and open_call < end and v4_lex_token_syntax_value(stream_id, open_call) == "(" and v4_ty_next_nontrivia(stream_id, open_call + 1, end) == last and v4_lex_token_syntax_value(stream_id, last) == ")" { give back v4_ty_int }
+        if base_ty == v4_ty_word and member_value == "length" and v4_hir_call_has_no_args(stream_id, member, last) { give back v4_ty_int }
     }
     give back v4_ty_unknown
 }
@@ -6389,35 +5790,18 @@ task v4_ty_closure_return_summary(ty_id: int, hir_item: int, closure_id: int) ->
     pilot any_unknown = false
     pilot idx = start
     pilot nested = 0 - 1
-    if start < end { nested = v4_ty_closure_next_nested(hir_id, hir_item, closure_id, v4_span_start(v4_lex_token_span(stream_id, start))) }
+    if start < end { nested = v4_ty_closure_next_nested(hir_id, hir_item, closure_id, v4_hir_form_offset(stream_id, start)) }
     repeat until idx >= end {
-        pilot offset = v4_span_start(v4_lex_token_span(stream_id, idx))
+        pilot offset = v4_hir_form_offset(stream_id, idx)
+        pilot expr_start = v4_hir_closure_return_at(stream_id, idx, end)
         if nested >= 0 and offset >= v4_span_start(v4_hir_closure_span(hir_id, hir_item, nested)) {
             -- A nested closure's returns are its own.
             pilot nested_end = v4_span_end(v4_hir_closure_span(hir_id, hir_item, nested))
-            repeat until idx >= end or v4_span_start(v4_lex_token_span(stream_id, idx)) >= nested_end { idx += 1 }
+            repeat until idx >= end or v4_hir_form_offset(stream_id, idx) >= nested_end { idx += 1 }
             nested = 0 - 1
-            if idx < end { nested = v4_ty_closure_next_nested(hir_id, hir_item, closure_id, v4_span_start(v4_lex_token_span(stream_id, idx))) }
-        } else if v4_lex_token_type(stream_id, idx) != v4_tok_trivia and v4_lex_token_syntax_value(stream_id, idx) == "give" and v4_ty_next_nontrivia(stream_id, idx + 1, end) < end and v4_lex_token_syntax_value(stream_id, v4_ty_next_nontrivia(stream_id, idx + 1, end)) == "back" {
-            pilot expr_start = v4_ty_next_nontrivia(stream_id, idx + 1, end) + 1
-            -- The statement ends at a newline, `;` or closing brace at depth 0.
-            pilot expr_end = expr_start
-            pilot depth = 0
-            pilot stop = false
-            repeat until expr_end >= end or stop {
-                pilot token_type = v4_lex_token_type(stream_id, expr_end)
-                pilot value = v4_lex_token_syntax_value(stream_id, expr_end)
-                if token_type == v4_tok_trivia {
-                    if depth == 0 and v4_lex_token_value(stream_id, expr_end).contains("\n") { stop = true }
-                } else if value == "(" or value == "[" or value == "{" {
-                    depth += 1
-                } else if value == ")" or value == "]" or value == "}" {
-                    if depth == 0 { stop = true } else { depth -= 1 }
-                } else if value == ";" and depth == 0 {
-                    stop = true
-                }
-                if not stop { expr_end += 1 }
-            }
+            if idx < end { nested = v4_ty_closure_next_nested(hir_id, hir_item, closure_id, v4_hir_form_offset(stream_id, idx)) }
+        } else if expr_start >= 0 {
+            pilot expr_end = v4_hir_closure_return_end(stream_id, expr_start, end)
             pilot returned = v4_ty_closure_expr_type(ty_id, hir_item, closure_id, stream_id, expr_start, expr_end, 0)
             -- A diverging return (`give back stop()`) agrees with every type.
             if returned == v4_ty_unknown {
@@ -6573,8 +5957,8 @@ task v4_ty_route_surface_keyword_for_signature(ty_id: int, sig_id: int) -> word 
 task v4_ty_task_return_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
     pilot return_arrow = v4_hir_form_return_arrow(stream_id, start_token, end_token)
     if return_arrow >= 0 {
-        pilot return_start = v4_ty_skip_trivia(stream_id, return_arrow + 1)
-        pilot return_end = v4_ty_return_type_end(stream_id, return_start, end_token)
+        pilot return_start = v4_hir_form_next(stream_id, return_arrow + 1)
+        pilot return_end = v4_hir_task_return_type_end(stream_id, return_start, end_token)
         pilot return_ty = v4_ty_type_text(stream_id, return_start, return_end)
         if return_ty != "" {
             give back return_ty
@@ -6592,10 +5976,10 @@ task v4_ty_task_return_from_tokens(stream_id: int, start_token: int, end_token: 
 task v4_ty_task_return_span_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
     pilot return_arrow = v4_hir_form_return_arrow(stream_id, start_token, end_token)
     if return_arrow >= 0 {
-        pilot return_start = v4_ty_skip_trivia(stream_id, return_arrow + 1)
-        pilot return_end = v4_ty_return_type_end(stream_id, return_start, end_token)
+        pilot return_start = v4_hir_form_next(stream_id, return_arrow + 1)
+        pilot return_end = v4_hir_task_return_type_end(stream_id, return_start, end_token)
         if return_start < return_end {
-            give back v4_ty_span_from_tokens(stream_id, return_start, return_end)
+            give back v4_hir_form_trimmed_span(stream_id, return_start, return_end)
         }
     }
     give back V4_NO_SPAN
@@ -6759,24 +6143,7 @@ task v4_ty_const_equals_token(ty_id: int, sig_id: int) -> int {
     if stream_id < 0 or start_token < 0 or end_token <= start_token {
         give back 0 - 1
     }
-    pilot fixed_token = v4_ty_next_nontrivia(stream_id, start_token, end_token)
-    if fixed_token >= end_token {
-        give back 0 - 1
-    }
-    -- A bootstrap root global starts at `pilot` itself (no modifier).
-    if v4_ty_signature_kind(ty_id, sig_id) == v4_ty_global_sig {
-        if v4_lex_token_syntax_value(stream_id, fixed_token) != "pilot" { give back 0 - 1 }
-        give back v4_hir_form_equals(stream_id, fixed_token + 1, end_token)
-    }
-    pilot modifier = v4_lex_token_syntax_value(stream_id, fixed_token)
-    if modifier != "fixed" and modifier != "grounded" {
-        give back 0 - 1
-    }
-    pilot pilot_token = v4_ty_next_nontrivia(stream_id, fixed_token + 1, end_token)
-    if pilot_token >= end_token or v4_lex_token_syntax_value(stream_id, pilot_token) != "pilot" {
-        give back 0 - 1
-    }
-    give back v4_hir_form_equals(stream_id, pilot_token + 1, end_token)
+    give back v4_hir_const_equals(stream_id, start_token, end_token, v4_ty_signature_kind(ty_id, sig_id) == v4_ty_global_sig)
 }
 
 task v4_ty_const_init_start_token(ty_id: int, sig_id: int) -> int {
@@ -6786,7 +6153,7 @@ task v4_ty_const_init_start_token(ty_id: int, sig_id: int) -> int {
     if stream_id < 0 or eq_token < 0 or end_token <= eq_token {
         give back 0 - 1
     }
-    pilot start_token = v4_ty_skip_trivia(stream_id, eq_token + 1)
+    pilot start_token = v4_hir_form_next(stream_id, eq_token + 1)
     if start_token >= end_token {
         give back 0 - 1
     }
@@ -6844,28 +6211,12 @@ task v4_ty_const_path_right(path: word) -> word {
     give back v4_slice(path, sep + 2, path.length())
 }
 
-task v4_ty_call_arg_label(stream_id: int, start_token: int, end_token: int) -> word {
-    pilot colon_token = v4_hir_form_colon(stream_id, start_token, end_token)
-    if colon_token < 0 {
-        give back ""
-    }
-    pilot name_token = v4_ty_skip_trivia(stream_id, start_token)
-    if name_token < 0 or name_token >= colon_token {
-        give back ""
-    }
-    pilot next_token = v4_ty_skip_trivia(stream_id, name_token + 1)
-    if next_token != colon_token {
-        give back ""
-    }
-    give back v4_lex_token_value(stream_id, name_token)
-}
-
 task v4_ty_call_arg_value_start(stream_id: int, start_token: int, end_token: int) -> int {
     pilot colon_token = v4_hir_form_colon(stream_id, start_token, end_token)
     if colon_token < 0 {
         give back start_token
     }
-    give back v4_ty_skip_trivia(stream_id, colon_token + 1)
+    give back v4_hir_form_next(stream_id, colon_token + 1)
 }
 
 task v4_ty_call_arg_segment(start_token: int, end_token: int) -> word {
@@ -6966,13 +6317,13 @@ task v4_ty_call_arg_slot_set(payload: word, slot_count: int, slot_id: int, start
 
 task v4_ty_const_task_call_env_seen(ty_id: int, owner_sig: int, stream_id: int, sig_id: int, callee_name: word, open_token: int, close_token: int, seed_env: word, seen_consts: word, emit_diags: bool, expr_span: word) -> word {
     pilot expected_count = v4_ty_signature_param_count(ty_id, sig_id)
-    pilot actual_count = v4_ty_param_count_from_tokens(stream_id, open_token, close_token)
+    pilot actual_count = v4_hir_form_param_count(stream_id, open_token, close_token)
     pilot planned_slots = v4_ty_call_arg_slot_payload_new(expected_count)
     pilot named_seen = false
     pilot next_positional = 0
     pilot env = seed_env
     pilot valid = true
-    pilot arg_start = v4_ty_skip_trivia(stream_id, open_token + 1)
+    pilot arg_start = v4_hir_form_next(stream_id, open_token + 1)
     if arg_start < close_token {
         repeat until arg_start >= close_token {
             pilot arg_end = v4_hir_form_item_end(stream_id, arg_start, close_token)
@@ -6983,8 +6334,8 @@ task v4_ty_const_task_call_env_seen(ty_id: int, owner_sig: int, stream_id: int, 
                 give back v4_ty_generic_env_fail
             }
 
-            pilot arg_span = v4_ty_span_from_tokens(stream_id, arg_start, arg_end)
-            pilot arg_label = v4_ty_call_arg_label(stream_id, arg_start, arg_end)
+            pilot arg_span = v4_hir_form_trimmed_span(stream_id, arg_start, arg_end)
+            pilot arg_label = v4_hir_call_written_label(stream_id, arg_start, arg_end)
             pilot value_start = v4_ty_call_arg_value_start(stream_id, arg_start, arg_end)
             if arg_label != "" {
                 named_seen = true
@@ -7021,7 +6372,7 @@ task v4_ty_const_task_call_env_seen(ty_id: int, owner_sig: int, stream_id: int, 
                 }
             }
 
-            arg_start = v4_ty_skip_trivia(stream_id, arg_end + 1)
+            arg_start = v4_hir_form_next(stream_id, arg_end + 1)
         }
     }
 
@@ -7052,7 +6403,7 @@ task v4_ty_const_task_call_env_seen(ty_id: int, owner_sig: int, stream_id: int, 
                     if param_name == "" {
                         param_name = "parameter " + word_from_int(param_idx)
                     }
-                    v4_ty_add_error_diag(ty_id, v4_ty_span_from_tokens(stream_id, planned_start, planned_end), "const task call argument mismatch", callee_name + "." + param_name + " expects " + expected_ty + " but got " + actual_ty)
+                    v4_ty_add_error_diag(ty_id, v4_hir_form_trimmed_span(stream_id, planned_start, planned_end), "const task call argument mismatch", callee_name + "." + param_name + " expects " + expected_ty + " but got " + actual_ty)
                 }
                 valid = false
             } else {
@@ -7223,25 +6574,18 @@ task v4_ty_const_route_ctor_result_type_seen(ty_id: int, owner_sig: int, stream_
 }
 
 task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_id: int, start_token: int, end_token: int, seen_consts: word) -> word {
-    pilot first = v4_ty_skip_trivia(stream_id, start_token)
+    pilot first = v4_hir_form_next(stream_id, start_token)
     if first < 0 or first >= end_token {
         give back v4_ty_unknown
     }
 
-    pilot last = end_token - 1
-    repeat until last <= first or v4_lex_token_type(stream_id, last) != v4_tok_trivia {
-        last -= 1
-    }
-    if last < first {
-        give back v4_ty_unknown
-    }
+    pilot last = v4_hir_form_previous(stream_id, end_token - 1, first)
 
-    pilot first_value = v4_lex_token_syntax_value(stream_id, first)
-    if first_value == "(" and v4_ty_find_matching_paren(stream_id, first, end_token) == last {
+    if v4_hir_form_is_group(stream_id, first, last, end_token) {
         pilot tuple_comma = v4_hir_form_comma(stream_id, first + 1, last)
         if tuple_comma >= 0 {
             pilot tuple_ty = "("
-            pilot slot_start = v4_ty_skip_trivia(stream_id, first + 1)
+            pilot slot_start = v4_hir_form_next(stream_id, first + 1)
             pilot slot_idx = 0
             repeat until slot_start >= last {
                 pilot slot_end = v4_hir_form_comma(stream_id, slot_start, last)
@@ -7263,21 +6607,21 @@ task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_i
                 if slot_end >= last {
                     give back tuple_ty + ")"
                 }
-                slot_start = v4_ty_skip_trivia(stream_id, slot_end + 1)
+                slot_start = v4_hir_form_next(stream_id, slot_end + 1)
             }
             give back v4_ty_unknown
         }
         give back v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, first + 1, last, seen_consts)
     }
 
-    if first_value == "[" and v4_ty_find_matching_square(stream_id, first, end_token) == last {
+    if v4_hir_form_is_array(stream_id, first, last, end_token) {
         pilot repeat_token = v4_hir_form_semicolon(stream_id, first + 1, last)
         if repeat_token >= 0 {
             pilot value_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, first + 1, repeat_token, seen_consts)
             if value_ty == v4_ty_unknown {
                 give back v4_ty_unknown
             }
-            pilot count_start = v4_ty_skip_trivia(stream_id, repeat_token + 1)
+            pilot count_start = v4_hir_form_next(stream_id, repeat_token + 1)
             if count_start >= last {
                 give back v4_ty_unknown
             }
@@ -7292,7 +6636,7 @@ task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_i
             give back "[" + value_ty + ";" + resolved_length + "]"
         }
 
-        pilot element_start = v4_ty_skip_trivia(stream_id, first + 1)
+        pilot element_start = v4_hir_form_next(stream_id, first + 1)
         if element_start >= last {
             give back v4_ty_unknown
         }
@@ -7316,21 +6660,18 @@ task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_i
                 }
                 give back "List<" + element_ty + ">"
             }
-            element_start = v4_ty_skip_trivia(stream_id, element_end + 1)
+            element_start = v4_hir_form_next(stream_id, element_end + 1)
         }
         give back v4_ty_unknown
     }
 
-    pilot first_type = v4_lex_token_type(stream_id, first)
-    if v4_lex_token_syntax_value(stream_id, last) == ")" {
-        pilot open_token = v4_hir_form_call_open(stream_id, first, end_token)
-        if open_token > first and v4_ty_find_matching_paren(stream_id, open_token, end_token) == last {
-            pilot callee_name = v4_hir_ctor_head_name(stream_id, first, open_token)
-            if callee_name != "" {
-                pilot call_ty = v4_ty_const_task_call_return_type_seen(ty_id, owner_sig, stream_id, callee_name, open_token, last, seen_consts)
-                if call_ty != v4_ty_unknown {
-                    give back call_ty
-                }
+    pilot open_token = v4_hir_call_whole_open(stream_id, first, last, end_token)
+    if open_token >= 0 {
+        pilot callee_name = v4_hir_ctor_head_name(stream_id, first, open_token)
+        if callee_name != "" {
+            pilot call_ty = v4_ty_const_task_call_return_type_seen(ty_id, owner_sig, stream_id, callee_name, open_token, last, seen_consts)
+            if call_ty != v4_ty_unknown {
+                give back call_ty
             }
         }
     }
@@ -7348,7 +6689,7 @@ task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_i
         }
     }
 
-    pilot second = v4_ty_next_nontrivia(stream_id, first + 1, end_token)
+    pilot second = v4_hir_form_first(stream_id, first + 1, end_token)
     if second < end_token {
         pilot ctor_name = v4_hir_ctor_head_name(stream_id, first, end_token)
         if ctor_name != "" {
@@ -7383,23 +6724,25 @@ task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_i
         give back v4_ty_unknown
     }
 
-    if first_type == v4_tok_int {
-        give back v4_ty_int_literal_type(first_value, v4_ty_unknown)
+    pilot literal = v4_hir_expr_literal_kind(stream_id, first, first)
+    pilot spelled = v4_hir_expr_head(stream_id, first)
+    if literal == "int" {
+        give back v4_ty_int_literal_type(spelled, v4_ty_unknown)
     }
-    if first_type == v4_tok_float {
-        give back v4_ty_float_literal_type(first_value, v4_ty_unknown)
+    if literal == "float" {
+        give back v4_ty_float_literal_type(spelled, v4_ty_unknown)
     }
-    if first_type == v4_tok_string {
+    if literal == "word" {
         give back v4_ty_word
     }
-    if first_type == v4_tok_bool {
+    if literal == "bool" {
         give back v4_ty_bool
     }
-    if first_type == v4_tok_char {
+    if literal == "char" {
         give back v4_ty_char
     }
-    if first_type == v4_tok_ident or first_type == v4_tok_keyword {
-        pilot dep_sig = v4_ty_const_signature_id_for_name(ty_id, first_value)
+    if v4_hir_form_name(stream_id, first) != "" {
+        pilot dep_sig = v4_ty_const_signature_id_for_name(ty_id, spelled)
         if dep_sig >= 0 and dep_sig != owner_sig {
             give back v4_ty_const_value_type_for_sig_seen(ty_id, dep_sig, seen_consts)
         }
@@ -7430,26 +6773,19 @@ task v4_ty_const_name_list_add(names: word, name: word) -> word {
 }
 
 task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, start_token: int, end_token: int, seen_consts: word) -> void {
-    pilot first = v4_ty_skip_trivia(stream_id, start_token)
+    pilot first = v4_hir_form_next(stream_id, start_token)
     if first < 0 or first >= end_token {
         give back
     }
 
-    pilot last = end_token - 1
-    repeat until last <= first or v4_lex_token_type(stream_id, last) != v4_tok_trivia {
-        last -= 1
-    }
-    if last < first {
-        give back
-    }
+    pilot last = v4_hir_form_previous(stream_id, end_token - 1, first)
 
-    pilot first_value = v4_lex_token_syntax_value(stream_id, first)
-    pilot expr_span = v4_ty_span_from_tokens(stream_id, first, last + 1)
+    pilot expr_span = v4_hir_form_trimmed_span(stream_id, first, last + 1)
     -- A constant with a layout query must fold to one integer on every
     -- target; anything else is refused by name, unless the program declares
     -- tasks of those names. Tokens, not flattened text, so a string literal
     -- that spells one is just a string.
-    pilot query_token = v4_ty_tokens_layout_query(stream_id, first, last + 1)
+    pilot query_token = v4_hir_expr_layout_query_at(stream_id, first, last + 1)
     if query_token >= 0 and v4_ty_task_signature_id_for_name(ty_id, "size_of") < 0 and v4_ty_task_signature_id_for_name(ty_id, "align_of") < 0 {
         pilot query_text = v4_ty_type_text(stream_id, first, last + 1)
         pilot query_error = v4_ty_layout_query_const_error(ty_id, query_text, seen_consts)
@@ -7460,10 +6796,10 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
         }
         give back
     }
-    if first_value == "(" and v4_ty_find_matching_paren(stream_id, first, end_token) == last {
+    if v4_hir_form_is_group(stream_id, first, last, end_token) {
         pilot tuple_comma = v4_hir_form_comma(stream_id, first + 1, last)
         if tuple_comma >= 0 {
-            pilot slot_start = v4_ty_skip_trivia(stream_id, first + 1)
+            pilot slot_start = v4_hir_form_next(stream_id, first + 1)
             repeat until slot_start >= last {
                 pilot slot_end = v4_hir_form_comma(stream_id, slot_start, last)
                 if slot_end < 0 {
@@ -7475,7 +6811,7 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
                 if slot_end >= last {
                     give back
                 }
-                slot_start = v4_ty_skip_trivia(stream_id, slot_end + 1)
+                slot_start = v4_hir_form_next(stream_id, slot_end + 1)
             }
             give back
         }
@@ -7483,14 +6819,14 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
         give back
     }
 
-    if first_value == "[" and v4_ty_find_matching_square(stream_id, first, end_token) == last {
+    if v4_hir_form_is_array(stream_id, first, last, end_token) {
         pilot repeat_token = v4_hir_form_semicolon(stream_id, first + 1, last)
         if repeat_token >= 0 {
             v4_ty_validate_const_expr_seen(ty_id, owner_sig, stream_id, first + 1, repeat_token, seen_consts)
             give back
         }
 
-        pilot element_start = v4_ty_skip_trivia(stream_id, first + 1)
+        pilot element_start = v4_hir_form_next(stream_id, first + 1)
         repeat until element_start >= last {
             pilot element_end = v4_hir_form_comma(stream_id, element_start, last)
             if element_end < 0 {
@@ -7502,48 +6838,46 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
             if element_end >= last {
                 give back
             }
-            element_start = v4_ty_skip_trivia(stream_id, element_end + 1)
+            element_start = v4_hir_form_next(stream_id, element_end + 1)
         }
         give back
     }
 
-    if v4_lex_token_syntax_value(stream_id, last) == ")" {
-        pilot open_token = v4_hir_form_call_open(stream_id, first, end_token)
-        if open_token > first and v4_ty_find_matching_paren(stream_id, open_token, end_token) == last {
-            pilot callee_name = v4_hir_ctor_head_name(stream_id, first, open_token)
-            if callee_name != "" {
-                pilot lookup_name = callee_name
-                if v4_ty_is_generic_instance_type(lookup_name) {
-                    lookup_name = v4_ty_generic_base_name(lookup_name)
-                }
-                pilot sig_id = v4_ty_task_signature_id_for_name(ty_id, lookup_name)
-                if sig_id < 0 and (lookup_name == "null" or lookup_name == "zeroed" or lookup_name == "alloc" or lookup_name == "free" or lookup_name == "copy_nonoverlapping") {
-                    v4_ty_add_error_diag(ty_id, expr_span, "raw memory builtins in constant expressions are not yet supported", lookup_name + " runs in a task body; root constants cannot call it")
-                    give back
-                }
-                if sig_id >= 0 {
-                    v4_ty_validate_signature_type_lifetimes(ty_id, owner_sig, callee_name, "const task call " + callee_name, expr_span)
+    pilot open_token = v4_hir_call_whole_open(stream_id, first, last, end_token)
+    if open_token >= 0 {
+        pilot callee_name = v4_hir_ctor_head_name(stream_id, first, open_token)
+        if callee_name != "" {
+            pilot lookup_name = callee_name
+            if v4_ty_is_generic_instance_type(lookup_name) {
+                lookup_name = v4_ty_generic_base_name(lookup_name)
+            }
+            pilot sig_id = v4_ty_task_signature_id_for_name(ty_id, lookup_name)
+            if sig_id < 0 and (lookup_name == "null" or lookup_name == "zeroed" or lookup_name == "alloc" or lookup_name == "free" or lookup_name == "copy_nonoverlapping") {
+                v4_ty_add_error_diag(ty_id, expr_span, "raw memory builtins in constant expressions are not yet supported", lookup_name + " runs in a task body; root constants cannot call it")
+                give back
+            }
+            if sig_id >= 0 {
+                v4_ty_validate_signature_type_lifetimes(ty_id, owner_sig, callee_name, "const task call " + callee_name, expr_span)
 
-                    pilot env = ""
-                    if v4_ty_is_generic_instance_type(callee_name) {
-                        pilot instance_name = v4_ty_canonical_type(ty_id, callee_name)
-                        if instance_name == "" or instance_name == v4_ty_unknown {
-                            instance_name = callee_name
-                        }
-                        env = v4_ty_signature_generic_env_for_instance(ty_id, sig_id, instance_name)
-                        if env == v4_ty_generic_env_fail {
-                            give back
-                        }
+                pilot env = ""
+                if v4_ty_is_generic_instance_type(callee_name) {
+                    pilot instance_name = v4_ty_canonical_type(ty_id, callee_name)
+                    if instance_name == "" or instance_name == v4_ty_unknown {
+                        instance_name = callee_name
                     }
-
-                    if not v4_ty_signature_has_attribute(ty_id, sig_id, "const") {
-                        v4_ty_add_error_diag(ty_id, expr_span, "root constant task call needs @const", callee_name + " must be declared with @const before a fixed pilot can call it")
+                    env = v4_ty_signature_generic_env_for_instance(ty_id, sig_id, instance_name)
+                    if env == v4_ty_generic_env_fail {
                         give back
                     }
+                }
 
-                    pilot ignored_env = v4_ty_const_task_call_env_seen(ty_id, owner_sig, stream_id, sig_id, callee_name, open_token, last, env, seen_consts, true, expr_span)
+                if not v4_ty_signature_has_attribute(ty_id, sig_id, "const") {
+                    v4_ty_add_error_diag(ty_id, expr_span, "root constant task call needs @const", callee_name + " must be declared with @const before a fixed pilot can call it")
                     give back
                 }
+
+                pilot ignored_env = v4_ty_const_task_call_env_seen(ty_id, owner_sig, stream_id, sig_id, callee_name, open_token, last, env, seen_consts, true, expr_span)
+                give back
             }
         }
     }
@@ -7595,7 +6929,7 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
             if field_start < last {
                 repeat until field_start >= last {
                     pilot field_end = v4_hir_form_item_end(stream_id, field_start, last)
-                    pilot field_span = v4_ty_span_from_tokens(stream_id, field_start, field_end)
+                    pilot field_span = v4_hir_form_trimmed_span(stream_id, field_start, field_end)
                     pilot field_name = v4_hir_ctor_field_name(stream_id, field_start, field_end)
                     pilot value_start = v4_hir_ctor_field_value(stream_id, field_start, field_end)
                     if value_start < 0 or field_name == "" {
@@ -7666,7 +7000,7 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
         if field_start < last {
             repeat until field_start >= last {
                 pilot field_end = v4_hir_form_item_end(stream_id, field_start, last)
-                pilot field_span = v4_ty_span_from_tokens(stream_id, field_start, field_end)
+                pilot field_span = v4_hir_form_trimmed_span(stream_id, field_start, field_end)
                 pilot field_name = v4_hir_ctor_field_name(stream_id, field_start, field_end)
                 pilot value_start = v4_hir_ctor_field_value(stream_id, field_start, field_end)
                 if value_start < 0 or field_name == "" {
@@ -7714,7 +7048,7 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
         give back
     }
 
-    pilot second = v4_ty_next_nontrivia(stream_id, first + 1, end_token)
+    pilot second = v4_hir_form_first(stream_id, first + 1, end_token)
     if second < end_token {
         pilot ctor_name = v4_hir_ctor_head_name(stream_id, first, end_token)
         if ctor_name != "" {
@@ -7872,23 +7206,6 @@ task v4_ty_text_has_layout_query(expr_text: word) -> bool {
         idx += 1
     }
     give back false
-}
-
--- The first size_of or align_of identifier token followed by `<` in
--- [start, end), or -1. String and char literal tokens are never inspected.
-task v4_ty_tokens_layout_query(stream_id: int, start_token: int, end_token: int) -> int {
-    pilot idx = start_token
-    repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) == v4_tok_ident {
-            pilot value = v4_lex_token_syntax_value(stream_id, idx)
-            if value == "size_of" or value == "align_of" {
-                pilot after = v4_ty_skip_trivia(stream_id, idx + 1)
-                if after >= 0 and after < end_token and v4_lex_token_syntax_value(stream_id, after) == "<" { give back idx }
-            }
-        }
-        idx += 1
-    }
-    give back 0 - 1
 }
 
 -- Layout queries in constant contexts (tier 3). A V4 constant has one value
@@ -8202,13 +7519,8 @@ task v4_ty_integer_literal_value_text(value: word) -> word {
         give back v4_ty_unknown
     }
 
-    pilot idx = 0
-    repeat until idx >= digits.length() {
-        pilot ch = digits.char_at(idx)
-        if not v4_lex_is_digit(ch) {
-            give back v4_ty_unknown
-        }
-        idx += 1
+    if not v4_hir_text_is_digits(digits) {
+        give back v4_ty_unknown
     }
 
     if negative {
@@ -8396,33 +7708,14 @@ task v4_ty_const_integer_text_for_name(ty_id: int, const_name: word) -> word {
 }
 
 task v4_ty_const_dep_name_at_token(ty_id: int, stream_id: int, token_id: int, start_token: int, end_token: int) -> word {
-    pilot tok_type = v4_lex_token_type(stream_id, token_id)
-    if tok_type != v4_tok_ident and tok_type != v4_tok_keyword {
+    pilot name = v4_hir_form_name(stream_id, token_id)
+    if name == "" or v4_ty_const_signature_id_for_name(ty_id, name) < 0 {
         give back ""
     }
-
-    pilot token_value = v4_lex_token_value(stream_id, token_id)
-    if v4_ty_const_signature_id_for_name(ty_id, token_value) < 0 {
+    if not v4_hir_form_name_is_alone(stream_id, token_id, start_token, end_token) {
         give back ""
     }
-
-    pilot prev_token = v4_ty_prev_nontrivia(stream_id, token_id - 1, start_token)
-    if prev_token >= start_token {
-        pilot prev_value = v4_lex_token_syntax_value(stream_id, prev_token)
-        if prev_value == "." or prev_value == "::" {
-            give back ""
-        }
-    }
-
-    pilot next_token = v4_ty_next_nontrivia(stream_id, token_id + 1, end_token)
-    if next_token < end_token {
-        pilot next_value = v4_lex_token_syntax_value(stream_id, next_token)
-        if next_value == ":" or next_value == "::" or next_value == "(" {
-            give back ""
-        }
-    }
-
-    give back token_value
+    give back name
 }
 
 task v4_ty_const_cycle_path_for_sig(ty_id: int, sig_id: int, seen_consts: word) -> word {
@@ -8487,7 +7780,7 @@ task v4_ty_validate_const_reads_no_global(ty_id: int, sig_id: int, stream_id: in
         if dep_name != "" {
             pilot dep_sig = v4_ty_const_signature_id_for_name(ty_id, dep_name)
             if dep_sig >= 0 and v4_ty_signature_kind(ty_id, dep_sig) == v4_ty_global_sig {
-                pilot span = v4_ty_span_from_tokens(stream_id, token_id, token_id + 1)
+                pilot span = v4_hir_form_trimmed_span(stream_id, token_id, token_id + 1)
                 v4_ty_add_error_diag(ty_id, span, "constant reads a runtime global", v4_ty_const_binding_prefix(ty_id, sig_id) + " " + v4_ty_signature_name(ty_id, sig_id) + " is fixed at compile time, but pilot " + dep_name + " only gets its value when the module init runs")
                 give back
             }
@@ -8524,9 +7817,9 @@ task v4_ty_validate_const_initializers(ty_id: int) -> void {
                     pilot init_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig_id, stream_id, init_start, init_end, const_name)
                     -- A repeat literal [x; N] already types as [T; N] and takes the
                     -- general check; a list-shaped literal is walked element by element.
-                    pilot array_literal: bool = v4_ty_is_fixed_array_type(declared_ty) and not v4_ty_is_fixed_array_type(init_ty) and v4_lex_token_syntax_value(stream_id, init_start) == "["
+                    pilot array_literal: bool = v4_ty_is_fixed_array_type(declared_ty) and not v4_ty_is_fixed_array_type(init_ty) and v4_hir_form_opens_list(stream_id, init_start)
                     if init_ty != v4_ty_unknown and not array_literal and not v4_ty_types_compatible_in_signature(ty_id, sig_id, declared_ty, init_ty) {
-                        pilot span = v4_ty_span_from_tokens(stream_id, init_start, init_end)
+                        pilot span = v4_hir_form_trimmed_span(stream_id, init_start, init_end)
                         v4_ty_add_error_diag(ty_id, span, "constant initializer type mismatch", v4_ty_const_binding_prefix(ty_id, sig_id) + " " + const_name + " expects " + declared_ty + " but got " + init_ty)
                     }
                     if array_literal {
@@ -8546,13 +7839,13 @@ task v4_ty_validate_const_initializers(ty_id: int) -> void {
 -- element that is itself an array literal, under a declared [[T; N]; M], is
 -- walked the same way, length included.
 task v4_ty_validate_const_array_item(ty_id: int, sig_id: int, stream_id: int, item_start: int, item_end: int, const_name: word, declared_element: word, ordinal: int, depth: int) -> bool {
-    if v4_ty_is_fixed_array_type(declared_element) and v4_lex_token_syntax_value(stream_id, item_start) == "[" {
+    if v4_ty_is_fixed_array_type(declared_element) and v4_hir_form_opens_list(stream_id, item_start) {
         pilot nested_ok: bool = v4_ty_validate_const_array_items(ty_id, sig_id, stream_id, item_start, item_end, const_name, declared_element, depth + 1)
         give back nested_ok
     }
     pilot item_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig_id, stream_id, item_start, item_end, const_name)
     if item_ty != v4_ty_unknown and declared_element != v4_ty_unknown and not v4_ty_types_compatible_in_signature(ty_id, sig_id, declared_element, item_ty) {
-        pilot span = v4_ty_span_from_tokens(stream_id, item_start, item_end)
+        pilot span = v4_hir_form_trimmed_span(stream_id, item_start, item_end)
         v4_ty_add_error_diag(ty_id, span, "constant initializer type mismatch", v4_ty_const_binding_prefix(ty_id, sig_id) + " " + const_name + " expects " + declared_element + " at element " + word_from_int(ordinal) + " but got " + item_ty)
         give back false
     }
@@ -8567,20 +7860,20 @@ task v4_ty_validate_const_array_item(ty_id: int, sig_id: int, stream_id: int, it
 -- problem and gives back false.
 task v4_ty_validate_const_array_items(ty_id: int, sig_id: int, stream_id: int, open_tok: int, end_limit: int, const_name: word, declared_ty: word, depth: int) -> bool {
     if depth > v4_ty_lend_storage_depth_limit { give back true }
-    pilot close_tok = v4_ty_find_matching_square(stream_id, open_tok, end_limit)
+    pilot close_tok = v4_hir_form_bracket_close(stream_id, open_tok, end_limit)
     if close_tok < 0 { give back true }
     pilot declared_element = v4_ty_fixed_array_element_type(declared_ty)
     pilot expected_length = v4_ty_fixed_array_length_normalized_text(ty_id, declared_ty)
     pilot count_text = ""
     pilot repeat_token = v4_hir_form_semicolon(stream_id, open_tok + 1, close_tok)
     if repeat_token >= 0 {
-        if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, v4_ty_skip_trivia(stream_id, open_tok + 1), repeat_token, const_name, declared_element, 1, depth) { give back false }
-        pilot count_token = v4_ty_skip_trivia(stream_id, repeat_token + 1)
-        if count_token >= close_tok or v4_ty_skip_trivia(stream_id, count_token + 1) != close_tok or v4_lex_token_type(stream_id, count_token) != v4_tok_int { give back true }
-        count_text = v4_lex_token_syntax_value(stream_id, count_token)
+        if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, v4_hir_form_next(stream_id, open_tok + 1), repeat_token, const_name, declared_element, 1, depth) { give back false }
+        pilot count_token = v4_hir_form_next(stream_id, repeat_token + 1)
+        if count_token >= close_tok or v4_hir_form_next(stream_id, count_token + 1) != close_tok or v4_hir_expr_literal_kind(stream_id, count_token, count_token) != "int" { give back true }
+        count_text = v4_hir_expr_head(stream_id, count_token)
     } else {
         pilot count = 0
-        pilot item_start = v4_ty_skip_trivia(stream_id, open_tok + 1)
+        pilot item_start = v4_hir_form_next(stream_id, open_tok + 1)
         repeat until item_start >= close_tok {
             pilot item_end = v4_hir_form_comma(stream_id, item_start, close_tok)
             if item_end < 0 { item_end = close_tok }
@@ -8588,12 +7881,12 @@ task v4_ty_validate_const_array_items(ty_id: int, sig_id: int, stream_id: int, o
                 count += 1
                 if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, item_start, item_end, const_name, declared_element, count, depth) { give back false }
             }
-            if item_end >= close_tok { item_start = close_tok } else { item_start = v4_ty_skip_trivia(stream_id, item_end + 1) }
+            if item_end >= close_tok { item_start = close_tok } else { item_start = v4_hir_form_next(stream_id, item_end + 1) }
         }
         count_text = word_from_int(count)
     }
     if expected_length != v4_ty_unknown and count_text != expected_length {
-        v4_ty_add_error_diag(ty_id, v4_ty_span_from_tokens(stream_id, open_tok, close_tok + 1), "array length mismatch", declared_ty + " expects " + expected_length + " elements but got " + count_text)
+        v4_ty_add_error_diag(ty_id, v4_hir_form_trimmed_span(stream_id, open_tok, close_tok + 1), "array length mismatch", declared_ty + " expects " + expected_length + " elements but got " + count_text)
         give back false
     }
     give back true
@@ -8606,50 +7899,6 @@ task v4_ty_validate_const_array_literal(ty_id: int, sig_id: int, stream_id: int,
     v4_ty_validate_const_array_items(ty_id, sig_id, stream_id, init_start, init_end, const_name, declared_ty, 0)
 }
 
-task v4_ty_skip_item(stream_id: int, start_token: int, end_limit: int) -> int {
-    pilot idx = start_token
-    pilot depth = 0
-    pilot saw_body = false
-    pilot count = end_limit
-    if count > v4_lex_token_count(stream_id) {
-        count = v4_lex_token_count(stream_id)
-    }
-
-    repeat until idx >= count {
-        if v4_lex_token_type(stream_id, idx) == v4_tok_eof {
-            give back idx
-        }
-
-        pilot tok_type = v4_lex_token_type(stream_id, idx)
-        pilot val = v4_lex_token_syntax_value(stream_id, idx)
-        if tok_type == v4_tok_trivia and v4_lex_token_value(stream_id, idx) == "\n" and not saw_body and depth == 0 {
-            give back idx + 1
-        }
-
-        if tok_type != v4_tok_trivia {
-            if val == "{" {
-                depth += 1
-                saw_body = true
-            } else if val == "}" {
-                if depth > 0 {
-                    depth -= 1
-                }
-                if saw_body and depth == 0 {
-                    give back idx + 1
-                }
-            } else if val == "done" {
-                if saw_body and depth == 0 {
-                    give back idx + 1
-                }
-            } else if val == "=>" {
-                saw_body = true
-            }
-        }
-        idx += 1
-    }
-    give back idx
-}
-
 task v4_ty_impl_target_type_from_hir(ty_id: int, hir_item: int) -> word {
     pilot hir_id = v4_ty_signature_hir_id(ty_id)
     if hir_id < 0 or hir_item < 0 {
@@ -8659,8 +7908,7 @@ task v4_ty_impl_target_type_from_hir(ty_id: int, hir_item: int) -> word {
         give back ""
     }
 
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot start_token = v4_ty_hir_item_start_token(hir_id, hir_item)
     pilot end_token = v4_ty_hir_item_end_token(hir_id, hir_item)
     pilot open_token = v4_hir_form_body_open(stream_id, start_token, end_token)
@@ -8670,10 +7918,10 @@ task v4_ty_impl_target_type_from_hir(ty_id: int, hir_item: int) -> word {
 
     pilot for_token = v4_hir_form_for_at(stream_id, start_token + 1, open_token)
     if for_token >= 0 {
-        pilot type_start = v4_ty_skip_trivia(stream_id, for_token + 1)
+        pilot type_start = v4_hir_form_next(stream_id, for_token + 1)
         give back v4_ty_type_text(stream_id, type_start, open_token)
     }
-    pilot type_start = v4_ty_skip_trivia(stream_id, start_token + 1)
+    pilot type_start = v4_hir_form_next(stream_id, start_token + 1)
     give back v4_ty_type_text(stream_id, type_start, open_token)
 }
 
@@ -8686,8 +7934,7 @@ task v4_ty_impl_doctrine_name_from_hir(ty_id: int, hir_item: int) -> word {
         give back ""
     }
 
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot start_token = v4_ty_hir_item_start_token(hir_id, hir_item)
     pilot end_token = v4_ty_hir_item_end_token(hir_id, hir_item)
     pilot open_token = v4_hir_form_body_open(stream_id, start_token, end_token)
@@ -8704,7 +7951,7 @@ task v4_ty_impl_doctrine_from_token_bounds(stream_id: int, start_token: int, ope
     if for_token < 0 {
         give back ""
     }
-    pilot doctrine_start = v4_ty_skip_trivia(stream_id, start_token + 1)
+    pilot doctrine_start = v4_hir_form_next(stream_id, start_token + 1)
     if doctrine_start >= for_token {
         give back ""
     }
@@ -8720,8 +7967,7 @@ task v4_ty_impl_target_span_from_hir(ty_id: int, hir_item: int) -> word {
         give back V4_NO_SPAN
     }
 
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot start_token = v4_ty_hir_item_start_token(hir_id, hir_item)
     pilot end_token = v4_ty_hir_item_end_token(hir_id, hir_item)
     pilot open_token = v4_hir_form_body_open(stream_id, start_token, end_token)
@@ -8731,12 +7977,12 @@ task v4_ty_impl_target_span_from_hir(ty_id: int, hir_item: int) -> word {
 
     pilot for_token = v4_hir_form_for_at(stream_id, start_token + 1, open_token)
     if for_token >= 0 {
-        pilot type_start = v4_ty_skip_trivia(stream_id, for_token + 1)
-        give back v4_ty_span_from_tokens(stream_id, type_start, open_token)
+        pilot type_start = v4_hir_form_next(stream_id, for_token + 1)
+        give back v4_hir_form_trimmed_span(stream_id, type_start, open_token)
     }
 
-    pilot type_start = v4_ty_skip_trivia(stream_id, start_token + 1)
-    give back v4_ty_span_from_tokens(stream_id, type_start, open_token)
+    pilot type_start = v4_hir_form_next(stream_id, start_token + 1)
+    give back v4_hir_form_trimmed_span(stream_id, type_start, open_token)
 }
 
 task v4_ty_alias_lookup_name_from_surface_name(ty_id: int, surface_name: word) -> word {
@@ -8858,8 +8104,7 @@ task v4_ty_impl_body_open_token_from_hir_uncached(ty_id: int, hir_item: int) -> 
     if hir_id < 0 or hir_item < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot start_token = v4_ty_hir_item_start_token(hir_id, hir_item)
     pilot end_token = v4_ty_hir_item_end_token(hir_id, hir_item)
     give back v4_hir_form_body_open(stream_id, start_token, end_token)
@@ -8870,13 +8115,12 @@ task v4_ty_impl_body_close_token_from_hir_uncached(ty_id: int, hir_item: int) ->
     if hir_id < 0 or hir_item < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_body_open_token_from_hir(ty_id, hir_item)
     if open_token < 0 {
         give back 0 - 1
     }
-    give back v4_ty_find_matching_brace(stream_id, open_token, v4_ty_hir_item_end_token(hir_id, hir_item))
+    give back v4_hir_form_block_close(stream_id, open_token, v4_ty_hir_item_end_token(hir_id, hir_item))
 }
 
 -- Impl and doctrine methods are HIR facts (architecture lane A1): HIR
@@ -8885,7 +8129,7 @@ task v4_ty_impl_body_close_token_from_hir_uncached(ty_id: int, hir_item: int) ->
 -- parameter readers below keep their exact token windows.
 task v4_ty_hir_method_start_token(hir_id: int, hir_item: int, method_id: int) -> int {
     if hir_id < 0 or hir_item < 0 or method_id < 0 or method_id >= v4_hir_method_count(hir_id, hir_item) { give back 0 - 1 }
-    pilot stream_id = v4_ty_source_tree_stream(v4_hir_tree_id(hir_id))
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot span = v4_hir_method_segment_span(hir_id, hir_item, method_id)
     pilot no_span = V4_NO_SPAN
     if stream_id < 0 or span == no_span { give back 0 - 1 }
@@ -8894,7 +8138,7 @@ task v4_ty_hir_method_start_token(hir_id: int, hir_item: int, method_id: int) ->
 
 task v4_ty_hir_method_end_token(hir_id: int, hir_item: int, method_id: int) -> int {
     if hir_id < 0 or hir_item < 0 or method_id < 0 or method_id >= v4_hir_method_count(hir_id, hir_item) { give back 0 - 1 }
-    pilot stream_id = v4_ty_source_tree_stream(v4_hir_tree_id(hir_id))
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot span = v4_hir_method_segment_span(hir_id, hir_item, method_id)
     pilot no_span = V4_NO_SPAN
     if stream_id < 0 or span == no_span { give back 0 - 1 }
@@ -8911,7 +8155,7 @@ task v4_ty_hir_method_return_surface_type(hir_id: int, hir_item: int, method_id:
 }
 
 task v4_ty_hir_method_arrow_return_fallback(hir_id: int, hir_item: int, method_id: int) -> word {
-    pilot stream_id = v4_ty_source_tree_stream(v4_hir_tree_id(hir_id))
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot start_token = v4_ty_hir_method_start_token(hir_id, hir_item, method_id)
     pilot end_token = v4_ty_hir_method_end_token(hir_id, hir_item, method_id)
     if stream_id < 0 or start_token < 0 or end_token <= start_token { give back v4_ty_unknown }
@@ -8948,7 +8192,7 @@ task v4_ty_impl_method_source_span(ty_id: int, hir_item: int, method_id: int) ->
     if stream_id < 0 or start_token < 0 or end_token <= start_token {
         give back V4_NO_SPAN
     }
-    give back v4_ty_span_from_tokens(stream_id, start_token, end_token)
+    give back v4_hir_form_trimmed_span(stream_id, start_token, end_token)
 }
 
 task v4_ty_impl_method_name(ty_id: int, hir_item: int, method_id: int) -> word {
@@ -8964,8 +8208,7 @@ task v4_ty_impl_method_param_open_token(ty_id: int, hir_item: int, method_id: in
     if hir_id < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot start_token = v4_ty_impl_method_start_token(ty_id, hir_item, method_id)
     pilot end_token = v4_ty_impl_method_end_token(ty_id, hir_item, method_id)
     if start_token < 0 or end_token <= start_token {
@@ -8979,14 +8222,13 @@ task v4_ty_impl_method_param_close_token(ty_id: int, hir_item: int, method_id: i
     if hir_id < 0 {
         give back 0 - 1
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
     pilot end_token = v4_ty_impl_method_end_token(ty_id, hir_item, method_id)
     if open_token < 0 or end_token <= open_token {
         give back 0 - 1
     }
-    give back v4_ty_find_matching_paren(stream_id, open_token, end_token)
+    give back v4_hir_form_paren_close(stream_id, open_token, end_token)
 }
 
 task v4_ty_impl_method_param_count(ty_id: int, hir_item: int, method_id: int) -> int {
@@ -8994,9 +8236,8 @@ task v4_ty_impl_method_param_count(ty_id: int, hir_item: int, method_id: int) ->
     if hir_id < 0 {
         give back 0
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    give back v4_ty_param_count_from_tokens(stream_id, v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id), v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id))
+    pilot stream_id = v4_hir_source_stream(hir_id)
+    give back v4_hir_form_param_count(stream_id, v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id), v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id))
 }
 
 task v4_ty_impl_method_param_name(ty_id: int, hir_item: int, method_id: int, param_id: int) -> word {
@@ -9004,13 +8245,12 @@ task v4_ty_impl_method_param_name(ty_id: int, hir_item: int, method_id: int, par
     if hir_id < 0 {
         give back ""
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
     pilot close_token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
-    pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
-    give back v4_ty_param_name_from_tokens(stream_id, start_token, end_token)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
+    pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
+    give back v4_hir_form_param_name(stream_id, start_token, end_token)
 }
 
 task v4_ty_impl_method_param_mode(ty_id: int, hir_item: int, method_id: int, param_id: int) -> word {
@@ -9018,19 +8258,18 @@ task v4_ty_impl_method_param_mode(ty_id: int, hir_item: int, method_id: int, par
     if hir_id < 0 {
         give back v4_ty_param_mode_value
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
     pilot close_token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
-    pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
-    pilot mode = v4_ty_param_mode_from_tokens(stream_id, start_token, end_token)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
+    pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
+    pilot mode = v4_hir_form_param_mode(stream_id, start_token, end_token)
     -- V3.5's bare `self` names the caller's own shape: a call neither moves
     -- it nor copies it, and a field the method sets is set for the caller.
     -- An inherent impl of a V3.5 module (std or an alternative-3 unit)
     -- therefore borrows it, exclusively when the method may write through it.
-    if param_id == 0 and mode == v4_ty_param_mode_value and start_token >= 0 and v4_ty_param_name_from_tokens(stream_id, start_token, end_token) == "self" {
-        if v4_module_offset_is_v3_source(v4_span_start(v4_lex_token_span(stream_id, start_token))) and v4_ty_impl_doctrine_name_from_hir(ty_id, hir_item) == "" {
+    if param_id == 0 and mode == v4_ty_param_mode_value and start_token >= 0 and v4_hir_form_param_name(stream_id, start_token, end_token) == "self" {
+        if v4_module_offset_is_v3_source(v4_hir_form_offset(stream_id, start_token)) and v4_ty_impl_doctrine_name_from_hir(ty_id, hir_item) == "" {
             if v4_ty_v3_method_writes_self(ty_id, hir_item, method_id, "\n") { give back v4_ty_param_mode_lend_mut }
             give back v4_ty_param_mode_lend
         }
@@ -9050,14 +8289,12 @@ task v4_ty_v3_method_writes_self(ty_id: int, hir_item: int, method_id: int, visi
     if stream_id < 0 or token < 0 { give back false }
     pilot asked = visiting + word_from_int(method_id) + "\n"
     repeat until token >= end_token {
-        pilot dot = v4_ty_skip_trivia(stream_id, token + 1)
-        if v4_lex_token_type(stream_id, token) != v4_tok_trivia and v4_lex_token_type(stream_id, token) != v4_tok_string and v4_lex_token_syntax_value(stream_id, token) == "self" and dot < end_token and v4_lex_token_syntax_value(stream_id, dot) == "." {
-            pilot member = v4_ty_skip_trivia(stream_id, dot + 1)
-            pilot after = v4_lex_token_syntax_value(stream_id, v4_ty_skip_trivia(stream_id, member + 1))
-            if after == "." or after == "[" { give back true }
-            if after.ends_with("=") and after != "==" and after != "!=" and after != "<=" and after != ">=" { give back true }
-            if after == "(" {
-                pilot callee = v4_ty_v3_impl_method_named(ty_id, hir_item, v4_lex_token_value(stream_id, member))
+        pilot member = v4_hir_place_self_member(stream_id, token, end_token)
+        if member >= 0 {
+            pilot next = v4_hir_place_member_use(stream_id, member)
+            if next == "place" or next == "write" { give back true }
+            if next == "call" {
+                pilot callee = v4_ty_v3_impl_method_named(ty_id, hir_item, v4_hir_expr_head(stream_id, member))
                 if callee < 0 { give back true }
                 if not asked.contains("\n" + word_from_int(callee) + "\n") and v4_ty_v3_method_writes_self(ty_id, hir_item, callee, asked) { give back true }
             }
@@ -9082,13 +8319,12 @@ task v4_ty_impl_method_param_type_read(ty_id: int, hir_item: int, method_id: int
     if hir_id < 0 {
         give back v4_ty_unknown
     }
-    pilot tree_id = v4_hir_tree_id(hir_id)
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
+    pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
     pilot close_token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
-    pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
-    pilot param_name = v4_ty_param_name_from_tokens(stream_id, start_token, end_token)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
+    pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
+    pilot param_name = v4_hir_form_param_name(stream_id, start_token, end_token)
     if param_name == "self" {
         give back v4_ty_impl_target_type_from_hir(ty_id, hir_item)
     }
@@ -9150,17 +8386,7 @@ task v4_ty_is_bare_type_pattern_binding(ty_id: int, type_text: word) -> bool {
     if type_text == "" or v4_ty_is_lifetime_name(type_text) or v4_ty_is_declared_simple_type_name(ty_id, type_text) {
         give back false
     }
-    if not v4_lex_is_ident_start(type_text.char_at(0)) {
-        give back false
-    }
-    pilot idx = 1
-    repeat until idx >= type_text.length() {
-        if not v4_lex_is_ident_continue(type_text.char_at(idx)) {
-            give back false
-        }
-        idx += 1
-    }
-    give back true
+    give back v4_hir_text_is_name(type_text)
 }
 
 task v4_ty_match_type_pattern_env(ty_id: int, pattern_ty: word, actual_ty: word, env: word) -> word {
@@ -9427,7 +8653,7 @@ task v4_ty_doctrine_body_close_token(ty_id: int, sig_id: int) -> int {
     if stream_id < 0 or open_token < 0 {
         give back 0 - 1
     }
-    give back v4_ty_find_matching_brace(stream_id, open_token, v4_ty_signature_item_end_token(ty_id, sig_id))
+    give back v4_hir_form_block_close(stream_id, open_token, v4_ty_signature_item_end_token(ty_id, sig_id))
 }
 
 task v4_ty_doctrine_method_count(ty_id: int, sig_id: int) -> int {
@@ -9464,7 +8690,7 @@ task v4_ty_doctrine_method_name_token(ty_id: int, sig_id: int, method_id: int) -
     if stream_id < 0 or start_token < 0 {
         give back 0 - 1
     }
-    give back v4_ty_skip_trivia(stream_id, start_token + 1)
+    give back v4_hir_form_next(stream_id, start_token + 1)
 }
 
 task v4_ty_doctrine_method_param_open_token(ty_id: int, sig_id: int, method_id: int) -> int {
@@ -9494,7 +8720,7 @@ task v4_ty_doctrine_method_generic_close_token(ty_id: int, sig_id: int, method_i
     if stream_id < 0 or open_token < 0 or param_open <= open_token {
         give back 0 - 1
     }
-    give back v4_ty_find_matching_angle(stream_id, open_token, param_open)
+    give back v4_hir_form_angle_close(stream_id, open_token, param_open)
 }
 
 task v4_ty_doctrine_method_generic_count(ty_id: int, sig_id: int, method_id: int) -> int {
@@ -9502,7 +8728,7 @@ task v4_ty_doctrine_method_generic_count(ty_id: int, sig_id: int, method_id: int
     if stream_id < 0 {
         give back 0
     }
-    give back v4_ty_param_count_from_tokens(stream_id, v4_ty_doctrine_method_generic_open_token(ty_id, sig_id, method_id), v4_ty_doctrine_method_generic_close_token(ty_id, sig_id, method_id))
+    give back v4_hir_form_param_count(stream_id, v4_ty_doctrine_method_generic_open_token(ty_id, sig_id, method_id), v4_ty_doctrine_method_generic_close_token(ty_id, sig_id, method_id))
 }
 
 task v4_ty_doctrine_method_param_close_token(ty_id: int, sig_id: int, method_id: int) -> int {
@@ -9512,7 +8738,7 @@ task v4_ty_doctrine_method_param_close_token(ty_id: int, sig_id: int, method_id:
     if stream_id < 0 or open_token < 0 or end_token <= open_token {
         give back 0 - 1
     }
-    give back v4_ty_find_matching_paren(stream_id, open_token, end_token)
+    give back v4_hir_form_paren_close(stream_id, open_token, end_token)
 }
 
 task v4_ty_doctrine_method_param_count(ty_id: int, sig_id: int, method_id: int) -> int {
@@ -9520,7 +8746,7 @@ task v4_ty_doctrine_method_param_count(ty_id: int, sig_id: int, method_id: int) 
     if stream_id < 0 {
         give back 0
     }
-    give back v4_ty_param_count_from_tokens(stream_id, v4_ty_doctrine_method_param_open_token(ty_id, sig_id, method_id), v4_ty_doctrine_method_param_close_token(ty_id, sig_id, method_id))
+    give back v4_hir_form_param_count(stream_id, v4_ty_doctrine_method_param_open_token(ty_id, sig_id, method_id), v4_ty_doctrine_method_param_close_token(ty_id, sig_id, method_id))
 }
 
 task v4_ty_doctrine_method_param_name(ty_id: int, sig_id: int, method_id: int, param_id: int) -> word {
@@ -9530,9 +8756,9 @@ task v4_ty_doctrine_method_param_name(ty_id: int, sig_id: int, method_id: int, p
     if stream_id < 0 or open_token < 0 or close_token <= open_token {
         give back ""
     }
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
-    pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
-    give back v4_ty_param_name_from_tokens(stream_id, start_token, end_token)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
+    pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
+    give back v4_hir_form_param_name(stream_id, start_token, end_token)
 }
 
 task v4_ty_doctrine_method_param_mode(ty_id: int, sig_id: int, method_id: int, param_id: int) -> word {
@@ -9542,9 +8768,9 @@ task v4_ty_doctrine_method_param_mode(ty_id: int, sig_id: int, method_id: int, p
     if stream_id < 0 or open_token < 0 or close_token <= open_token {
         give back v4_ty_param_mode_value
     }
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
-    pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
-    give back v4_ty_param_mode_from_tokens(stream_id, start_token, end_token)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
+    pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
+    give back v4_hir_form_param_mode(stream_id, start_token, end_token)
 }
 
 task v4_ty_doctrine_method_param_surface_type(ty_id: int, sig_id: int, method_id: int, param_id: int) -> word {
@@ -9554,9 +8780,9 @@ task v4_ty_doctrine_method_param_surface_type(ty_id: int, sig_id: int, method_id
     if stream_id < 0 or open_token < 0 or close_token <= open_token {
         give back v4_ty_unknown
     }
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
-    pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
-    if v4_ty_param_name_from_tokens(stream_id, start_token, end_token) == "self" {
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
+    pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
+    if v4_hir_form_param_name(stream_id, start_token, end_token) == "self" {
         give back "Self"
     }
     give back v4_ty_param_type_from_tokens(stream_id, start_token, end_token)
@@ -9573,8 +8799,8 @@ task v4_ty_doctrine_method_param_type_span(ty_id: int, sig_id: int, method_id: i
     if stream_id < 0 or open_token < 0 or close_token <= open_token {
         give back V4_NO_SPAN
     }
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
-    pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
+    pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
     give back v4_ty_param_type_span_from_tokens(stream_id, start_token, end_token)
 }
 
@@ -11047,7 +10273,7 @@ task v4_ty_route_case_segment_token(ty_id: int, sig_id: int, case_id: int, end_b
         give back 0 - 1
     }
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
-    if not v4_ty_source_stream_exists(stream_id) or v4_ty_source_stream_file(stream_id) != v4_hir_file_id(hir_id) or v4_ty_file_id(ty_id) != v4_hir_file_id(hir_id) {
+    if not v4_hir_source_stream_exists(stream_id) or v4_hir_source_stream_file(stream_id) != v4_hir_file_id(hir_id) or v4_ty_file_id(ty_id) != v4_hir_file_id(hir_id) {
         give back 0 - 1
     }
     pilot segment = v4_hir_route_case_segment_span(hir_id, item_id, case_id)
@@ -11063,11 +10289,11 @@ task v4_ty_route_case_segment_token(ty_id: int, sig_id: int, case_id: int, end_b
     }
     pilot start_token = v4_hir_first_token_at_or_after(stream_id, start)
     pilot end_token = v4_hir_first_token_at_or_after(stream_id, end)
-    if start_token >= end_token or end_token > v4_lex_token_count(stream_id) {
+    if start_token >= end_token or end_token > v4_hir_form_end(stream_id) {
         give back 0 - 1
     }
-    pilot first_span = v4_lex_token_span(stream_id, start_token)
-    pilot last_span = v4_lex_token_span(stream_id, end_token - 1)
+    pilot first_span = v4_hir_form_span_at(stream_id, start_token)
+    pilot last_span = v4_hir_form_span_at(stream_id, end_token - 1)
     if v4_span_file(first_span) != source or v4_span_file(last_span) != source or v4_span_start(first_span) != start or v4_span_end(last_span) != end {
         give back 0 - 1
     }
@@ -11105,7 +10331,7 @@ task v4_ty_route_case_discriminant_equals_token(ty_id: int, sig_id: int, case_id
     if stream_id < 0 or start_token < 0 or end_token <= start_token {
         give back 0 - 1
     }
-    pilot name_token = v4_ty_skip_trivia(stream_id, start_token)
+    pilot name_token = v4_hir_form_next(stream_id, start_token)
     if name_token >= end_token {
         give back 0 - 1
     }
@@ -11119,7 +10345,7 @@ task v4_ty_route_case_explicit_discriminant_text_by_sig(ty_id: int, sig_id: int,
     if stream_id < 0 or eq_token < 0 or end_token <= eq_token {
         give back ""
     }
-    pilot value_token = v4_ty_skip_trivia(stream_id, eq_token + 1)
+    pilot value_token = v4_hir_form_next(stream_id, eq_token + 1)
     if value_token >= end_token {
         give back ""
     }
@@ -11133,11 +10359,11 @@ task v4_ty_route_case_explicit_discriminant_span_by_sig(ty_id: int, sig_id: int,
     if stream_id < 0 or eq_token < 0 or end_token <= eq_token {
         give back V4_NO_SPAN
     }
-    pilot value_token = v4_ty_skip_trivia(stream_id, eq_token + 1)
+    pilot value_token = v4_hir_form_next(stream_id, eq_token + 1)
     if value_token >= end_token {
-        give back v4_lex_token_span(stream_id, eq_token)
+        give back v4_hir_form_span_at(stream_id, eq_token)
     }
-    give back v4_ty_span_from_tokens(stream_id, value_token, end_token)
+    give back v4_hir_form_trimmed_span(stream_id, value_token, end_token)
 }
 
 task v4_ty_route_case_id_for_name(ty_id: int, route_name: word, case_name: word) -> int {
@@ -14086,18 +13312,18 @@ task v4_ty_snapshot_parent_chain_matches(file_id: int, resolve_id: int) -> bool 
     }
 
     pilot tree_id = v4_hir_tree_id(hir_id)
-    if v4_ty_source_tree_exists(tree_id) == false {
+    if v4_hir_source_tree_exists(tree_id) == false {
         give back false
     }
-    if v4_ty_source_tree_file(tree_id) != file_id {
+    if v4_hir_source_tree_file(tree_id) != file_id {
         give back false
     }
 
-    pilot stream_id = v4_ty_source_tree_stream(tree_id)
-    if v4_ty_source_stream_exists(stream_id) == false {
+    pilot stream_id = v4_hir_source_tree_stream(tree_id)
+    if v4_hir_source_stream_exists(stream_id) == false {
         give back false
     }
-    give back v4_ty_source_stream_file(stream_id) == file_id
+    give back v4_hir_source_stream_file(stream_id) == file_id
 }
 
 task v4_ty_snapshot_resolve_symbol_is_signature_head(resolve_id: int, symbol_id: int) -> bool {
@@ -15709,8 +14935,8 @@ task v4_ty_signature_arrow_control_return(ty_id: int, sig_id: int) -> word {
     pilot end = v4_ty_signature_item_end_token(ty_id, sig_id)
     pilot arrow = v4_hir_form_arrow_body(stream, start, end)
     if arrow < 0 { give back v4_ty_unknown }
-    pilot first = v4_ty_skip_trivia(stream, arrow + 1)
-    if v4_lex_token_syntax_value(stream, first) != "panic" { give back v4_ty_unknown }
+    pilot first = v4_hir_form_next(stream, arrow + 1)
+    if v4_hir_call_name(stream, first) != "panic" { give back v4_ty_unknown }
     pilot resolve = v4_ty_resolve_id(ty_id)
     if resolve >= 0 and v4_resolve_def_for_name(resolve, "panic") != "" { give back v4_ty_unknown }
     pilot parameter = 0
@@ -15718,12 +14944,6 @@ task v4_ty_signature_arrow_control_return(ty_id: int, sig_id: int) -> word {
         if v4_ty_signature_param_name(ty_id, sig_id, parameter) == "panic" { give back v4_ty_unknown }
         parameter += 1
     }
-    pilot open = v4_ty_skip_trivia(stream, first + 1)
-    if v4_lex_token_syntax_value(stream, open) != "(" { give back v4_ty_unknown }
-    pilot close = v4_ty_find_matching_paren(stream, open, end)
-    if close < 0 { give back v4_ty_unknown }
-    pilot after = v4_ty_skip_trivia(stream, close + 1)
-    if after < end and v4_lex_token_syntax_value(stream, after) == ";" { after = v4_ty_skip_trivia(stream, after + 1) }
-    if after < end { give back v4_ty_unknown }
+    if not v4_hir_call_is_whole_arrow(stream, first, end) { give back v4_ty_unknown }
     give back v4_ty_never
 }
