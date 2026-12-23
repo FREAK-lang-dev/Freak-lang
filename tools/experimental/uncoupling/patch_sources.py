@@ -106,10 +106,10 @@ replace('run.fk','''        pilot confirmed_record = cli_run_cache_record(confir
         else { confirmed_record = cli_run_cache_record(confirmed, binary) }
         if confirmed_record == "" {
 ''')
-replace('run.fk','''        fs::write(cache_file, confirmed_record)
+replace('run.fk','''        cli_run_proof_write(cache_file, confirmed_record)
 ''','''        if cli_elf2 {
             if not cli_elf2_receipt(src_file, binary, confirmed, "receipt-write") { give back 1 }
-        } else { fs::write(cache_file, confirmed_record) }
+        } else { cli_run_proof_write(cache_file, confirmed_record) }
 ''')
 replace('run.fk','''    pilot launch_record = cli_run_cache_record(launch_fingerprint, binary)
     if launch_fingerprint == "" or launch_record == "" or launch_fingerprint != fingerprint or not fs::exists(cache_file) or not cli_run_proof_matches(cache_file, launch_record) {

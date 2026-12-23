@@ -1036,6 +1036,17 @@ task cli_run_proof_matches(cache_file: word, record: word) -> bool {
     give back proof == record
 }
 
+-- A write that loses to another build is not fatal: the launch check then
+-- finds no matching proof and refuses to run the binary.
+task cli_run_proof_write(cache_file: word, record: word) -> void {
+    pilot written = fs::write_checked(cache_file, record)
+    if not fs::result_ok(written) {
+        cli_view_live_clear()
+        say "  Could not save the run proof " + cache_file + ": " + fs::result_error(written)
+    }
+    fs::result_release(written)
+}
+
 task cli_run_program(run_path: word, program_arg_start: int) -> int {
     -- Program arguments are independent argv entries. Never render them as
     -- shell text: empty words and metacharacters must reach the child intact.
@@ -1163,7 +1174,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
             say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " The built executable could not be hashed."
             give back 1
         }
-        fs::write(cache_file, confirmed_record)
+        cli_run_proof_write(cache_file, confirmed_record)
     }
 
     -- Revalidate both inputs and the output artifact immediately before
