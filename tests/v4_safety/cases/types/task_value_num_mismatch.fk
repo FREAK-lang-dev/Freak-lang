@@ -1,0 +1,8 @@
+-- A task value is called through a pointer, so nothing converts: num is not int.
+-- bible: 1.10
+-- expect: reject mir
+-- error: argument 1 expects task(int)->int but got task(n:num)->num
+
+task same(n: num) -> num { give back n }
+task apply(step: task(int) -> int) -> int { give back step(1) }
+task main() -> int { give back apply(same) }
