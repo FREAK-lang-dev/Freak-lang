@@ -1,0 +1,13 @@
+-- Projecting a word slot out of a temporary moves or lends it there; the
+-- temporary's other parts are dropped once.
+-- bible: 4.1
+-- expect: run
+-- exit: 1
+
+shape Named { name: word, n: int }
+
+task make(t: word, n: int) -> Named { give back Named { name: t, n: n } }
+
+task main() -> int {
+    give back make("x", 1).name.length()
+}
