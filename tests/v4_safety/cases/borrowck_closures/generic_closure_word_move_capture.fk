@@ -1,14 +1,22 @@
--- An instance whose T is word meets the same native fence as a nongeneric
--- closure: moving a word into an environment is not native yet.
+-- An instance whose T owns storage moves it into the environment; the call
+-- gives it to the body, and a closure nobody calls releases it.
 -- bible: 1.8
--- expect: reject codegen
--- error: native closure captures that move words are not yet supported: a
+-- expect: run
+-- stdout: wx
+-- stdout: 7
+-- stdout: 1
 
 task hold<T>(a: T) -> T {
     pilot take = move |_| => a
     give back take()
 }
+task keep<T>(a: T) -> int {
+    pilot take = move |_| => a
+    give back 1
+}
 task main() -> int {
-    say hold("w")
+    say hold("w" + "x")
+    say hold(7)
+    say keep(["y" + "z"])
     give back 0
 }
