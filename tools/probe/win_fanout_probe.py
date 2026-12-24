@@ -78,7 +78,7 @@ def main():
         exe = root / 'httpprobe'
         cmd = [clang, str(src), str(runtime / 'freak_llvm_runtime.c'), f'-I{runtime}', '-O2', '-g', '-gcodeview', '-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1', '-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1', '-lws2_32', '-lshell32', '-fuse-ld=lld', '-Wl,/debug', '-o', str(exe)]
         c = subprocess.run(cmd, capture_output=True, text=True); assert c.returncode == 0, c.stderr
-        rounds = int(os.environ.get('PROBE_ROUNDS', '300')); stalls = 0
+        rounds = int(os.environ.get('PROBE_ROUNDS', '600')); stalls = 0
         for n in range(rounds):
             failures, seen = fan_out(exe, env)
             if failures:

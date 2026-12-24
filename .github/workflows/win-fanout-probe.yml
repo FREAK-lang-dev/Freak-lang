@@ -1,13 +1,13 @@
 name: Windows fan-out probe (temporary)
 on:
   push:
-    branches: ['claude/win-fanout-probe-*']
+    branches: ['claude/win-fanout-probe*']
 jobs:
   probe:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -15,3 +15,7 @@ jobs:
       - name: Loop the multi-worker fan-out
         shell: pwsh
         run: python -u tools/probe/win_fanout_probe.py
+      - name: Full HTTP floor (C, O2)
+        if: matrix.shard == 1
+        shell: pwsh
+        run: python -u tests/v3_v35_http.py --adapter c --optimization 2
