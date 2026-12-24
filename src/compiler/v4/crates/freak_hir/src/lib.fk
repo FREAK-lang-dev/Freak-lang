@@ -12444,36 +12444,6 @@ task v4_hir_cursor_route_of_case(stream: int, case_at: int) -> int {
     give back v4_hir_cursor_owner(stream, case_at)
 }
 
--- True when a `|| { ... }` closure around token `use_token` declares `name`
--- before it. HIR records no closure for `||`, so walk out through the
--- enclosing braces and look for a body that opens right after `||`.
-task v4_hir_closure_bare_rebinds(stream_id: int, use_at: int, name: word) -> bool {
-    pilot depth = 0
-    pilot k = use_at - 1
-    repeat until k < 0 {
-        pilot value = v4_lex_token_syntax_value(stream_id, k)
-        if value == "}" {
-            depth += 1
-        } else if value == "{" {
-            if depth > 0 {
-                depth -= 1
-            } else {
-                pilot before = v4_hir_cursor_before(stream_id, k)
-                if before >= 0 and v4_lex_token_syntax_value(stream_id, before) == "||" {
-                    pilot t = k + 1
-                    repeat until t >= use_at {
-                        pilot binding = v4_hir_stmt_local_decl_name(stream_id, t, use_at)
-                        if binding >= 0 and v4_lex_token_value(stream_id, binding) == name { give back true }
-                        t += 1
-                    }
-                }
-            }
-        }
-        k -= 1
-    }
-    give back false
-}
-
 task v4_hir_closure_param_is_shadowed(stream_id: int, span: word, receiver: int, name: word) -> bool {
     -- Closure locals live in scratch MIR. When a matching declaration precedes
     -- the receiver, avoid guessing which binding its scope makes visible.

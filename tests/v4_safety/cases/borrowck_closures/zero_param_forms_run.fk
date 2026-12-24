@@ -1,0 +1,35 @@
+-- `||` is an empty parameter list in every capture mode and body form.
+-- expect: run
+-- stdout: 3
+-- stdout: 2
+-- stdout: tag!
+-- stdout: 5
+-- stdout: 9
+-- stdout: 1
+
+task pick() -> int {
+    pilot n = 9
+    pilot f = || { give back n }
+    give back f()
+}
+
+task main() -> int {
+    pilot n = 2
+    pilot next = || => n + 1
+    say next()
+    pilot kept = copy || => n
+    n = 7
+    say kept()
+    pilot tag = "ta" + "g"
+    pilot owned = move || => tag + "!"
+    say owned()
+    pilot count = 3
+    pilot bump = mut || { count += 1 }
+    bump()
+    bump()
+    say count
+    say pick()
+    pilot spaced = | | => 1
+    say spaced()
+    give back 0
+}
