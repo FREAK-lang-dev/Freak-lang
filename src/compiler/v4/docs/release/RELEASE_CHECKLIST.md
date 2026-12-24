@@ -97,12 +97,13 @@ new cleanup policy must not be added to codegen.
 
 ## What changed in revision 4.0
 
-Plan and status reconciliation; six rows added, no tier or line changes.
+Plan and status reconciliation; seven rows added, no tier or line changes.
 Checked on `main` at `1a379cf4` (2026-12-24).
 
 - **The remaining work has an order** (maintainer plan, 2026-12-24). It is
   the table under "Order of the remaining work".
-- **Six rows are new.** `oni` green tasks (tier 5), the snapshot code
+- **Seven rows are new.** `oni` green tasks and a conformance audit rebuilt
+  for V4, which 1.0 depends on (tier 5), the snapshot code
   (tier 6), editor errors from V4 (tier 7), closing the security review's
   "Before the claim" list and `trust me` around `extern` calls (tier 8), and
   the check that stops type-name reads from growing (A2).
@@ -113,7 +114,7 @@ Checked on `main` at `1a379cf4` (2026-12-24).
 - **Settled by the bible.** Compiler annotations and `xm3` follow the bible
   where the original V4 spec says otherwise.
 - **Since 3.5, tiers 1 to 4 and A4 are finished.** A1 has one row left, for
-  after New Year. The checklist went from 80 of 334 rows done to 239 of 371.
+  after New Year. The checklist went from 80 of 334 rows done to 240 of 372.
   The Replaces V3 line has 8 rows open, 7 in tier 8 and 1 in A1. Two of
   them wait until after the switch.
 
@@ -358,6 +359,7 @@ entry has its row in the section named.
 | After `oni` | Annotations as the bible has them, and `xm3` | Tiers 5 and 6 |
 | After those | Snapshot code: disk cache or trim | Tier 6 |
 | After New Year | Overdrive V4 edition, TeRiRi's own: `TypeId`, real arenas and interning, no numbers packed into text | A2 and tier 6 |
+| After the bible review (starts the week after Christmas) | Rebuild the conformance audit for V4, one tested row per bible rule; 1.0 depends on it | Tier 5 |
 | Around March 2027 | Seal V3.5, then the `compiler-v3-final` tag | Tier 8 |
 
 ## Tier 0: done
@@ -970,7 +972,7 @@ Standard library additions:
 - [ ] **M** `Lineup<T>`, lazy iterators `.filter` / `.collect`
 - [ ] **M** `size_of<T>()`, numeric `checked_*` methods
 - [ ] **M** Async `TcpSocket::connect`
-- [ ] **S** `hangar search`
+- [x] **S** `hangar search`: the native CLI queries the registry; `tests/v3_v35_registry_install.py` runs it
 
 FFI completion (phase C):
 
@@ -978,6 +980,10 @@ FFI completion (phase C):
 - [ ] **M** Symbol-valued annotated locals (the phantom-local-IR limitation)
 - [ ] **M** Layout annotation validation against target ABI tests
 - [ ] **L** Complete cross-platform FFI ABI behavior
+
+Proof that V4 is bible complete:
+
+- [ ] **XL** Rebuild the conformance audit for V4: one row per bible rule, each tied to a test, so it cannot go stale. Decided by TeRiRi, 2026-12-24. `freak-conformance-audit.md` still has its v0.13.3 title and is updated by hand, and `freak audit-conformance` mostly guards the v0.13 baseline. Starts after the bible review, once it is settled which rules stay. 1.0 depends on it, because 1.0 needs V4 to be bible complete
 
 ## Tier 6: architecture the manifesto promises
 
