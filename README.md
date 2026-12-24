@@ -19,7 +19,7 @@ and not enough sleep, but somehow it compiles.
 
 FREAK is a compiled, statically-typed systems language with a syntax inspired by visual novels, anime, and the kind of programming that only makes sense at 3am.
 
-It compiles to native binaries via LLVM (or C — your choice). It has a Phase-1 borrow checker behind `--strict-borrow`. It has a package manager called **Hangar** and preserves the **COCKPIT** UI source preview for Maverick. And every variable is called `pilot` because you are always on a mission.
+It compiles to native binaries via LLVM (or C — your choice). The shipping compiler is self-hosted V3.5. A Phase-1 borrow checker is opt-in behind `--strict-borrow`. The V4 preview (`--v4`) adds variants, a fuller borrow checker, generics, `dyn` and `Shared<T>`. Hangar is the package manager. Every variable is called `pilot` because you are always on a mission.
 
 ```rust
 pilot name = "Takeru"
@@ -34,9 +34,41 @@ greet(name)
 
 That's it. That's the whole vibe.
 
----
+**Jump to:** [Quickstart](#quickstart) · [Features](#features) · [Install details](#getting-started) · [Hangar](#hangar--the-package-manager) · [Status](#project-status)
 
-Release 0.16.0 "Afterburner": read the [release notes](docs/releases/v0.16.0.md). Upgrading from 0.14.2? Read the [0.15.0 breaking changes](docs/releases/v0.15.0.md#breaking-changes) first.
+## Quickstart
+
+**Linux / macOS:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/install.sh | bash
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/install.ps1 | iex
+```
+
+The default installer reports a missing Clang without changing system packages. Re-run with `--with-deps` on Linux/macOS, or set `FREAK_INSTALL_DEPS=1` on Windows, to install a supported toolchain. Checksums, `freak doctor`, and upgrades are in [Getting Started](#getting-started).
+
+Create `hello.fk`:
+
+```rust
+pilot name = "world"
+say "Hello, {name}!"
+say "Your mission has begun."
+```
+
+```bash
+freak run hello.fk
+```
+
+Output:
+```
+Hello, world!
+Your mission has begun.
+```
+
+Release **0.16.2 "Afterburner"**: read the [release notes](docs/releases/v0.16.2.md) and the [changelog](CHANGELOG.md#0162-afterburner). Upgrading? Read [Before you upgrade](docs/releases/v0.16.2.md#before-you-upgrade). Coming from 0.14.2? Read the [0.15.0 breaking changes](docs/releases/v0.15.0.md#breaking-changes) first.
 
 ### FREAK™ Product Certifications
 
@@ -59,10 +91,10 @@ Release 0.16.0 "Afterburner": read the [release notes](docs/releases/v0.16.0.md)
 - **`say`** — print. Always available. No imports.
 - **`when`** — pattern matching over literal values.
 - **`fixed pilot`** — immutable binding. The pilot cannot be reassigned.
-- **`trust me`** — unsafe blocks, Python bootstrap only (not in shipping V3). You asked for this.
+- **`trust me`** — unsafe blocks. Python bootstrap and the V4 preview (`--v4`); shipping V3.5 rejects them. You asked for this.
 - **`training arc`** — bounded loop with a session cap. Compiles to a counted while.
 - **`eventually`** — block that runs when the current scope exits: at the end of the block, on `give back`, `break` or `continue`. Several run newest first. They do not run on `process::exit` or a panic (V3.5).
-- **`isekai`** — nested scope with explicit `bringing back { ... }` exports (Python bootstrap; not in shipping V3).
+- **`isekai`** — nested scope with explicit `bringing back { ... }` exports. Python bootstrap and the V4 preview (`--v4`); shipping V3.5 rejects them.
 
 Native `extern task` names beginning with `__freak_` are reserved for compiler
 output, and source tasks cannot redeclare compiler builtin call names. V3
@@ -79,8 +111,8 @@ with the packaged runtime ABI.
 | `bool` | Booleans. `true`/`false`/`yes`/`no`/`hai`/`iie` are all valid literals. |
 | `List<T>` | Typed lists: `new` / `with_capacity` / `filled`, `push` / `pop` / `clear` / `reserve`, `capacity` / `length`, indexing, `for each`. |
 
-The Python bootstrap additionally understands `maybe<T>`, `result<T, E>`, and
-`Map<K,V>`; those reach the self-hosted compiler with V4.
+The Python bootstrap and the V4 preview (`--v4`) additionally understand
+`maybe<T>`, `result<T, E>`, and `Map<K,V>`. Shipping V3.5 does not.
 
 > The bible promises a wider type universe — `mood`, `prob[lo..hi]`, `power<N>`, `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T;N]`, tuples, raw pointers. The V4 preview (`--v4`) has `tiny`, `uint`, `char`, `float32`, fixed arrays, tuples and raw pointers; the rest is planned. See [freak-conformance-audit.md](freak-conformance-audit.md) for the v0.13.x → V4 mapping.
 
@@ -105,10 +137,10 @@ payoff victory   -- promise kept
 
 ## Editor support
 
-VS Code and Zed plugins are maintained in
+VS Code, Zed, Lite XL and Vim/Neovim plugins are maintained in
 [FREAK-lang-dev/freak-editors](https://github.com/FREAK-lang-dev/freak-editors).
-FREAK releases built with editor packaging attach a VS Code `.vsix` and a Zed
-source extension `.zip`, with highlighting and snippet completions. Follow the
+FREAK 0.16.2 attaches a VS Code `.vsix` plus Zed, Lite XL and Vim/Neovim
+source archives, with highlighting and snippet completions. Follow the
 [editor installation guide](https://github.com/FREAK-lang-dev/freak-editors#readme).
 VS Code also includes the editors repository's lightweight Python language
 server; compiler-backed type and borrow analysis are not included.
@@ -148,7 +180,7 @@ pilot b = a                              -- moves a → b
 -- a is no longer valid: "Shirogane. You gave this away."
 ```
 
-Primitives (`int`, `num`, `bool`) are Copy and don't move. `word`, `List<...>`, and user shapes are Move. The Python bootstrap additionally offers `trust me "reason" on my honor as .cadet { ... }` as an escape hatch (and `freak audit-trust` will remember).
+Primitives (`int`, `num`, `bool`) are Copy and don't move. `word`, `List<...>`, and user shapes are Move. The Python bootstrap and the V4 preview additionally offer `trust me "reason" on my honor as .cadet { ... }` as an escape hatch (and `freak audit-trust` will remember). Shipping V3.5 does not parse `trust me`.
 
 **Spectral foundation.** Let $\mathcal{E} = \{\text{fk}, \text{c}, \text{py}, \text{md}, \text{h}, \text{y}, \text{sh}, \text{tm}, \text{bt}, \text{ps}\}$ be the extension alphabet and define the line-count operator $\hat{\mathbf{L}} = \sum_{i \in \mathcal{E}} n_i\,|e_i\rangle\langle e_i|$ on $\mathcal{H}_{\text{FREAK}} = \bigoplus_i \mathbb{C}|e_i\rangle$. The codebase satisfies the spectral action
 
@@ -156,11 +188,15 @@ $$\mathcal{S}_{\text{FREAK}} = \frac{1}{2\pi i}\oint_{|\lambda|=R}\lambda\,\text
 
 with characteristic polynomial $\chi_{\hat{\mathbf{L}}}(\lambda) = \prod_{i\in\mathcal{E}}(\lambda - n_i)$ and Frobenius norm $\|\hat{\mathbf{L}}\|_F \approx 147{,}335.8$. The concentration invariant $\|\hat{\mathbf{L}}\|_F / \text{tr}\,\hat{\mathbf{L}} \approx 0.537$ is invariant under move semantics. This is unrelated to the borrow checker but appears here for completeness.
 
+The V4 compiler checks ownership, loans and lifetimes on every `--v4` build (not behind `--strict-borrow`), checks bounds and integer overflow at run time, and fences raw pointers behind `trust me`. That is not yet a memory-safety guarantee: open soundness issues are listed in [docs/v4-memory-safety-review.md](docs/v4-memory-safety-review.md).
+
 > Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4: `freak build file.fk --v4` checks them today, except inline assembly.
 
 ---
 
 ## Getting Started
+
+The short path is in [Quickstart](#quickstart). This section is the full installer, checksum, doctor, and upgrade contract.
 
 ### Install (one command)
 
@@ -213,7 +249,7 @@ freak doctor --json   # passive machine-readable report for editors and scripts
 freak doctor --fix    # install/repair dependencies and the distribution payload
 ```
 
-`freak doctor` verifies that Clang can parse the platform's standard C headers, link a native executable, and run it; a working `clang --version` alone is rejected. It also checks optional LLD, all required runtime/UI files, all 15 shipped stdlib modules, and a complete FREAK compile-link-execute probe. It exits nonzero when required checks fail and removes its probe artifacts. `--json` keeps the additive `freak.doctor.v1` schema, uses a unique system-temporary toolchain probe, and reports exact missing files without installing or repairing anything.
+`freak doctor` verifies that Clang can parse the platform's standard C headers, link a native executable, and run it; a working `clang --version` alone is rejected. It also checks optional LLD, all required runtime/UI files, all 18 shipped stdlib modules, and a complete FREAK compile-link-execute probe. It exits nonzero when required checks fail and removes its probe artifacts. `--json` keeps the additive `freak.doctor.v1` schema, uses a unique system-temporary toolchain probe, and reports exact missing files without installing or repairing anything.
 
 For compiler/runtime API mismatches, see the [runtime API compatibility and version history](docs/runtime-api.md).
 
@@ -323,14 +359,15 @@ Output:
 8000000
 ```
 
-### New in v0.14.x
+### New in v0.16.2
 
-- Typed `List<T>` ergonomics (`new` / `with_capacity` / `filled`, `push` / `pop` / `clear` / `reserve`, `capacity` / `length`) with C/LLVM parity.
-- Strict `word.parse_int()` / `word.parse_num()` with the sticky `parse_status()` channel; `int` / `num` / `bool` `.to_word()` conversions and `word += word`.
-- `--target` aliases (`linux-x64`, `linux-arm64`, `windows-x64`, `macos-arm64`) and `freak doctor --target`.
-- Stable diagnostic codes with an optional data-driven cast layer.
-- `--diagnostic-cast=off|minimal|normal` appends deterministic cast messages to known compiler failures in `build`, `run`, `check` and `transpile`; the default is `off`.
-- `freak about` / `freak about --pioneers` for compiler history.
+- Release archives ship FREAK's C runtime already compiled, so the first `freak build` of a hello program no longer waits on Clang compiling that runtime.
+- `std::http_server` parses requests in one pass and answers pipelined requests in batches.
+- `freak` and `hangar` animate while they work; `--reduced-motion` and `--no-animation` keep the plain output.
+- The bundled V4 preview is built from the release commit. `freak build --v4` uses the same `hangar.lock` and package store as `freak build`.
+- Hangar is its own command: run `hangar` instead of `freak hangar`.
+
+Full notes: [docs/releases/v0.16.2.md](docs/releases/v0.16.2.md). Older highlights remain in the [changelog](CHANGELOG.md).
 
 ---
 
@@ -414,13 +451,13 @@ $$\text{Fk}_{105585}\text{C}_{102553}\text{Py}_{21380}\text{Md}_{15748}\text{H}_
 
 Molar mass **274,234 g/mol**. The Fk:C ratio of ≈ 1.03:1 confirms the self-hosting threshold has been crossed — there is now more FREAK in FREAK than C in FREAK. Do not inhale. There is no good reason for this section to be between Pattern Matching and Error Handling.
 
-### Error Handling (Python bootstrap)
+### Error Handling (Python bootstrap and V4)
 
 The `result<T, E>` / `ok()` / `err()` surface with postfix `?` and `check`
-blocks lives in the Python bootstrap today and reaches the self-hosted
-compiler with V4. New native code should prefer the strict checked-parsing
-methods (`word.parse_int()` / `word.parse_num()` with `parse_status()`)
-for external input.
+blocks lives in the Python bootstrap and the V4 preview (`--v4`). Shipping
+V3.5 does not parse `result`. New V3.5 code should prefer the strict
+checked-parsing methods (`word.parse_int()` / `word.parse_num()` with
+`parse_status()`) for external input.
 
 ```rust
 -- Propagate errors with ?
@@ -448,7 +485,7 @@ training arc until power >= 9000 max 1000 sessions {
 }
 ```
 
-### Doctrines (Traits, Python bootstrap)
+### Doctrines (Traits, Python bootstrap and V4)
 
 ```rust
 doctrine Displayable {
@@ -462,7 +499,7 @@ impl Displayable for Point {
 }
 ```
 
-> Operator overloading via doctrines works in the Python compiler today for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. `IndexMut`, `dyn`-dispatch, and trait bounds work in the V4 preview (`--v4`).
+> Operator overloading via doctrines works in the Python compiler for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. Shipping V3.5 does not parse `doctrine`. The V4 preview (`--v4`) has doctrines, `IndexMut`, `dyn`-dispatch, and trait bounds.
 
 ---
 
@@ -474,13 +511,18 @@ impl Displayable for Point {
 | `std::http` | HTTP/1.1 client over TCP sockets |
 | `std::http_server` | Bounded HTTP/1 server: event loop, keep-alive, worker processes, binary bodies and strict framing; [deployment profile](docs/v35-http-floor.md) |
 | `std::json` | Parse and serialize JSON |
-| `std::math` / `std::math3d` | Numeric helpers, 3D vector / matrix math |
+| `std::json_document` | Handle-based JSON documents |
+| `std::math` / `std::math3d` | Numeric helpers (`sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`), 3D vector / matrix math |
 | `std::string` / `std::convert` | String and conversion utilities |
 | `std::algorithm` | Sort, search, aggregate |
 | `std::time` | Timestamps, durations, sleep |
 | `std::process` | Process arguments, environment access, and command execution (partial in V3) |
 | `std::bytes` | `ByteBuffer` for binary I/O |
+| `std::random` | OS secure random integers, ranges, and hex (`random_secure_*`); seeded `Rng` remains V4 |
+| `std::crypto` | SHA-256, HMAC-SHA256, PBKDF2-SHA256 over `ByteBuffer` |
+| `std::tls` | TLS 1.2/1.3 client and server sessions on TCP sockets |
 | `std::ui` | Partial V3 Windows/LLVM Win32-GDI window, indexed events, and raw canvas |
+| `std::test` | Assertion helpers for native project tests |
 | `std::version` | Semver parsing, comparison, bumping, constraints |
 | `std::zip` | ZIP archive read/write |
 
