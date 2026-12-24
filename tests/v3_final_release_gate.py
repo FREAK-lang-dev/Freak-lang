@@ -756,10 +756,15 @@ def assert_exact_installed_discovery(
     hello.write_text(
         'task main() { say "FINAL_RELEASE_INSTALLED_OK" }\n', encoding="utf-8"
     )
-    built = run([str(freak), "build", str(hello)], hostile, env, timeout=300)
+    trace_env = {**env, "FREAK_RUNTIME_CACHE_TRACE": "1"}
+    built = run([str(freak), "build", str(hello)], hostile, trace_env, timeout=300)
     require_ok(built, "installed compiler build")
-    if sys.platform == "win32":
-        assert "Linking packaged Windows runtime objects" in built.stdout
+    # A release archive ships hash-checked objects for every platform, and they
+    # go before the older Windows bundle that PR-built archives still link.
+    if (install_home / "runtime/prebuilt/prebuilt.manifest").is_file():
+        assert "FREAK_RUNTIME_CACHE prebuilt runtime " in built.stdout, built.stdout
+    elif sys.platform == "win32":
+        assert "Linking packaged Windows runtime objects" in built.stdout, built.stdout
     binary = hello.with_suffix(".exe" if sys.platform == "win32" else "")
     executed = run([str(binary)], hostile, env)
     require_ok(executed, "installed compiler executable")
