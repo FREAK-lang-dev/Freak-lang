@@ -159,6 +159,13 @@ jobs:
       - name: Borrow checker and safety suites
         run: python -u tests/v4_safety/run_safety.py --json "${{ runner.temp }}/v4-safety.json"
 
+      # The same programs again with AddressSanitizer, LeakSanitizer and UBSan in
+      # the generated code and the C runtime: a wrong answer the checker missed
+      # often still prints the right output.
+      - name: Safety programs under sanitizers
+        if: runner.os == 'Linux'
+        run: python -u tests/v4_safety/run_safety.py --sanitize
+
   # Replaces-V3 parity proof: tests/suite and the V3 legacy golden corpus
   # built and run through V4 against the V3 expectations. The checked-in
   # expected-failure list (tests/v4_parity/parity.json) can only shrink: an
