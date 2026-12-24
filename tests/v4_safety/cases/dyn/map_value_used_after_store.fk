@@ -1,0 +1,21 @@
+-- A stored value moved into its box in the map.
+-- bible: 1.6
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot mut m: Map<word, dyn Unit> = {}
+    pilot t = tank(3)
+    m["a"] = t
+    give back t.hp
+}

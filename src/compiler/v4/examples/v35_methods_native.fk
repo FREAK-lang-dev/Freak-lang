@@ -1,0 +1,127 @@
+-- V3.5 built-ins on V4: List constructors and methods, word.split and int's
+-- bit methods (bible 1.15, 1.16, 7.2 and 7.4). ByteBuffer's indexed bytes and
+-- ask are in v35_input_bytes_native.fk.
+shape Crew {
+    names: List<word>,
+    size: int,
+}
+
+route Mood {
+    Calm
+    Loud { text: word }
+}
+
+task tagged(n: int) -> List<word> {
+    give back List::filled("w{n}", n)
+}
+
+task only<T>(seed: T) -> List<T> {
+    pilot out = List<T>::new()
+    out.push(seed)
+    give back out
+}
+
+task lists() {
+    pilot xs: List<int> = List::new()
+    xs.push(3)
+    xs.push(5)
+    say xs.contains(5)
+    say xs.contains(4)
+    say xs.join(", ")
+    xs.reserve(100)
+    say xs.capacity()
+    xs.clear()
+    say xs.length()
+    say xs.capacity()
+    say xs.join("-").length()
+    pilot nums: List<num> = List::filled(1.5, 2)
+    say nums.join(";")
+    say nums.contains(1.5)
+    pilot flags = List::filled(true, 2)
+    say flags.join(" ")
+    say flags.contains(false)
+    pilot room: List<word> = List::with_capacity(8)
+    say room.capacity()
+    room.push("in")
+    say room.join("")
+    pilot two = tagged(2)
+    say two.join(",")
+    pilot none = tagged(0)
+    say none.length()
+}
+
+task splits() {
+    pilot parts = "a,b,,c".split(",")
+    say parts.length()
+    say parts.join("|")
+    say parts.contains("c")
+    pilot key = "a" + "x"
+    say parts.contains(key)
+    parts.push(key)
+    say parts.join("|")
+    pilot ends = "one--two--".split("--")
+    say ends.join("+")
+    parts.clear()
+    parts.push("again")
+    say parts.join("")
+    pilot empty = "".split(",")
+    say empty.length()
+    pilot whole = "whole".split("")
+    say whole.join("/")
+    for each part in "x y z".split(" ") {
+        say part
+    }
+}
+
+task owned_elements() {
+    pilot grid: List<List<word>> = List::filled(["a", "b"], 2)
+    grid[0].push("c")
+    say grid[0].join("")
+    say grid[1].join("")
+    grid.clear()
+    grid.push(List<word>::new())
+    say grid[0].length()
+    pilot crew = Crew { names: List::with_capacity(2), size: 0 }
+    crew.names.push("Yuuko")
+    crew.names.push("Sumika" + "!")
+    say crew.names.join(" & ")
+    crew.names.clear()
+    say crew.names.length()
+    pilot moods: List<Mood> = List::new()
+    moods.push(Mood::Loud { text: "hey" + "o" })
+    moods.push(Mood::Calm)
+    moods.clear()
+    say moods.length()
+    pilot found: List<maybe<int>> = List::with_capacity(1)
+    found.push(some(4))
+    found.clear()
+    say found.length()
+    pilot pairs = List::filled(("p" + "q", 7), 3)
+    say pairs[2].0
+    pilot boxes: List<Shared<word>> = List::new()
+    boxes.push(Shared::new("box" + "ed"))
+    boxes.clear()
+    say boxes.length()
+    pilot words = only("deep" + "er")
+    say words.join("")
+    pilot numbers = only(4)
+    say numbers.contains(4)
+}
+
+task bits() {
+    pilot top = 9223372036854775807
+    say top.wrapping_add(1)
+    say (0 - top).wrapping_sub(5)
+    say top.wrapping_mul(3)
+    say (0 - 1).shr_logical(60)
+    say (1).rotate_left(63)
+    say (1).rotate_right(1)
+    say (5).rotate_left(64)
+}
+
+task main() {
+    lists()
+    splits()
+    owned_elements()
+    bits()
+}

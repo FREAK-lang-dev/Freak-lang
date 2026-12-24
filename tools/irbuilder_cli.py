@@ -307,6 +307,12 @@ def link(llvm: Path, cli_c: Path, out: Path, cc: str, extra: list[str],
             if not lto_library.is_file():
                 raise SystemExit(f"irbuilder_cli: {lto_library} is missing; run fetch again")
             command += ["-lz", "-lc++", "-Wl,-dead_strip", f"-Wl,-lto_library,{lto_library}"]
+            # LLVM's macOS libraries are ThinLTO bitcode, so every link compiles
+            # LLVM again (about 4 minutes on a CI runner). ld reuses what it
+            # compiled before when it has a cache folder; entries are keyed by
+            # content, so a stale one is never used.
+            if cache := os.environ.get("FREAK_LTO_CACHE"):
+                command += [f"-Wl,-cache_path_lto,{Path(cache).resolve()}"]
         run(command + extra)
     finally:
         shutil.rmtree(work, ignore_errors=True)

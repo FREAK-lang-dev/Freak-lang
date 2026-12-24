@@ -1,7 +1,9 @@
--- maybe/result carriers of dyn values have no box drop yet.
+-- A maybe owns the box of its some payload: check moves it out once, and a
+-- carrier nobody opens drops it.
 -- bible: 1.6
--- expect: reject codegen
--- error: native maybe/result values that hold dyn values are not yet supported: maybe<dyn Unit>
+-- expect: run
+-- stdout: 4
+-- stdout: none
 
 doctrine Unit {
     task power(lend self) -> int
@@ -29,6 +31,14 @@ task pick(k: int) -> maybe<dyn Unit> {
     give back nobody
 }
 task main() -> int {
-    pilot m = pick(1)
+    pilot unopened = pick(1)
+    check pick(4) {
+        got u -> say consume(u)
+        nobody -> say "none"
+    }
+    check pick(0) {
+        got u -> say consume(u)
+        nobody -> say "none"
+    }
     give back 0
 }

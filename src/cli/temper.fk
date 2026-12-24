@@ -1,0 +1,263 @@
+-- ===================================================================
+-- FREAK CLI — Temper (comments while compiling, and how long they stay calm)
+-- ===================================================================
+-- The stage is chatty. The longer a command keeps it waiting, the angrier it
+-- gets: the comments change, the status row burns and lava floods the scene.
+-- It is angry at the build, never at the person.
+--
+-- Compiling the C runtime for the first time is slow and happens once, so that
+-- time does not count and gets friendly lines of its own.
+-- ===================================================================
+
+-- Milliseconds of waiting at which each level starts. An ordinary cached build
+-- takes one or two seconds, so even the first level means something is slow.
+pilot CLI_TEMPER_ANNOYED = 6000
+pilot CLI_TEMPER_ANGRY = 14000
+pilot CLI_TEMPER_FURIOUS = 25000
+pilot CLI_TEMPER_BERSERK = 45000
+
+-- 0 calm, 1 annoyed, 2 angry, 3 furious, 4 berserk.
+pilot cli_temper_level = 0
+pilot cli_temper_forging = false
+pilot cli_temper_excused_ms = 0
+pilot cli_temper_seen_ms = 0
+pilot cli_temper_waited_ms = 0
+pilot cli_temper_seed = 0
+
+task cli_temper_reset() -> void {
+    cli_temper_level = 0
+    cli_temper_forging = false
+    cli_temper_excused_ms = 0
+    cli_temper_seen_ms = 0
+    cli_temper_waited_ms = 0
+    -- Start the comments somewhere new every time.
+    cli_temper_seed = cli_fx_hash(time::now_ms() % 1000003, 3) % 1000
+}
+
+-- Called once per frame with the command's age and what it is doing.
+task cli_temper_update(elapsed_ms: int, detail: word) -> void {
+    cli_temper_forging = detail.starts_with("runtime object")
+    if cli_temper_forging { cli_temper_excused_ms += elapsed_ms - cli_temper_seen_ms }
+    cli_temper_seen_ms = elapsed_ms
+    cli_temper_waited_ms = elapsed_ms - cli_temper_excused_ms
+    cli_temper_level = 0
+    if cli_temper_waited_ms >= CLI_TEMPER_ANNOYED { cli_temper_level = 1 }
+    if cli_temper_waited_ms >= CLI_TEMPER_ANGRY { cli_temper_level = 2 }
+    if cli_temper_waited_ms >= CLI_TEMPER_FURIOUS { cli_temper_level = 3 }
+    if cli_temper_waited_ms >= CLI_TEMPER_BERSERK { cli_temper_level = 4 }
+}
+
+task cli_temper_badge() -> word {
+    if cli_temper_level == 0 { give back "" }
+    pilot name = "ANNOYED"
+    if cli_temper_level == 2 { name = "ANGRY" }
+    if cli_temper_level == 3 { name = "FURIOUS" }
+    if cli_temper_level == 4 { name = "BERSERK" }
+    give back C_BOLD + cli_fx_ink(CLI_FX_FIRE + 28 - cli_temper_level * 4) + name + " " + cli_view_repeat("\xe2\x96\xb2", cli_temper_level) + C_RESET + "  "
+}
+
+-- ── Lava ─────────────────────────────────────────────
+
+-- What a scene pixel becomes at the current level. The flood rises with every
+-- second of waiting and fills the stage when the temper is gone.
+task cli_temper_tint(ink: int, x: int, y: int, t: int) -> int {
+    pilot high = (cli_temper_waited_ms - CLI_TEMPER_ANNOYED) * CLI_FX_ROWS * 2 / (CLI_TEMPER_BERSERK - CLI_TEMPER_ANNOYED)
+    if high > 16 { high = 16 }
+    pilot depth = y - CLI_FX_ROWS * 2 + 2 + high + (cli_fx_wave(x * 6 + t / 9) + cli_fx_wave(x * 11 - t / 13)) / 110
+    if depth < 0 {
+        -- Above the flood the neon itself catches fire.
+        if cli_temper_level >= 3 and ink >= CLI_FX_NEON and ink < CLI_FX_NEON + 64 { give back CLI_FX_FIRE + 6 + (ink - CLI_FX_NEON) * 3 / 8 }
+        if ink == 0 and depth > -5 and cli_fx_hash(x, y + t / 60) % 23 == 0 { give back CLI_FX_FIRE + 22 }
+        give back ink
+    }
+    if depth == 0 { give back CLI_FX_FIRE + 30 }
+    pilot heat = 24 - depth * 2 + cli_fx_wave(x * 9 + t / 11 + y * 20) / 16 + cli_fx_hash(x / 2, y + t / 160) % 4
+    if heat < 3 { heat = 3 }
+    if heat > 29 { heat = 29 }
+    if cli_temper_level == 4 {
+        -- Something surfaces in the lava.
+        pilot face_x = x - (CLI_FX_WIDTH - CLI_SKULL_W) / 2 - cli_fx_wave(t / 20) / 40
+        pilot face_y = y + 5 + cli_fx_wave(t / 14) / 90
+        if face_x >= 0 and face_x < CLI_SKULL_W and face_y < CLI_SKULL_H {
+            pilot code = cli_skull_art(face_y).byte_at(face_x)
+            if code >= 97 and code < 101 { give back CLI_FX_FIRE }
+            if code >= 101 { heat = (code - 97) * 2 + cli_fx_hash(x, y + t / 90) % 3 - 1 }
+        }
+    }
+    give back CLI_FX_FIRE + heat
+}
+
+-- Columns the stage is off its place: 0..2, shaking when furious.
+task cli_temper_shake(row: int, t: int) -> int {
+    if cli_temper_level < 3 { give back 2 }
+    pilot roll = cli_fx_hash(t / 50, 17)
+    if cli_temper_level == 3 and roll % 3 != 0 { give back 2 }
+    give back 1 + cli_fx_hash(t / 50, row / 3) % 2
+}
+
+-- ── Comments ─────────────────────────────────────────
+
+pilot CLI_TEMPER_LINE_MS = 2600
+pilot CLI_TEMPER_CPS = 40
+
+task cli_temper_comment(index: int) -> word {
+    if cli_temper_forging { give back cli_temper_forge_line(index) }
+    if cli_temper_level == 1 { give back cli_temper_annoyed_line(index) }
+    if cli_temper_level == 2 { give back cli_temper_angry_line(index) }
+    if cli_temper_level == 3 { give back cli_temper_furious_line(index) }
+    if cli_temper_level == 4 { give back cli_temper_berserk_line(index) }
+    give back cli_temper_calm_line(index)
+}
+
+task cli_temper_calm_line(index: int) -> word {
+    pilot slot = index % 40
+    if slot == 0 { give back "pre-heating the afterburner" }
+    if slot == 1 { give back "polishing the S-11 blades" }
+    if slot == 2 { give back "asking clang nicely" }
+    if slot == 3 { give back "raising the power level" }
+    if slot == 4 { give back "foreshadowing a clean link" }
+    if slot == 5 { give back "synchronizing with the pilot" }
+    if slot == 6 { give back "skipping the beach episode" }
+    if slot == 7 { give back "paying off narrative debt" }
+    if slot == 8 { give back "charging the linker cannon" }
+    if slot == 9 { give back "consulting Dr. Kouzuki" }
+    if slot == 10 { give back "stretching the opening theme" }
+    if slot == 11 { give back "bending three registers at once" }
+    if slot == 12 { give back "shouting the attack name" }
+    if slot == 13 { give back "believing in the heart of the bits" }
+    if slot == 14 { give back "rated E for Excessive Engineering" }
+    if slot == 15 { give back "microwaving a banana, for science" }
+    if slot == 16 { give back "picking the route with the good ending" }
+    if slot == 17 { give back "checking the divergence meter. still nonzero" }
+    if slot == 18 { give back "launching the TSFs from the eastern hangar" }
+    if slot == 19 { give back "holding the line against the BETA (and the beta)" }
+    if slot == 20 { give back "eating toast while running to the linker" }
+    if slot == 21 { give back "powering up. this takes three episodes" }
+    if slot == 22 { give back "unlocking the final form of this struct" }
+    if slot == 23 { give back "transferring in a mysterious new symbol" }
+    if slot == 24 { give back "putting the segfault back in its sealed scroll" }
+    if slot == 25 { give back "drawing speed lines behind the optimizer" }
+    if slot == 26 { give back "giving the side characters some registers" }
+    if slot == 27 { give back "saving before the boss fight" }
+    if slot == 28 { give back "flipping the table (the symbol table)" }
+    if slot == 29 { give back "reading ahead in the manga. no spoilers" }
+    if slot == 30 { give back "sending a text to the past: use fewer globals" }
+    if slot == 31 { give back "folding constants a thousand times, like the steel" }
+    if slot == 32 { give back "adding one more plot twist to the call graph" }
+    if slot == 33 { give back "wearing the red scarf of inlining" }
+    if slot == 34 { give back "pretending this was the plan all along" }
+    if slot == 35 { give back "summoning LLVM. it demands an offering of RAM" }
+    if slot == 36 { give back "rolling for a five-star register allocation" }
+    if slot == 37 { give back "crying at the ending of main()" }
+    if slot == 38 { give back "polishing pixels nobody asked for" }
+    give back "walking away from the explosion. slowly"
+}
+
+task cli_temper_forge_line(index: int) -> word {
+    pilot slot = index % 6
+    if slot == 0 { give back "first build: forging the runtime. this happens once" }
+    if slot == 1 { give back "every hero needs an origin episode. this is mine" }
+    if slot == 2 { give back "smithing the runtime. next time takes a second" }
+    if slot == 3 { give back "training montage. never repeated, promise" }
+    if slot == 4 { give back "baking the runtime from scratch. smells good" }
+    give back "the slow part is a one-time event. like a prologue"
+}
+
+task cli_temper_annoyed_line(index: int) -> word {
+    pilot slot = index % 6
+    if slot == 0 { give back "this is taking a while. I noticed" }
+    if slot == 1 { give back "tapping my foot. you can't hear it, but I am" }
+    if slot == 2 { give back "I had plans tonight, you know" }
+    if slot == 3 { give back "the linker is late. again" }
+    if slot == 4 { give back "is it me or is clang loading in 4:3" }
+    give back "I could have been a web framework"
+}
+
+task cli_temper_angry_line(index: int) -> word {
+    pilot slot = index % 6
+    if slot == 0 { give back "okay. who put THIS much code in here" }
+    if slot == 1 { give back "I am staring at clang. clang is not blinking" }
+    if slot == 2 { give back "my patience has been optimized out" }
+    if slot == 3 { give back "one more template and I flip the desk" }
+    if slot == 4 { give back "this phase has its own filler arc now" }
+    give back "I'm counting every millisecond. every. one."
+}
+
+task cli_temper_furious_line(index: int) -> word {
+    pilot slot = index % 6
+    if slot == 0 { give back "THE LINKER AND I NEED TO TALK. OUTSIDE" }
+    if slot == 1 { give back "I WILL REMEMBER THIS BUILD" }
+    if slot == 2 { give back "WHAT ARE YOU DOING IN THERE, CLANG" }
+    if slot == 3 { give back "THIS ISN'T EVEN MY FINAL TEMPERATURE" }
+    if slot == 4 { give back "I HAVE SEEN EMPIRES COMPILE FASTER" }
+    give back "SOMEBODY HOLD MY SEMICOLONS"
+}
+
+task cli_temper_berserk_line(index: int) -> word {
+    pilot slot = index % 6
+    if slot == 0 { give back "AAAAAAAAAAAAAAAAAAAAAAAAAA" }
+    if slot == 1 { give back "I AM BECOME HEAT, WARMER OF LAPS" }
+    if slot == 2 { give back "THE FAN IS SCREAMING. SO AM I" }
+    if slot == 3 { give back "CLANG! FIGHT ME! RIGHT NOW! BARE REGISTERS!" }
+    if slot == 4 { give back "TELL MY PARSER I LOVED HER" }
+    give back "fine. I live here now. this is my home"
+}
+
+-- Captain Tomoshi's version of the same (waifu.fk).
+task cli_temper_waifu_line(index: int) -> word {
+    if cli_temper_forging { give back cli_temper_waifu_forge(index) }
+    if cli_temper_level == 1 { give back cli_temper_waifu_annoyed(index) }
+    if cli_temper_level == 2 { give back cli_temper_waifu_angry(index) }
+    if cli_temper_level == 3 { give back cli_temper_waifu_furious(index) }
+    give back cli_temper_waifu_berserk(index)
+}
+
+task cli_temper_waifu_forge(index: int) -> word {
+    pilot slot = index % 4
+    if slot == 0 { give back "First build. I'm forging the runtime. Once." }
+    if slot == 1 { give back "It's only slow this time. Don't sulk." }
+    if slot == 2 { give back "Next time takes a second. I promise. Hmph." }
+    give back "You're watching me work? ...Fine. Watch."
+}
+
+task cli_temper_waifu_annoyed(index: int) -> word {
+    pilot slot = index % 4
+    if slot == 0 { give back "You're slow today. ...The build, I mean." }
+    if slot == 1 { give back "I'm not annoyed. My eye always twitches." }
+    if slot == 2 { give back "Hey. Is it supposed to take this long?" }
+    give back "I could have flown there and back by now."
+}
+
+task cli_temper_waifu_angry(index: int) -> word {
+    pilot slot = index % 4
+    if slot == 0 { give back "That's it. I'm writing clang a letter." }
+    if slot == 1 { give back "Don't look at me like that. I'm FINE." }
+    if slot == 2 { give back "Who wrote this much code?! ...Was it you?" }
+    give back "I'm not waiting for YOU. I'm waiting for the linker!"
+}
+
+task cli_temper_waifu_furious(index: int) -> word {
+    pilot slot = index % 4
+    if slot == 0 { give back "UGH! Move, you stupid linker!" }
+    if slot == 1 { give back "I'll carry the binary over there MYSELF!" }
+    if slot == 2 { give back "Someone is getting court-martialed for this!" }
+    give back "Hold my cap. HOLD IT!"
+}
+
+task cli_temper_waifu_berserk(index: int) -> word {
+    pilot slot = index % 4
+    if slot == 0 { give back "BAKA BAKA BAKA BAKA BAKA!" }
+    if slot == 1 { give back "I am going to BITE this progress bar!" }
+    if slot == 2 { give back "If it stops now I'll cry. From RAGE!" }
+    give back "...Stay with me. It's lonely in here. I mean WHAT?!"
+}
+
+-- One line under the success card of a build that tested its patience.
+task cli_temper_sigh() -> word {
+    if cli_temper_level < 2 { give back "" }
+    pilot slot = cli_temper_seed % 4
+    if slot == 0 { give back "finally. we will not speak of this." }
+    if slot == 1 { give back "it works. I'm still mad." }
+    if slot == 2 { give back "deep breaths. in. out. done." }
+    give back "I said some things to the linker. I meant them."
+}

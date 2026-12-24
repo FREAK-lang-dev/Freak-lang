@@ -59,17 +59,17 @@ task v4_h6_grammar_run() -> void {
         idx += 1
     }
     say "h6-grammar-literal-projection=" + word_from_bool(projection and literals == 15 and v4_lex_token_syntax_value(paren, 0 - 1) == "" and v4_lex_token_syntax_value(paren, 999999) == "")
-    pilot matched: bool = v4_ty_find_matching_paren(paren, 0, end + 1) == end and v4_ty_find_matching_square(square, 0, end + 1) == end and v4_ty_find_matching_brace(brace, 0, end + 1) == end and v4_ty_find_matching_angle(angle, 0, end + 1) == end
+    pilot matched: bool = v4_hir_form_paren_close(paren, 0, end + 1) == end and v4_hir_form_bracket_close(square, 0, end + 1) == end and v4_hir_form_block_close(brace, 0, end + 1) == end and v4_hir_form_angle_close(angle, 0, end + 1) == end
     pilot parse_matched: bool = v4_parse_find_matching_token(paren, 0, end + 1, "(", ")") == end and v4_parse_find_matching_token(square, 0, end + 1, "[", "]") == end
-    pilot no_keywords: bool = v4_parse_find_token_value(paren, 0, end + 1, "give") == 0 - 1 and v4_ty_find_token_value(paren, 0, end + 1, "task") == 0 - 1 and v4_ty_find_top_level_token(paren, 1, end, "if") == 0 - 1
+    pilot no_keywords: bool = v4_parse_find_token_value(paren, 0, end + 1, "give") == 0 - 1 and v4_hir_form_scan_any(paren, 0, end + 1, "task") == 0 - 1 and v4_hir_form_scan_first(paren, 1, end, "if") == 0 - 1
     pilot list = v4_lex_text(0, "[\",\", \"tail\"]")
     pilot list_end = v4_lex_token_count(list) - 2
     pilot call = v4_lex_text(0, "two(\",\", \")\")")
     pilot call_end = v4_lex_token_count(call) - 2
-    pilot call_open = v4_ty_find_token_value(call, 0, call_end, "(")
-    pilot split = v4_ty_find_top_level_token(list, 1, list_end, ",")
-    pilot split_data: bool = split > 1 and v4_lex_token_type(list, split) == v4_tok_symbol and v4_lex_token_value(list, v4_ty_skip_trivia(list, split + 1)) == "tail"
-    say "h6-grammar-delimiters-and-arity=" + word_from_bool(matched and parse_matched and no_keywords and v4_ty_param_count_from_tokens(paren, 0, end) == 15 and v4_ty_param_count_from_tokens(list, 0, list_end) == 2 and v4_ty_find_matching_paren(call, call_open, call_end + 1) == call_end and v4_ty_param_count_from_tokens(call, call_open, call_end) == 2 and split_data)
+    pilot call_open = v4_hir_form_params_open(call, 0, call_end)
+    pilot split = v4_hir_form_comma(list, 1, list_end)
+    pilot split_data: bool = split > 1 and v4_lex_token_type(list, split) == v4_tok_symbol and v4_lex_token_value(list, v4_hir_form_next(list, split + 1)) == "tail"
+    say "h6-grammar-delimiters-and-arity=" + word_from_bool(matched and parse_matched and no_keywords and v4_hir_form_param_count(paren, 0, end) == 15 and v4_hir_form_param_count(list, 0, list_end) == 2 and v4_hir_form_paren_close(call, call_open, call_end + 1) == call_end and v4_hir_form_param_count(call, call_open, call_end) == 2 and split_data)
 
     pilot source = v4_h6_grammar_source()
     pilot file = v4_source_add("h6-grammar.fk", source)

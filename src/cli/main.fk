@@ -350,7 +350,7 @@ task cli_flex() -> void {
 -- ── About / Pioneers (optional, non-intrusive) ──────────
 task cli_about() -> void {
     cli_show_banner()
-    say "  FREAK is a compiled, statically typed, memory-safe systems language."
+    say "  FREAK is a compiled, statically typed systems language with ownership."
     say "  Shipping compiler: self-hosted V3 (LLVM IR + C backends)."
     say ""
     say "  " + C_DIM + "Full history: docs/history/pioneers.md" + C_RESET
@@ -403,7 +403,6 @@ task cli_init(project_name: word) -> void {
 -- ── Standalone Hangar Dispatch ────────────────────────
 -- When invoked as "hangar" (BusyBox pattern), args shift by 1:
 --   hangar init   → cli_arg(0)="hangar", arg(1)="init"
--- vs freak hangar init → arg(0)="freak", arg(1)="hangar", arg(2)="init"
 task cli_check_report(passed: bool, message: word) -> void {
     pilot total_ms = sw_stop(passed)
     if view_live {
@@ -437,11 +436,11 @@ task cli_test_json_requested(args_cnt: int) -> bool {
 -- Hangar commands are positional, so a trailing --timings flag is removed
 -- before dispatch (FREAK_TIMINGS works anywhere). Commands that do real
 -- work report their time; quick ones (help, version, auth) stay quiet.
-task cli_hangar_timed(args_cnt: int, offset: int) -> int {
+task cli_hangar_timed(args_cnt: int) -> int {
     pilot count = args_cnt
     if count >= 1 {
-        pilot last_index = count - 1 - offset
-        if last_index >= 2 - offset {
+        pilot last_index = count - 2
+        if last_index >= 1 {
             pilot trailing = sw_flag_mode(cli_arg(last_index))
             if trailing == "error" { say "hangar: --timings must be --timings, --timings=json or --timings=off" give back 1 }
             if trailing != "" {
@@ -451,7 +450,7 @@ task cli_hangar_timed(args_cnt: int, offset: int) -> int {
         }
     }
     pilot action = ""
-    if count >= 3 { action = cli_arg(2 - offset) }
+    if count >= 3 { action = cli_arg(1) }
     pilot timed = action == "install" or action == "add" or action == "remove" or action == "update" or action == "outdated" or action == "audit" or action == "publish"
     if not timed {
         give back hangar_dispatch(count)
@@ -485,12 +484,9 @@ task hangar_standalone_main() -> void {
         }
     }
 
-    -- Set the global offset so hangar_arg(N) reads cli_arg(N-1)
-    hangar_arg_offset = 1
-
     -- Adjust args_cnt to match what hangar_dispatch expects
     -- (it checks args_cnt < 3, expects subcmd at hangar_arg(2) which becomes arg(1))
-    pilot standalone_hangar_status = cli_hangar_timed(args_cnt + 1, 1)
+    pilot standalone_hangar_status = cli_hangar_timed(args_cnt + 1)
     if standalone_hangar_status != 0 {
         process::exit(standalone_hangar_status)
     }
@@ -525,23 +521,32 @@ task freakc_cli_main() -> void {
     }
 
     if args_cnt < 2 {
-        cli_show_help()
+        cli_show_front()
         give back
     }
 
     pilot subcmd: word = cli_arg(1)
 
+    -- The old long spelling. It runs the same code as `hangar`; the notice goes
+    -- to stderr so scripts that read stdout see no difference.
+    if subcmd == "hangar" {
+        say_err("note: 'freak hangar' is now just 'hangar'. Same commands, less typing.")
+        cli_arg_hide_command()
+        hangar_standalone_main()
+        give back
+    }
+
     -- Handle global flags before subcommands
-    if subcmd == "--version" or subcmd == "-V" {
-        cli_show_version()
+    if subcmd == "--version" or subcmd == "-V" or subcmd == "version" {
+        if args_cnt == 3 and cli_arg(2) == "--verbose" {
+            cli_show_version_verbose()
+        } else {
+            cli_show_version()
+        }
         give back
     }
     if subcmd == "--help" or subcmd == "-h" or subcmd == "help" {
         cli_show_help()
-        give back
-    }
-    if subcmd == "version" {
-        cli_show_version()
         give back
     }
 
@@ -874,13 +879,6 @@ task freakc_cli_main() -> void {
         give back
     }
 
-    -- Hangar package manager
-    if subcmd == "hangar" {
-        pilot hangar_status = cli_hangar_timed(args_cnt, 0)
-        if hangar_status != 0 { process::exit(hangar_status) }
-        give back
-    }
-
     -- Audit commands (shell out to Python; native port lands in V4)
     if subcmd == "audit-science" or subcmd == "audit-trust" or subcmd == "audit-miracles" or subcmd == "foreshadow-audit" or subcmd == "audit-conformance" {
         pilot audit_exit = cli_audit_dispatch(subcmd, args_cnt)
@@ -930,7 +928,7 @@ task freakc_cli_main() -> void {
     -- Unknown subcommand
     say ""
     say "  " + C_BRED + SYM_CROSS + " ERROR" + C_RESET + " Unknown command '" + C_BWHITE + subcmd + C_RESET + "'"
-    say "  " + C_DIM + "Run '" + C_RESET + "freak help" + C_DIM + "' for usage." + C_RESET
+    say "  " + C_DIM + "Run '" + C_RESET + "freak help" + C_DIM + "' for every command." + C_RESET
     say ""
     process::exit(1)
 }

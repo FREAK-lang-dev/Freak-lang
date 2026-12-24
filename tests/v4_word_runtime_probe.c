@@ -64,6 +64,92 @@ static int v4_probe_failure(const char* mode) {
     return 99;
 }
 
+/* What a compiled program gets: trusted storage, constant words and in-place
+   appends. Runs last, because trusting the storage cannot be undone. */
+static void v4_probe_program_mode(void) {
+    static const char pilot[] = "pil\xc3\xb6t";
+    static const char empty[] = "";
+    assert(freak_llvm_owned_count == 0 && freak_llvm_static_count == 0);
+    int64_t literal = freak_v4_word_literal((int64_t)(uintptr_t)pilot, 6);
+    int64_t nothing = freak_v4_word_literal((int64_t)(uintptr_t)empty, 0);
+    assert(literal == (int64_t)(uintptr_t)pilot && freak_llvm_static_count == 2);
+    assert(freak_v4_word_literal(literal, 6) == literal && freak_llvm_static_count == 2);
+    assert(freak_v4_word_length(literal) == 5 && freak_v4_word_length(nothing) == 0);
+    freak_v4_word_trust_storage();
+    /* Dropping, copying and appending to a constant leave it as it was. */
+    freak_v4_word_drop(literal);
+    assert(freak_v4_word_clone(literal) == literal);
+    int64_t grown = freak_v4_word_append(literal, literal);
+    assert(grown != literal);
+    v4_probe_bytes(grown, "pil\xc3\xb6tpil\xc3\xb6t", 12);
+    v4_probe_bytes(literal, pilot, 6);
+    assert(freak_v4_word_length(grown) == 10 && freak_llvm_owned_count == 3);
+
+    /* One owner grows in place across both storage kinds; the bytes and the
+       count always match a plain concat. */
+    int64_t built = freak_v4_word_append(nothing, literal);
+    size_t length = 6;
+    for (int step = 0; step < 200; step++) {
+        int64_t expected = freak_v4_word_concat(built, literal);
+        built = freak_v4_word_append(built, literal);
+        length += 6;
+        assert(freak_v4_word_bytes(built) == (int64_t)length && freak_v4_word_length(built) == (int64_t)(length / 6 * 5));
+        assert(freak_v4_word_equal(built, expected));
+        freak_v4_word_drop(expected);
+        assert(freak_llvm_owned_count == 4);
+    }
+
+    /* A shared word is never written: its other owner keeps the old text. */
+    int64_t keeper = freak_v4_word_clone(grown);
+    assert(keeper == grown);
+    grown = freak_v4_word_append(grown, nothing);
+    grown = freak_v4_word_append(grown, literal);
+    v4_probe_bytes(keeper, "pil\xc3\xb6tpil\xc3\xb6t", 12);
+    assert(freak_v4_word_length(grown) == 15);
+    freak_v4_word_drop(keeper);
+    /* The same word on both sides. */
+    grown = freak_v4_word_append(grown, grown);
+    assert(freak_v4_word_length(grown) == 30 && freak_v4_word_bytes(grown) == 36);
+
+    /* global = global + right: the slot's own owner is given up only when it
+       still holds the word that was read and nobody else does. */
+    int64_t slot = grown;
+    int64_t read = freak_v4_word_clone(slot);
+    int64_t stored = freak_v4_word_append_global((int64_t)(uintptr_t)&slot, read, literal);
+    assert(slot == 0 && freak_v4_word_length(stored) == 35);
+    slot = stored;
+    read = freak_v4_word_clone(slot);
+    int64_t other = freak_v4_word_clone(slot);
+    stored = freak_v4_word_append_global((int64_t)(uintptr_t)&slot, read, literal);
+    assert(slot == other && stored != other);
+    assert(freak_v4_word_length(other) == 35 && freak_v4_word_length(stored) == 40);
+    freak_v4_word_drop(slot);
+    freak_v4_word_drop(other);
+    slot = stored;
+    read = freak_v4_word_clone(slot);
+    freak_v4_word_drop(slot);
+    slot = freak_v4_word_from_int(7);
+    stored = freak_v4_word_append_global((int64_t)(uintptr_t)&slot, read, literal);
+    v4_probe_bytes(slot, "7", 1);
+    assert(freak_v4_word_length(stored) == 45);
+    freak_v4_word_drop(slot);
+    freak_v4_word_drop(stored);
+    freak_v4_word_drop(built);
+
+    /* One-byte ASCII results are constants too, and still valid words. */
+    int64_t letter = freak_v4_word_char_at(literal, 0);
+    int64_t again = freak_v4_word_slice(literal, 0, 1);
+    assert(letter == again);
+    v4_probe_bytes(letter, "p", 1);
+    int64_t wide = freak_v4_word_char_at(literal, 3);
+    v4_probe_bytes(wide, "\xc3\xb6", 2);
+    freak_v4_word_drop(letter);
+    freak_v4_word_drop(again);
+    freak_v4_word_drop(wide);
+    v4_probe_bytes(letter, "p", 1);
+    assert(freak_llvm_owned_count == freak_llvm_static_count);
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     /* Keep deliberate abort checks noninteractive and stderr deterministic. */
@@ -197,6 +283,7 @@ int main(int argc, char** argv) {
         freak_v4_word_drop(next);
         assert(freak_llvm_owned_count == 0);
     }
+    v4_probe_program_mode();
     fputs("v4-word-runtime=ok\n", stdout);
     return 0;
 }

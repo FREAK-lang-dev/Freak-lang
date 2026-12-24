@@ -105,7 +105,8 @@ class Promotion(unittest.TestCase):
         self.assertEqual(dev_release.promotion_problems({
             "VERSION": ["0.16.1", "0.17.0"],
             "docs/releases/v0.17.0.md": ["# FREAK 0.17.0"],
-            "src/compiler/v3/globals.fk": ['pilot FREAK_VERSION = "0.16.1"', 'pilot FREAK_VERSION = "0.17.0"'],
+            "src/compiler/v3/globals.fk": ['pilot FREAK_VERSION = "0.16.1"', 'pilot FREAK_VERSION = "0.17.0"',
+                                           'pilot FREAK_BUILD_VERSION = "0.17.1-dev"'],
             "src/cli/version.fk": ['pilot CLI_CODENAME = "Afterburner"'],
         }), [])
 
@@ -116,7 +117,7 @@ class Promotion(unittest.TestCase):
 
     def test_version_lines_still_exist(self) -> None:
         # If one is renamed, check-promotion would refuse every release.
-        for path, names in {"src/compiler/v3/globals.fk": 2, "src/cli/version.fk": 1}.items():
+        for path, names in {"src/compiler/v3/globals.fk": 3, "src/cli/version.fk": 1}.items():
             lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
             self.assertEqual(sum(bool(dev_release.PROMOTION_LINES[path].match(line)) for line in lines), names, path)
 
@@ -126,8 +127,13 @@ class Wiring(unittest.TestCase):
         names = {re.search(r"^name: (.*)$", (WORKFLOWS / w).read_text(encoding="utf-8"), re.M).group(1)
                  for w in dev_release.NIGHTLY_WORKFLOWS}
         self.assertEqual(names, {"CI", "V4 CI"})
-        for workflow in ("dev-release.yml", "nightly-report.yml"):
-            self.assertIn('workflows: ["CI", "V4 CI"]', (WORKFLOWS / workflow).read_text(encoding="utf-8"))
+        # Dev releases wait for these two. The report also covers the nightly
+        # build with the previous V4, which doesn't hold a dev release back.
+        for workflow, listed in (("dev-release.yml", '"CI", "V4 CI"'),
+                                 ("nightly-report.yml", '"CI", "V4 CI", "V4 from the previous V4"')):
+            self.assertIn(f"workflows: [{listed}]", (WORKFLOWS / workflow).read_text(encoding="utf-8"))
+        self.assertRegex((WORKFLOWS / "v4-previous.yml").read_text(encoding="utf-8"),
+                         r"(?m)^name: V4 from the previous V4$")
 
     def test_cli_shows_the_stamped_version(self) -> None:
         prefix = "prerelease-v"

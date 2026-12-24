@@ -1,0 +1,136 @@
+-- Repeat fills of owned values and lists through task values.
+-- `[v; N]` moves v into slot 0 and clones it into the rest (bible 1.15): each
+-- slot owns its words and its buffer. A task value passes a list as a direct
+-- call does: the callee owns its parameter, the caller owns the result.
+shape Bag { ids: List<int>, tag: word }
+
+shape Grid { rows: [List<int>; 3], names: [word; 2] }
+
+task mk(n: int) -> List<word> { give back ["m" + n.to_word(), "z"] }
+
+task cell() -> word { give back "w" + "2" }
+
+task join(ws: [word; 3]) -> word { give back ws[0] + ws[1] + ws[2] }
+
+task fills() -> int {
+    -- Empty lists take their type from the destination and grow apart.
+    pilot mut rows: [List<int>; 3] = [[]; 3]
+    rows[0].push(1)
+    rows[0].push(2)
+    rows[2].push(7)
+    say rows[0].length() + rows[1].length() * 10 + rows[2].length() * 100
+    pilot row: List<int> = [1, 2]
+    pilot mut g: [List<int>; 4] = [row; 4]
+    g[1].push(3)
+    g[2][0] = 9
+    say g[0].length() * 100 + g[1].length() * 10 + g[3][0]
+    pilot w = "Ta" + "keru"
+    pilot mut ws = [w; 3]
+    ws[1] = "Mei" + "ya"
+    say ws[0] + " " + ws[1] + " " + ws[2]
+    say join(["x" + "y"; 3])
+    -- Every pass fills afresh and drops what the last one left.
+    repeat 3 times {
+        pilot mut deep = [mk(1); 2]
+        deep[0][0] = "k" + "k"
+        say deep[0][0] + deep[1][0] + deep[1][1]
+    }
+    pilot nested: [List<List<word>>; 2] = [[["a" + "b"], []]; 2]
+    say nested[1][0][0]
+    pilot square = [[cell(); 2]; 2]
+    say square[1][1]
+    pilot pairs: [(word, List<int>); 2] = [("p" + "q", [4]); 2]
+    say pairs[1].0 + pairs[1].1.length().to_word()
+    pilot list_of_fills: List<[List<int>; 2]> = [[[5]; 2]]
+    say list_of_fills[0][1][0]
+    pilot grid = Grid { rows: [[8]; 3], names: ["n" + "n"; 2] }
+    say grid.names[1] + grid.rows[2][0].to_word()
+    give back 0
+}
+
+task count(xs: List<int>) -> int { give back xs.length() }
+
+task apply(f: task(xs: List<int>) -> int, xs: List<int>) -> int { give back f(xs) }
+
+task words(n: int) -> List<word> {
+    pilot mut out: List<word> = []
+    repeat n times { out.push("w" + n.to_word()) }
+    give back out
+}
+
+task firsts(xs: List<List<word>>) -> List<word> {
+    pilot mut out: List<word> = []
+    for each x in xs { out.push(x[0]) }
+    give back out
+}
+
+task swap(xs: List<word>, k: int) -> List<word> {
+    if k > 0 { give back ["re" + "placed"] }
+    give back xs
+}
+
+task sums(xs: List<maybe<int>>) -> int { give back xs.length() }
+
+task bags(n: int) -> List<Bag> { give back [Bag { ids: [n, n], tag: "t" + n.to_word() }] }
+
+task task_values() -> int {
+    say apply(count, [1, 2, 3])
+    pilot make = words
+    pilot ws = make(2)
+    say ws[1]
+    pilot pick = firsts
+    pilot heads = pick([make(1), make(3)])
+    say heads[1]
+    pilot mut turn = swap
+    pilot kept = turn(ws, 0)
+    say kept[0]
+    pilot fresh = turn(kept, 1)
+    say fresh[0]
+    pilot size = count
+    repeat 2 times { say size([1, 2]) }
+    pilot carriers = sums
+    say carriers([some(1), nobody])
+    pilot boxed = bags
+    pilot made = boxed(4)
+    say made[0].tag + made[0].ids.length().to_word()
+    -- A result nobody keeps is dropped by the statement.
+    make(5)
+    give back 0
+}
+
+-- Task values over lists as a field, a slot, an element and a parameter.
+shape Ops { make: task(n: int) -> List<word>, n: int }
+
+task size_of_words(xs: List<word>) -> int { give back xs.length() }
+
+task twice(g: task(n: int) -> List<word>) -> int {
+    pilot a = g(1)
+    pilot b = g(2)
+    give back a.length() + b.length()
+}
+
+task with_mk(f: task(g: task(n: int) -> List<word>) -> int) -> int { give back f(mk) }
+
+task stored_task_values() -> int {
+    pilot ops = Ops { make: words, n: 1 }
+    pilot make = ops.make
+    pilot ws = make(2)
+    say ws[0]
+    pilot held = (size_of_words, 1)
+    pilot size = held.0
+    say size(ws)
+    pilot makers: List<task(n: int) -> List<word>> = [words, mk]
+    for each m in makers {
+        pilot made = m(7)
+        say made[0]
+    }
+    say with_mk(twice)
+    give back 0
+}
+
+task main() -> int {
+    pilot filled = fills()
+    pilot called = task_values()
+    pilot stored = stored_task_values()
+    give back filled + called + stored
+}

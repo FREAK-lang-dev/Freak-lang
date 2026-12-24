@@ -1,0 +1,30 @@
+-- bible: 1.3 1.15
+-- expect: run
+-- stdout: 29
+-- stdout: 0
+-- stdout: 1.5
+-- stdout: zb
+-- stdout: 1
+-- stdout: 20
+-- stdout: 8
+
+task sum(xs: [int; 3]) -> int {
+    give back xs[0] + xs[1] + xs[2]
+}
+
+task main() -> int {
+    pilot b: [int; 3] = [1, 2, 3]
+    pilot zeros: [int; 100] = [0; 100]
+    pilot grid: [[num; 4]; 4] = [[0.0; 4]; 4]
+    b[1] = 20
+    b[2] += 5
+    grid[2][3] = 1.5
+    say sum(b)
+    say zeros[99]
+    say grid[2][3]
+    pilot words: [word; 2] = ["a", "b"]
+    words[0] = "z" + words[1]
+    say words[0]
+    for each x in b { say x }
+    give back 0
+}

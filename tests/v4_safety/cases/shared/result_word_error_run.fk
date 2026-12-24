@@ -1,0 +1,31 @@
+-- A result drops the handle of ok or the word of err, whichever it holds.
+-- bible: 4.4
+-- expect: run
+-- stdout: 3
+-- stdout: lost -3
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int }
+
+task make(hp: int) -> result<Shared<Ship>, word> {
+    if hp < 0 { give back err("lost " + word_from_int(hp)) }
+    give back ok(Shared::new(Ship { hp: hp }))
+}
+task keep(hp: int) -> result<int, word> {
+    pilot ship = make(hp)?
+    pilot view = ship.borrow()
+    give back ok(view.hp)
+}
+task show(hp: int) -> void {
+    check result keep(hp) {
+        ok(n) -> say n
+        err(why) -> say why
+    }
+}
+task main() -> int {
+    pilot unopened = make(1)
+    make(0 - 1)
+    show(3)
+    show(0 - 3)
+    give back 0
+}

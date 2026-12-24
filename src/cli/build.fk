@@ -3253,8 +3253,12 @@ task cli_selected_linker_command(clang_cmd: word, lto: word, cross: word) -> wor
 task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word, runtime_policy: word, runtime_stats: word) -> word {
     if process::env("FREAK_RUNTIME_BUNDLE") == "off" { give back "source" }
     if runtime_policy != "default" or runtime_stats != "off" { give back "source" }
+    -- The verified set goes first: it also notices edited runtime sources,
+    -- which the Windows bundle below (MinGW only, no hashes) can't.
+    pilot prebuilt = cli_prebuilt_plan(runtime_dir, lto, cross, runtime_policy, runtime_stats)
+    if prebuilt != "" { give back prebuilt }
     pilot runtime_obj_ext = cli_precompiled_runtime_extension(runtime_dir)
-    -- The packaged Windows objects don't include the optional TLS units.
+    -- The bundle doesn't include the optional TLS units.
     if cli_link_is_windows(cross) and cross == "" and lto == "off" and runtime_obj_ext != "" and not cli_link_tls {
         give back "bundle"
     }
@@ -3785,7 +3789,8 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
     -- Unavailable, unsafe, unsupported or bounded-out caches keep source mode.
     pilot link_input = cli_ib_link_input(transpiled_file)
     cli_runtime_cache_ffi_source = src_file
-    pilot cached = cli_runtime_cache_build(clang_executable, link_input, out_bin, runtime_dir, target, opt, lto, cross)
+    pilot mut cached = cli_prebuilt_build(clang_executable, link_input, out_bin, runtime_dir, target, opt, lto, cross)
+    if cached < 0 { cached = cli_runtime_cache_build(clang_executable, link_input, out_bin, runtime_dir, target, opt, lto, cross) }
     if cached == 1 { give back out_bin }
     pilot compiled = false
     if cached < 0 {
@@ -3993,10 +3998,22 @@ task cli_std_marker_bytes_value(bytes: ByteBuffer) -> word {
     give back contents
 }
 
-task cli_payload_std_api_value(std_dir: word) -> word {
-    if std_dir == "" { give back "missing" }
-    if cli_payload_is_resolution_error(std_dir) { give back "resolution-error" }
-    pilot marker = cli_host_path_join(std_dir, "freak_std_api")
+-- Package managers reach the payload through a link: Scoop's `current` is a
+-- junction, a Homebrew prefix may be a symlink. An anchored open refuses links
+-- on the way, so resolve the selected directory first. Files under it are
+-- still read without following a link.
+task cli_open_payload_dir(payload_dir: word) -> int {
+    pilot resolved = fs::canonical_path(payload_dir)
+    if not fs::result_ok(resolved) { give back resolved }
+    pilot directory = fs::open_dir_ticket(fs::result_word(resolved))
+    fs::result_release(resolved)
+    give back directory
+}
+
+task cli_payload_marker_value(payload_dir: word, marker_name: word) -> word {
+    if payload_dir == "" { give back "missing" }
+    if cli_payload_is_resolution_error(payload_dir) { give back "resolution-error" }
+    pilot marker = cli_host_path_join(payload_dir, marker_name)
     pilot info = fs::stat_checked(marker)
     if not fs::result_ok(info) {
         fs::result_release(info)
@@ -4007,14 +4024,14 @@ task cli_payload_std_api_value(std_dir: word) -> word {
     fs::result_release(info)
     if kind != 1 { give back "unreadable" }
     if size > 4096 { give back "oversized-marker" }
-    pilot directory = fs::open_dir_ticket(std_dir)
+    pilot directory = cli_open_payload_dir(payload_dir)
     if not fs::result_ok(directory) {
         fs::result_release(directory)
         give back "unreadable"
     }
     -- The directory handle anchors the read. The allocation and complete read
     -- enforce the same limit even if the marker grows after the size check.
-    pilot read = fs::read_relative_bytes_limit_ticket(directory, "freak_std_api", 4096)
+    pilot read = fs::read_relative_bytes_limit_ticket(directory, marker_name, 4096)
     fs::result_release(directory)
     if not fs::result_ok(read) {
         fs::result_release(read)
@@ -4023,6 +4040,10 @@ task cli_payload_std_api_value(std_dir: word) -> word {
     pilot bytes: ByteBuffer = fs::result_bytes(read)
     fs::result_release(read)
     give back cli_std_marker_bytes_value(bytes)
+}
+
+task cli_payload_std_api_value(std_dir: word) -> word {
+    give back cli_payload_marker_value(std_dir, "freak_std_api")
 }
 
 task cli_payload_std_api_ok(std_dir: word) -> bool {
@@ -4951,6 +4972,8 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     }
     cli_ib_prepare(src_file, target, opt, lto, cross)
     if not owns_clock or cross != "" { hash_driver = "" }
+    -- Packaged runtime objects need no early hash of Clang's own files.
+    if cli_prebuilt_plan(cli_find_runtime_dir(), lto, cross, runtime_policy, runtime_stats) != "" { hash_driver = "" }
     pilot transpiled: word = cli_transpile_for_build(src_file, source, target, hash_driver)
     if transpiled == "" {
         cli_runtime_cache_cancel_hash()
@@ -4992,7 +5015,7 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
         say cli_box_bot(45)
     }
     say ""
-    say "  " + C_DIM + C_ITALIC + cli_random_quote(total_ms) + C_RESET
+    if not cli_waifu_here() { say "  " + C_DIM + C_ITALIC + cli_random_quote(total_ms) + C_RESET }
     say ""
     if owns_clock { sw_report() }
 
@@ -5015,7 +5038,7 @@ task cli_build_report_failure(owns_clock: bool) -> void {
         say ""
         say "  " + C_BRED + SYM_SKULL + " BUILD FAILED" + C_RESET
     }
-    say "  " + C_DIM + C_ITALIC + cli_fail_quote(total_ms) + C_RESET
+    if not cli_waifu_here() { say "  " + C_DIM + C_ITALIC + cli_fail_quote(total_ms) + C_RESET }
     if not view_live { say "  " + C_DIM + "Time:   " + word_from_int(total_ms) + "ms" + C_RESET }
     say ""
     if owns_clock { sw_report() }

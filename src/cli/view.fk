@@ -146,7 +146,10 @@ task cli_view_tail(text: word, width: int) -> word {
     if length <= width { give back text }
     pilot ellipsis = "\xe2\x80\xa6"
     if CLI_ASCII_ART { ellipsis = "..." }
-    give back ellipsis + text.substring(length - width + ellipsis.length(), width - ellipsis.length())
+    pilot cut = length - width + ellipsis.length()
+    -- Byte-indexed words: never start inside a UTF-8 sequence.
+    repeat until cut >= length or not VIEW_UTF8_TAIL.contains(text.char_at(cut)) { cut += 1 }
+    give back ellipsis + text.substring(cut, length - cut)
 }
 
 -- Keep the start of a long label: "registry GET /api/v1/units/ko…".
@@ -287,6 +290,7 @@ task cli_view_status_row(frame: int, elapsed_ms: int, detail: word) -> word {
     pilot left = label_width - cli_view_width(name) - 3
     pilot label = C_BWHITE + name + C_RESET
     if moving { label = C_BOLD + cli_fx_gradient(name, 640000 - frame * 3) }
+    if moving and cli_temper_level > 1 { label = C_BOLD + cli_fx_ink(CLI_FX_FIRE + 14 + cli_fx_hash(frame / 2, 5) % 14) + name + C_RESET }
     if rest != "" and left >= 4 { label = label + C_DIM + separator + cli_view_fit(rest, left) + C_RESET }
     pilot mark = SYM_DOT
     if moving { mark = cli_view_spinner(frame / 2) }
@@ -305,14 +309,15 @@ task cli_view_frame(detail: word) -> void {
     if view_frames == 0 and C_RESET != "" { cli_fx_palette_ready() now = time::monotonic_ns() }
     pilot elapsed_ms = since_start
     if view_step_lap >= 0 { elapsed_ms = sw_ns_to_ms(sw_lap_ns(view_step_lap)) }
+    cli_temper_update(since_start, detail)
     pilot rows = 1
     pilot body = ""
     pilot tail = ""
     if cli_fx_stage_ready() {
-        pilot clock = since_start + 4000
+        pilot clock = since_start + CLI_FX_LEAD_MS
         if view_scene != CLI_FX_NONE {
             body = cli_fx_directed(view_scene, elapsed_ms, clock, cli_view_progress())
-            tail = "      " + C_DIM + C_ITALIC + cli_fx_typed(since_start) + C_RESET + "\x1b[K\n"
+            tail = "      " + cli_temper_badge() + C_DIM + C_ITALIC + cli_fx_typed(since_start) + C_RESET + "\x1b[K\n"
             rows = CLI_FX_ROWS + 2
         }
     }
@@ -320,6 +325,12 @@ task cli_view_frame(detail: word) -> void {
     pilot home = cli_view_stage_home()
     -- A taller stage was up: drop its leftover rows.
     if home != "" and view_live_rows > rows { home = home + "\x1b[J" }
+    if rows > 1 and cli_waifu_on {
+        -- Her picture survives between frames, so only a new stage draws it all.
+        pilot fresh = home == "" or view_live_rows != rows
+        if fresh and home != "" { home = home + "\x1b[J" }
+        body = body + cli_waifu_overlay(fresh, rows, since_start + CLI_FX_LEAD_MS)
+    }
     io::write(CLI_FX_BEGIN + home + body + CLI_FX_END)
     view_live_rows = rows
     view_live_mark = cli_view_output_mark()
@@ -360,6 +371,7 @@ task cli_view_begin(command: word, subject: word, steps: int) -> void {
     view_last_draw_ns = 0
     view_draw_gap_ns = 0
     view_scene = cli_view_pick_scene("")
+    cli_temper_reset()
 }
 
 -- Live header: gradient wordmark, what is happening to what, version tag.
@@ -367,6 +379,7 @@ task cli_view_header(command: word, subject: word, detail: word) -> void {
     pilot bolt = SYM_BOLT
     pilot arrow = "  \xe2\x80\xba  "
     pilot title = "F R E A K"
+    if cli_fx_stage_ready() { title = cli_logo_wordmark() }
     if CLI_ASCII_ART { bolt = ">" arrow = "  " title = "FREAK" }
     pilot left = "  " + C_G1 + bolt + C_RESET + " " + C_BOLD + cli_fx_gradient(title, 0) + "  " + C_BOLD + C_G5 + command + C_RESET
     if subject != "" {
@@ -652,21 +665,39 @@ task cli_view_success_card(title: word, primary: word, extra: word) -> void {
         say cli_view_card_line("  " + cli_view_legend())
     }
     say cli_view_card_bottom()
+    if cli_temper_sigh() != "" and not cli_waifu_here() { say "  " + C_DIM + C_ITALIC + cli_temper_sigh() + C_RESET }
+    cli_waifu_react(true, "")
 }
 
 task cli_view_failure_card(title: word, reason: word) -> void {
     pilot total_ms = sw_ns_to_ms(sw_total_ns)
     pilot head = C_BRED + SYM_CROSS + " " + title + C_RESET
-    if cli_fx_stage_ready() { head = head + " " + C_BLINK + C_BRED + SYM_SKULL + C_RESET }
+    pilot staged = cli_fx_stage_ready()
+    if staged { head = head + " " + C_BLINK + C_BRED + SYM_SKULL + C_RESET }
     pilot clock = C_DIM + "after " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
     view_card_failed = true
     cli_view_live_abandon()
     cli_fx_finale(false, title)
+    pilot row = cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)
+    pilot note = ""
+    if reason != "" { note = cli_view_card_line("  " + C_DIM + reason + C_RESET) }
     say ""
+    if staged {
+        -- The card falls apart. Next to Captain Tomoshi there is no room for
+        -- the skull, so with her the card is put back together.
+        pilot below = 2
+        cli_skull_scatter(0, cli_view_card_top())
+        cli_skull_scatter(1, row)
+        if note != "" { cli_skull_scatter(2, note) below = 3 }
+        cli_skull_scatter(below, cli_view_card_bottom())
+        cli_skull_play(SYM_CROSS + " " + title, C_DIM + reason + C_RESET, clock, not cli_waifu_here())
+        if not cli_waifu_here() { give back }
+    }
     say cli_view_card_top()
-    say cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)
-    if reason != "" { say cli_view_card_line("  " + C_DIM + reason + C_RESET) }
+    say row
+    if note != "" { say note }
     say cli_view_card_bottom()
+    cli_waifu_react(false, cli_view_failed_phase())
 }
 
 -- Name of the phase a failed command stopped in (the last open lap).
@@ -686,7 +717,14 @@ task cli_view_finish_line(verb: word, succeeded: bool) -> void {
         cli_view_live_clear()
         pilot mark = C_BGREEN + SYM_CHECK + C_RESET
         if not succeeded { mark = C_BRED + SYM_CROSS + C_RESET }
-        say "  " + mark + " " + C_BWHITE + verb + C_RESET + C_DIM + " in " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+        pilot line = mark + " " + C_BWHITE + verb + C_RESET + C_DIM + " in " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+        if succeeded or not cli_fx_stage_ready() or cli_waifu_here() { say "  " + line }
+        if not succeeded and cli_fx_stage_ready() {
+            say ""
+            cli_skull_scatter(0, line)
+            cli_skull_play(line, C_DIM + "the reason is above, in full" + C_RESET, "", not cli_waifu_here())
+        }
+        cli_waifu_react(succeeded, cli_view_failed_phase())
     } else {
         say "  " + C_DIM + verb + " in " + word_from_int(total_ms) + "ms" + C_RESET
     }

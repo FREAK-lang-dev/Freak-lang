@@ -1,0 +1,120 @@
+-- Maps whose values are Shared or Weak handles, owned `dyn D` values, or
+-- shapes that hold them. An entry owns its value: replacing or removing it
+-- drops that value once, and so does dropping the map.
+use std::mem::{Shared, Weak}
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+    task label(lend self) -> word
+}
+
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+shape Slot { pilot_name: word, unit: dyn Unit, base: Shared<Tank> }
+
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+    task label(lend self) -> word { give back "tank " + self.name.clone() }
+}
+
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, by: int) -> void { self.speed = 0 }
+    task label(lend self) -> word { give back "scout" }
+}
+
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task label_of(lend u: Shared<dyn Unit>) -> word {
+    pilot view = u.borrow()
+    give back view.label()
+}
+
+task roster() -> Map<word, dyn Unit> {
+    give back {"lead": tank(9), "wing": Scout { speed: 4 }, "lead": tank(10)}
+}
+
+task strike(lend mut units: Map<word, dyn Unit>, name: word, by: int) -> void {
+    units[name].hit(by)
+}
+
+task dyn_values() -> void {
+    pilot mut units = roster()
+    units.set("rear", tank(3))
+    units["wing"] = tank(5)
+    strike(lend mut units, "lead", 4)
+    say units["lead"].power()
+    say units["wing"].label()
+    say units.remove("rear")
+    say units.length()
+}
+
+task shared_values() -> void {
+    pilot home = Shared::new(tank(7))
+    pilot mut bases: Map<int, Shared<Tank>> = {1: home.clone(), 2: Shared::new(tank(2))}
+    bases[3] = home.clone()
+    check result bases[3].borrow_mut() {
+        ok(guard) -> guard.hp = 70
+        err(busy) -> say "busy"
+    }
+    -- Every entry of the same box sees the write; get counts one handle more.
+    say hp_of(lend home)
+    say hp_of(lend bases[1])
+    check bases.get(2) {
+        got base -> say hp_of(lend base)
+        nobody -> say "no base"
+    }
+    pilot other = bases.get(9) or else bases[2].clone()
+    bases.remove(2)
+    say hp_of(lend other)
+}
+
+task weak_values() -> void {
+    pilot mut seen: Map<word, Weak<Tank>> = {}
+    pilot kept = Shared::new(tank(6))
+    pilot gone = Shared::new(tank(8))
+    seen["kept"] = kept.downgrade()
+    seen["gone"] = gone.downgrade()
+    pilot last = hp_of(lend gone)
+    release(gone)
+    check seen["kept"].upgrade() {
+        got t -> say hp_of(lend t)
+        nobody -> say "dropped"
+    }
+    check seen["gone"].upgrade() {
+        got t -> say hp_of(lend t)
+        nobody -> say "dropped {last}"
+    }
+}
+task release(t: Shared<Tank>) -> void {}
+
+task holder_values() -> void {
+    pilot mut slots: Map<int, Slot> = {}
+    pilot mut i = 0
+    repeat until i >= 12 {
+        slots[i] = Slot { pilot_name: "P" + word_from_int(i), unit: tank(i), base: Shared::new(tank(i)) }
+        i += 1
+    }
+    slots[4].unit = Scout { speed: 40 }
+    slots[4].base = slots[5].base.clone()
+    say slots[4].pilot_name + " " + slots[4].unit.label()
+    say hp_of(lend slots[4].base)
+    slots.remove(5)
+    say hp_of(lend slots[4].base)
+}
+
+task main() -> int {
+    dyn_values()
+    shared_values()
+    weak_values()
+    holder_values()
+    pilot mixed: Map<word, Shared<dyn Unit>> = {"a": Shared::new(tank(1)), "b": Shared::new(Scout { speed: 1 })}
+    say label_of(lend mixed["a"]) + ", " + label_of(lend mixed["b"])
+    pilot unused: Map<int, Shared<Scout>> = {}
+    give back 0
+}

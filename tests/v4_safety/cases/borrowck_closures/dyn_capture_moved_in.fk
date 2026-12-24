@@ -1,0 +1,24 @@
+-- A move environment owns the box: the call consumes it, and one that is
+-- never called releases it.
+-- bible: 5.2
+-- expect: run
+-- stdout: 10
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot unit: dyn Unit = tank(9)
+    pilot take = move |k: int| => k + unit.power()
+    pilot spare: dyn Unit = tank(3)
+    pilot idle = move |k: int| => k + spare.power()
+    say take(1)
+    give back 0
+}

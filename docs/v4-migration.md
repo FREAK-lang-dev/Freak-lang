@@ -389,6 +389,27 @@ task main() {
 
 V3.5 refuses `or else` on its plain `int`, so this line builds on V4 only.
 
+**`.to_num()` on a word** changed the same way: `maybe<num>` on V4, the `num`
+at the start of the text (or `0`) on V3.5.
+
+<!-- check: {"name": "word-to-num-before", "v4": {"refuses": ["n expects num but got maybe<num>"]}, "v35": {"stdout": ["1.5"]}} -->
+```fk
+task main() {
+    pilot n: num = "1.5kg".to_num()
+    say n
+}
+```
+
+After (V4 prints `0`, then `1.5`):
+
+<!-- check: {"name": "word-to-num-after", "v4": {"stdout": ["0", "1.5"]}, "v35": {"refuses": ["unexpected 'or else'"]}} -->
+```fk
+task main() {
+    say "1.5kg".to_num() or else 0.0
+    say "1.5".to_num() or else 0.0
+}
+```
+
 ## 8. Names that spell a keyword
 
 V4 reserves keywords in **lowercase only**. `Task`, `Pilot`, `IF` are ordinary
@@ -553,11 +574,13 @@ Other module differences:
   another name, like tasks.
 - `launch(package)` items are importable by every module of their Hangar
   package and refused to a dependent (`imported item is package-private`).
-- Hangar packages: V4 reads the project's `hangar.toml` `[modules]` and
-  `[dependencies]`, path dependencies and `hangar_modules/<name>` installs,
-  and checks each import against `[exports]`. `use dep` names the package and
-  `dep::item` its exports. Git and registry packages from Hangar's store and
-  glob imports of a package (`use dep::*`) are refused by name.
+- Hangar packages work as in V3.5: `freak build --v4` resolves, fetches and
+  verifies path, Git and registry dependencies with the same code, reads the
+  same `hangar.lock` and `.freak/store/`, takes `--locked`, `--offline` and
+  `--frozen`, and builds only a source `hangar.toml` declares. New in V4:
+  `use dep` names the package and `dep::item` its exports. As in V3.5, a
+  package has no glob import (`use dep::*`). `freak v4 build` does not
+  prepare packages, so it refuses Git and registry ones by name.
 
 ## 11. Runtime failures
 
@@ -857,13 +880,17 @@ say string_reverse("Meiya")
 
 What builds from std on V4: `std::math`, `std::string`, `std::convert`,
 `std::algorithm`, `std::version`, `std::json`, `std::http`, `std::math3d`,
-`std::random`, `std::crypto`, `std::tls`, `std::test`, `std::zip` and
-`std::path`, with V3.5's output (apart from word units, section 3). Std
+`std::random`, `std::crypto`, `std::tls`, `std::test`, `std::zip`,
+`std::path`, `std::http_server`, `std::json_document` and `std::ui` (a window
+on Windows only, as in V3.5), with V3.5's output (apart from word units, section 3). Std
 modules keep V3.5's root `pilot` state and word-typed `fs::read` /
 `process::arg` even when the program that imports them is strict. Refused by
-name: `use std::runtime` (V3.5 backend glue), calls into V3.5's
-`http_server::` and `json_document::` builtins (`V3.5 builtin is not native in
-V4 yet: http_server::open`), and `std::ui`.
+name: `use std::runtime` (V3.5 backend glue).
+
+A package written for V3.5 (`edition = "alternative-3"` in its `hangar.toml`)
+keeps V3.5's module rules when a V4 program depends on it. The COCKPIT package
+builds this way. Its calculator example reads numbers with V3.5's lenient
+`to_num()`, so that entry file needs `--bootstrap-root`.
 
 ## 16. Borrows are written `lend`, at both ends
 
@@ -914,42 +941,81 @@ bool; got lend word`, `lend word offers no method length`), and `+` between a
 `lend word` and a `word` is refused, so for words `.clone()` (section 14) is
 the practical fix today.
 
-## 17. V3.5 methods V4 does not have yet
+## 17. V3.5 methods V4 does not have
 
-These V3.5 methods are refused by V4 with `receiver has no matching method`
-(`word offers no method split` and so on): `word.split(sep)`,
-`word.parse_int()`, `word.to_num()`, `int.wrapping_add` / `wrapping_sub` /
-`wrapping_mul` / `shr_logical` / `rotate_left` / `rotate_right` (V3.5 0.16.1),
-and `ByteBuffer.byte_at(i)` / `set_byte(i, v)` (V3.5 0.16.1).
+V4 refuses these with `receiver has no matching method` (`word offers no
+method parse_int` and so on).
 
-<!-- check: {"name": "missing-split", "v4": {"refuses": ["word offers no method split"]}, "v35": {"stdout": ["3"]}} -->
+**`word.parse_int()`, `word.parse_num()` and `parse_status()`.** V3.5 reports a
+bad number through a status you ask for afterwards. V4's `.to_int()` and
+`.to_num()` are just as strict and give back a `maybe` (section 7). Before:
+
+<!-- check: {"name": "missing-parse-num", "v4": {"refuses": ["word offers no method parse_num"]}, "v35": {"stdout": ["0", "1"]}} -->
 ```fk
 task main() {
-    pilot parts = "a,b,c".split(",")
-    say parts.length()
+    pilot n = "3.1x".parse_num()
+    say n
+    say parse_status()
 }
 ```
 
-<!-- check: {"name": "missing-wrapping", "v4": {"refuses": ["int offers no method wrapping_add"]}, "v35": {"stdout": ["-9223372036854775808"]}} -->
+After (V4 prints `bad number`):
+
+<!-- check: {"name": "missing-parse-num-after", "v4": {"stdout": ["bad number"]}, "v35": {"refuses": ["check result arm must be ok or err"]}} -->
 ```fk
 task main() {
-    pilot n = 9223372036854775807
-    say n.wrapping_add(1)
+    check "3.1x".to_num() {
+        got n -> say n
+        nobody -> say "bad number"
+    }
 }
 ```
 
-<!-- check: {"name": "missing-byte-at", "v4": {"refuses": ["ByteBuffer offers no method set_byte", "ByteBuffer offers no method byte_at"]}, "v35": {"stdout": ["9"]}} -->
+**`list.min_by("field")` and `list.max_by("field")`** (V3.5 0.16.1). V4 has no
+key selector yet, so walk the list. Before:
+
+<!-- check: {"name": "missing-min-by", "v4": {"refuses": ["List<Leg> offers no method min_by"]}, "v35": {"stdout": ["South"]}} -->
 ```fk
+shape Leg { name: word, cost: int }
+
 task main() {
-    pilot b = ByteBuffer::new()
-    b.write_byte(7)
-    b.set_byte(0, 9)
-    say b.byte_at(0)
+    pilot routes = [Leg { name: "North", cost: 9 }, Leg { name: "South", cost: 4 }]
+    say routes.min_by("cost").name
 }
 ```
 
-Until they land, write the scan yourself over `char_at` or `byte_at`, or keep
-the program on V3.5.
+After (both print `South`):
+
+<!-- check: {"name": "missing-min-by-after", "v4": {"stdout": ["South"]}, "v35": {"stdout": ["South"]}} -->
+```fk
+shape Leg { name: word, cost: int }
+
+task main() {
+    pilot routes = [Leg { name: "North", cost: 9 }, Leg { name: "South", cost: 4 }]
+    pilot best = 0
+    for each i in 1..routes.length() {
+        if routes[i].cost < routes[best].cost { best = i }
+    }
+    say routes[best].name
+}
+```
+
+**`==` between two lists.** V4 refuses it when it builds the program (`native
+list operators are not yet supported`). Compare the lengths, then the elements.
+Maps, sets, `maybe` and `result` have no `==` either. A shape has one through
+its own `impl Eq`, whatever its fields hold.
+
+<!-- check: {"name": "missing-list-equality", "v4": {"refuses": ["native list operators are not yet supported"]}, "v35": {"stdout": ["true"]}} -->
+```fk
+task main() {
+    pilot a = [1, 2]
+    pilot b = [1, 2]
+    say a == b
+}
+```
+
+One number differs: V3.5's lists start at 8 slots, so
+`List::with_capacity(3).capacity()` is `8` there and `3` on V4.
 
 ## What did not change
 
@@ -1063,6 +1129,9 @@ V4 only:
 - `done` as a block closer (bible 1.2)
 - `uint` and `tiny` bindings and their conversions (section 7)
 - `lend` / `lend mut` parameters and arguments (section 16)
+- `.clone()` on lists, `maybe`, `result` and any type with a `Cloneable` impl,
+  and `[value; N]` fills that clone through it
+- a part or a method of a value just made: `make().name`, `make().tags[0]`
 - item annotations such as `@deprecated` kept on tasks, and `@link_name` on
   extern members linked as the C symbol, as V3.5 does
 

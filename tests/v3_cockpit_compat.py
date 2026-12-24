@@ -403,7 +403,7 @@ def flatten_package_sources(paths: list[Path]) -> list[str]:
     modules = {path.stem: path.read_text(encoding="utf-8") for path in paths}
     assert len(modules) == len(paths), "flattened module names must be unique"
     declarations = {
-        module: set(re.findall(r"(?m)^(?:fixed[ \t]+)?(?:task|pilot)[ \t]+([A-Za-z_]\w*)", text))
+        module: set(re.findall(r"(?m)^(?:fixed[ \t]+)?(?:task|pilot|shape)[ \t]+([A-Za-z_]\w*)", text))
         for module, text in modules.items()
     }
     imports = re.compile(r"(?m)^use[ \t]+self::([A-Za-z_]\w*)::\{([^{}]*)\}[ \t]*(?:\n|$)")

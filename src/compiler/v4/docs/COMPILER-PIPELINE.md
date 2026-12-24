@@ -187,7 +187,7 @@ the declaration span anchored at `pilot`; the authored immutability prefix is
 a separate MIR fact. `freak_ty` exposes and canonicalizes those semantic
 facts; and `freak_mir_build` consumes them in `v4_mir_lower_pilot_stmt` without
 calling `v4_ty_type_text` (directly or through
-`v4_mir_compact_type_text`) to rediscover the declared type. This includes
+`v4_hir_form_compact_text`) to rediscover the declared type. This includes
 tuple and fixed-array annotations used by tuple/list destructuring. MIR build
 preserves ordinary task generic scope when resolving those annotations.
 Contextual `grounded pilot` permits only spaces or tabs between its words.
@@ -201,10 +201,10 @@ Concrete impl methods read the same stored HIR facts through an exact synthetic
 method identity and source-offset bridge, without adding ordinary task signature
 rows. Method boundary discovery retains the existing nonordinary signature
 fallback; generic impl scoping is not expanded by this repair. MIR build
-still reads body tokens for patterns, initializer boundaries, places, and CFG
-construction. Six unrelated `v4_ty_type_text` consumers remain allowlisted for
-method type arguments, raw-pointer instance methods, associated methods,
-shape/route constructor heads, and route-case expressions; the harness requires
+asks HIR's source forms for patterns, initializer boundaries, places, and CFG
+construction. Four `v4_ty_type_text` consumers remain allowlisted
+(associated-method owners, list constructor owners, route-case expressions, and the
+raw-memory type argument); the harness requires
 that exact set and prevents local declaration lowering from returning to it.
 The third bounded boundary covers declared returns on ordinary top-level tasks.
 `freak_hir` stores one closed `explicit` / `implicit-block` / `arrow` record per
@@ -267,7 +267,7 @@ the original declaration form, ordered case names and name/segment spans,
 payload presence independently of field count, and ordered payload-field names,
 surface types, and name/type/segment spans. TY reads stored facts, retaining its
 existing generic substitution and alias canonicalization. Editor declaration
-lookups use stored name spans; token-at-cursor discovery is still syntax-facing.
+lookups use stored name spans; HIR's cursor readers say what the cursor is on.
 Empty payloads remain distinct from fieldless cases. Duplicate names preserve
 source ordinals and first-match lookup; quoted-empty and malformed fields retain
 their existing recovery text and spans. Unclosed bodies expose zero cases.
@@ -338,9 +338,10 @@ Meiya follows the callee's declaration identity through projections
 and restored MIR; mutable shadows retain their own permission. Read-only
 and OneShot calls keep their existing borrow and move rules. The registered
 prerelease closure-binding smoke covers fresh and restored callees. Closure
-effect summaries are a first slice: MIR rejects mutable closure writes that
-can install a loan into captured storage instead of silently losing the
-installed loan at invocation, and allows writes to lend-free leaves. Closure parameter editor facts likewise exclude
+effect summaries read the lowered body: a mutable closure that stores a loan of
+one capture into another marks both captures and Meiya keeps the source on loan
+to the target; MIR rejects the stores it cannot follow instead of silently
+losing the installed loan, and allows writes to lend-free leaves. Closure parameter editor facts likewise exclude
 `.`/`::` member positions. Capture
 mode is visible through semantic, hover, definition, completion, LSP, MIR and
 borrowck snapshots, and deterministic all-family invalidation/diff reports.
@@ -380,8 +381,12 @@ The explicit scalar conversions `.to_int()`, `.to_uint()`, `.to_tiny()` and
 `int <-> num` cross conversions, bible 7.3), through MIR's `NumConvert` and
 the checked numeric runtime: a value that does not fit traps. A conversion to
 the receiver's own type gives the value back. `bool`, `big`, `float` and
-`float32` have no `.to_num()`, and `word.to_num()` (bible 7.2's
-`maybe<num>`) is not native yet; each is refused as a missing method.
+`float32` have no `.to_num()`; each is refused as a missing method.
+
+`word.to_int()` and `word.to_num()` (bible 7.2) are the checked parsers: MIR
+120 and 461 over a lent word, giving back `maybe<int>` / `maybe<num>` through
+`freak_v4_word_parse_int_checked` / `_num_checked`, which write a tag and a
+payload into two entry-block slots. Evidence: `examples/word_to_num_native.fk`.
 
 Evidence: `examples/bitwise_native.fk` and
 `examples/scalar_conversions_native.fk` (exact output, conversion traps,
@@ -677,10 +682,7 @@ The entry's project is the nearest enclosing directory with a `hangar.toml`
 (V3.5's `package_prepare_project_sources` walk, depth limit 256). Its
 `[modules]` name project modules (`use self::report::{show}` or
 `use report::{show}`; anything else falls back to the file beside the
-entry), and its `[dependencies]` name packages: a `path` dependency is read
-beside the requesting package, any other (Git, registry) from the project's
-`hangar_modules/<name>/`, where V3.5's `hangar install` lays packages out.
-A dashed name imports with underscores (`geo-kit` as `geo_kit`). Each package
+entry), and its `[dependencies]` name packages. A dashed name imports with underscores (`geo-kit` as `geo_kit`). Each package
 is one Hangar unit (`v4_package_*`, `v4_module_package`); its modules are
 module rows of origin `package` named `<alias>::<module>`, and a module of a
 package resolves `use m::...` against that package only. A dependent selects
@@ -693,14 +695,51 @@ importable by every module of its own unit and refused to dependents
 (`imported item is package-private`, bible 17.5). Named refusals: glob
 and inner-module imports of a package (`package imports need a
 selected list`), `package does not export this item`, `package export names
-an undeclared module`, `dependency package not found` (Git and registry
-sources in Hangar's private store, and lock verification, are not read by V4
-yet). Evidence: `check_v4_native_packages` (`examples/packages_native/`:
-a path dependency, an installed package, a project module, exact output).
+an undeclared module`, `dependency package not found`. V3.5 has no
+glob import either.
+
+Resolution, fetching and verification are Hangar's, not V4's. The build tool
+prepares the project's package graph and hands the compiler two named
+arguments: `graph=FILE`, a lock schema 2 snapshot (`hangar.lock`'s format),
+and `project=DIR`, the project's directory spelled like the entry's path.
+Manifest facts, dependency edges and package roots then all come from the
+snapshot (`v4_module_graph_load_lock`): a local package from its place
+relative to the project, a Git or registry package from
+`.freak/store/<tree sha256>/`, which Hangar fills. The compiler hashes
+nothing; it never reads the store without a snapshot. With no `graph=` it
+reads path dependencies from their manifests and refuses the others by name
+(`dependency needs Hangar's package graph`).
+
+- `freak build|run|check|test --v4` (`cli_v4_prepare_graph` in
+  `src/cli/v4_forward.fk`) runs V3.5's own `package_prepare_project_sources`
+  before the compiler, so it fetches, renews `hangar.lock` and refuses in the
+  same cases and words as `freak build`, including `--locked`, `--offline`,
+  `--frozen` and `--manifest-path`. The launcher takes the result as
+  `--graph=` and `--project=`.
+- `build_v4.py` (`tools/package_graph.py`) neither fetches nor writes package
+  state. It accepts what `hangar install` or `hangar update` left, as
+  `--locked --offline` would: a stale, legacy or unprepared lock and a
+  missing or altered store package are `V4 package error: ...` before the
+  compiler starts. A project with only path dependencies needs no lock there.
+- `freak v4 ...` and `freak doc` pass no graph.
+
+A project builds only a source its manifest declares: `project.entry`, a
+`[modules]` or `[tests]` row, or, with no `[tests]` table, a
+`tests/<name>_test.fk` (`source is not declared by its project`; the CLI says
+it in V3.5's words). `freak_doc` reads any file.
+
+Evidence: `check_v4_native_packages` (`examples/packages_native/`: a path
+dependency, a store package, a project module, exact output; 12 package
+trees, 10 import refusals, 6 lock and store refusals) and
+`tests/v4_package_route.py`, run by `tests/v4_cli_route.py`: one project with
+Git, in-repository, registry and path packages prints the same lines through
+V3.5, `freak build --v4` and `build_v4.py`, and V3.5 and V4 refuse the same
+14 faults with the same words.
 
 **Per-module incremental objects** (`build_v4.py --incremental`, tier 4
-"Per-module incremental invalidation"). The compiler still lowers the
-joined program in one pass; what is per module is the native object. With
+"Per-module incremental invalidation"). The compiler reads and type checks
+the joined program in one pass; what is per module is everything after
+that (MIR, Meiya, codegen) and the native object. With
 the named argument `units=on`, a multi-module build prints one
 `v4-unit-edge <importer> <target>` line per dependency the graph recorded
 (`v4_module_edges` in freak_session: uses, items selected through a
@@ -708,7 +747,8 @@ package's `[exports]`, prelude pairs) and one
 `v4-unit-body module=<id> kind=task|instance|init symbol=<symbol>` line per
 emitted body (`v4_module_body_module` in freak_driver: the item that
 declares the task or impl method, a closure's own position, the generic of
-an instance, the entry for the module initializer). One-file builds and
+an instance, the entry for the module initializer), after one
+`v4-unit-facts` line (below). One-file builds and
 builds without `units=on` print neither. `tools/v4_incremental.py` then:
 
 1. keys each module on the SHA-256 of its text, the texts of every module
@@ -729,6 +769,30 @@ builds without `units=on` print neither. `tools/v4_incremental.py` then:
    (its link interface), compiles the others with Clang, and links all
    objects with the runtime.
 
+**Skipping unchanged modules.** MIR, Meiya and codegen are 85 to 90% of a
+compile, so step 3 alone would leave most of a build's time in place.
+Before the compile, `plan_reuse` reads the previous build's manifest and
+predicts the modules whose key will not change; each is passed as
+`reuse=<path>`. MIR Build (`v4_mir_build_reuse_range`) gives every task and
+method of such a module its signature and one block that jumps to itself:
+callers check against the same signature, and there is no body to borrow
+check or emit. Generic templates are read from tokens, so an instance another
+module asks for is still lowered. The entry's setup and exit calls depend on
+what the whole program uses, so the manifest keeps the `v4-unit-facts` line
+(`words`, `process`, `arrays`) and the next compile gets it back as
+`facts=`.
+
+The plan is never trusted. After the compile the keys are computed again
+from the graph the compiler reported, and the cached interface of each
+skipped module is compared with the program: each symbol it defines must
+have the header this program gives it, each symbol it needs must be declared
+the same way, and no two objects may define one symbol. If anything
+differs the build says `v4-incremental skip=off reason=...` and compiles
+every body. It also does so to report errors, and after a build with
+warnings, so messages are always those of a clean build.
+`tests/v4_incremental_skip.py` compares the code of every module that is not
+skipped with the code a full compile gives it.
+
 The interface check covers the whole-program facts a source key cannot
 see: a task name that another module starts to declare renames both tasks
 (`b::b_strength`), which recompiles the modules whose symbols changed even
@@ -748,9 +812,8 @@ main imports a and c, a imports b; editing b compiles b, a and main and
 reuses c and std::math, editing c compiles c and main, a module-scope
 rename compiles a and b by interface, and another root mode or compiler
 binary compiles every module; each step runs exactly and like a clean
-build). Next: module-level reuse inside the compiler (MIR, Meiya and
-codegen per module against the interfaces of the modules it reaches),
-which is where most of a build's time goes.
+build). Next: `freak build --v4` does not use any of this yet, and lexing to type
+checking still covers the whole program on every build.
 
 ### Standard library through V4 (tier 4 std lane)
 
@@ -768,10 +831,23 @@ an `always` module's task without importing it sees that module, so
 Meiya over std (`check_v4_native_std_meiya`): a `use std::<m>::*` probe joins
 each module whole, so the borrow checker sees every task of it. All 18
 modules (`std.toml`'s rows plus `std/path.fk`, which no row lists and V3.5's
-CLI does not load either) pass Meiya with no diagnostic, except:
+CLI does not load either) pass Meiya with no diagnostic, except
 `std::runtime` (V3.5's LLVM backend glue, whose wrappers take word pointers
-as ints) is refused by name in the module graph; `std::ui` belongs to the
-COCKPIT row.
+as ints), which is refused by name in the module graph.
+
+`std::ui` and the COCKPIT package (`check_v4_native_ui`, `tools/ui_gate.py`):
+the 30 `ui::` builtins are closed intrinsics (MIR identities 420 to 449) over
+`freak_v4_ui_runtime.c`, whose bridges call V3.5's Win32 backend. Windows is the
+only target with a backend, in V3.5 as here: a Windows build links the
+`ui_source` rows of `native-runtime.manifest` when its module declares a
+`freak_v4_ui_*` symbol, and a build for another target stops in the linker,
+which names that symbol. The gate links both compilers' programs with a
+recording platform layer and requires equal traces, for
+`examples/std_ui_native.fk` (every builtin) and the package's examples; the
+package's tests must print what `tests/v3_v35_cockpit_package.py` holds V3.5
+to. The modules of an `alternative-3` Hangar unit keep V3.5's module rules (root
+`pilot` state, word-typed `fs::read` / `process::arg`, a bare `self` that
+borrows), as std modules do; the entry file keeps the build's root mode.
 
 Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::math` (`examples/std_math_native.fk`), `std::math3d`
@@ -785,7 +861,7 @@ builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
 `examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`,
 `examples/std_tcp_native.fk`).
 They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
-293 and 301 to 371):
+293, 301 to 371, and 420 to 449 for `ui::`):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -819,8 +895,13 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   get gives back a fresh owner, a released handle reads as empty and an
   out-of-range set exits 1. A program's own task of the same name wins.
   `word_join`, `chr` and the snapshot helpers stay bootstrap-only.
-- `xs.reserve(n)` on a `List<T>`: V3.5's capacity hint (a `lend mut` loan and
-  an int); V4 lists grow on push, so it emits nothing.
+- V3.5's `List` constructors and methods, `word.split`, `int`'s bit methods
+  (`wrapping_add` / `_sub` / `_mul`, `shr_logical`, `rotate_left` / `_right`:
+  MIR 450 to 455, private `alwaysinline` definitions with no trap and counts
+  masked to six bits), `word.checksum()` and the prelude's `ask` (MIR 458,
+  `freak_v4_ask`: the prompt is lent, the answer is a fresh owner, `""` at end
+  of input). Lists are in `CODEGEN.md`. Evidence:
+  `check_v4_native_v35_methods`.
 - V3.5's bare `extern task f(x: int) -> int` (bible 16, V3.5 note): parsed
   as a one-member extern block with no ABI list, it names a runtime bridge.
   Parameters are `int` or `ByteBuffer` by value and the result `int`,
@@ -836,7 +917,7 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   `remaining`, `clear`, `truncate(n)`, `seek(n)`, `write_byte(b)`,
   `write_int(n)`, `write_int_be(n)`, `write_word(w)`, `read_byte`,
   `read_int`, `read_int_be`, `read_word(n)`, `slice(at, n)`, `to_word`
-  (MIR 164 to 186). A ByteBuffer is a Copy i64 handle into V3.5's
+  (MIR 164 to 186), `byte_at(i)` and `set_byte(i, v)` (MIR 456 and 457). A ByteBuffer is a Copy i64 handle into V3.5's
   generation-checked buffer table in `freak_runtime.c`, so a copy names the
   same buffer, as in V3.5; `release` frees it, a stale handle ends the
   program with V3.5's message, and a read past the end sets the sticky
@@ -1025,7 +1106,7 @@ order. The entry then sees that module whole, as a `use std::m` would
 consulted by resolve's import checks). A task the entry declares is never a
 candidate, so the program's own name wins; modules the script does not call
 are not joined. Calls inside interpolation holes count only in bodies MIR
-lowers as code (`v4_mir_interp_expression_like`). Once a module is joined, an alias that spells one of its
+lowers as code (`v4_hir_word_interp_expression_like`). Once a module is joined, an alias that spells one of its
 tasks is a duplicate definition, as with an explicit `use std::m`. A strict
 file still gets `unknown task: std_abs`.
 Evidence: `examples/std_prelude_native.fk` (math, convert, version and string, an
@@ -1048,7 +1129,7 @@ freak_session) and parses root pilots and root statements of a std module as
 bootstrap mode does, whatever the entry's mode. The user's own files stay
 strict: a strict entry with a root `pilot` is still refused
 (`tier4_std_user_root_pilot_strict`). Inside a std module `word.to_num()`
-keeps V3.5's surface too (MIR 300's `to_num`), and a strict file that reads a
+keeps V3.5's lenient `num` result (MIR 300's `to_num`), and a strict file that reads a
 std word global clones it with `freak_v4_word_clone`.
 
 `std::json` and `std::http` count in bytes, so V3.5 and V4 agree: V4's

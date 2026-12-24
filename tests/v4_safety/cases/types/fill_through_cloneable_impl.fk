@@ -1,0 +1,16 @@
+-- The first slot is the value itself; every later slot is one call of the
+-- impl's clone, never a copy of the value's bits.
+-- bible: 1.15
+-- expect: run
+-- stdout: 1 2 2
+
+shape Part { n: int }
+doctrine Cloneable { task clone(lend self) -> Self }
+impl Cloneable for Part {
+    task clone(lend self) -> Part { give back Part { n: self.n + 1 } }
+}
+task main() -> int {
+    pilot g = [Part { n: 1 }; 3]
+    say "{g[0].n} {g[1].n} {g[2].n}"
+    give back 0
+}

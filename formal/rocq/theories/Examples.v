@@ -238,3 +238,112 @@ Example move_out_of_lend_param_refused : check_program move_out_of_lend_param = 
 Proof. vm_compute. reflexivity. Qed.
 Example move_out_of_lend_param_goes_wrong : run 1000 move_out_of_lend_param = Wrong.
 Proof. vm_compute. reflexivity. Qed.
+
+(* ------------------- loans held in locals (slice 3) ------------------ *)
+(* These follow docs/v4-memory-safety-review.md section 3.1: each
+   rejected program is one of the holes Meiya had, written in the
+   kernel, and each one really reads or writes a dead slot. *)
+
+Fixpoint block (ss : list stmt) : stmt :=
+  match ss with [] => SSkip | [s] => s | s :: r => SSeq s (block r) end.
+
+Definition yes : expr := EBin Lt (EInt 1) (EInt 2).
+
+(* A shared loan in a local: read through it while reading the owner. *)
+Definition shared_loan_local : program :=
+  [("main", main_task (block [SLet Fixed "a" (EInt 4); SLetRef Fixed "r" (RLend "a")])
+                      (EBin Add (EDeref "r") (EVar "a")))].
+Example shared_loan_local_checks : check_program shared_loan_local = true.
+Proof. vm_compute. reflexivity. Qed.
+Example shared_loan_local_runs : exists H, run 100 shared_loan_local = Ok (H, VInt 8).
+Proof. eexists. vm_compute. reflexivity. Qed.
+
+(* A lend mut in a local: write through it, end it, read the owner. *)
+Definition mut_loan_local : program :=
+  [("main", main_task (block [SLet Mut "a" (EInt 1); SLetRef Fixed "m" (RLendMut "a");
+                              SStore "m" (EInt 5); SEnd "m"])
+                      (EVar "a"))].
+Example mut_loan_local_checks : check_program mut_loan_local = true.
+Proof. vm_compute. reflexivity. Qed.
+Example mut_loan_local_runs : exists H, run 100 mut_loan_local = Ok (H, VInt 5).
+Proof. eexists. vm_compute. reflexivity. Qed.
+
+(* Lending a loan local to a task lends what it points at. *)
+Definition wlen : task := mkTask [mkParam Lend "w" TWord] SSkip (ELen "w") TInt.
+Definition lend_through_loan : program :=
+  [("wlen", wlen); ("poke", poke);
+   ("main", main_task (block [SLet Fixed "w" (EWord "hey"); SLetRef Fixed "r" (RLend "w");
+                              SLet Mut "a" (EInt 4); SLetRef Fixed "m" (RLendMut "a");
+                              SExpr (call "poke" (ALendMut "m" ANil)); SEnd "m"])
+                      (EBin Add (EBin Add (ELen "r") (call "wlen" (ALend "r" ANil)))
+                                (EVar "a")))].
+Example lend_through_loan_checks : check_program lend_through_loan = true.
+Proof. vm_compute. reflexivity. Qed.
+Example lend_through_loan_runs : exists H, run 100 lend_through_loan = Ok (H, VInt 11).
+Proof. eexists. vm_compute. reflexivity. Qed.
+
+(* Rebinding a loan in one arm to another outer pilot is fine: after the
+   if it may borrow either. *)
+Definition rebind_in_arm : program :=
+  [("main", main_task (block [SLet Mut "a" (EInt 1); SLet Mut "b" (EInt 2);
+                              SLetRef Mut "m" (RLendMut "a");
+                              SIf yes (SSetRef "m" (RLendMut "b")) SSkip;
+                              SStore "m" (EInt 9); SEnd "m"])
+                      (EBin Add (EVar "a") (EVar "b")))].
+Example rebind_in_arm_checks : check_program rebind_in_arm = true.
+Proof. vm_compute. reflexivity. Qed.
+Example rebind_in_arm_runs : exists H, run 100 rebind_in_arm = Ok (H, VInt 10).
+Proof. eexists. vm_compute. reflexivity. Qed.
+
+(* Review #324: a lend mut rebound to a pilot declared in an arm outlives
+   the arm. The join kills the loan, so the write after it is refused. *)
+Definition loan_outlives_arm : program :=
+  [("main", main_task (block [SLet Mut "a" (EInt 1); SLetRef Mut "m" (RLendMut "a");
+                              SIf yes (SSeq (SLet Mut "b" (EInt 2)) (SSetRef "m" (RLendMut "b")))
+                                      SSkip;
+                              SStore "m" (EInt 3)])
+                      (EInt 0))].
+Example loan_outlives_arm_refused : check_program loan_outlives_arm = false.
+Proof. vm_compute. reflexivity. Qed.
+Example loan_outlives_arm_goes_wrong : run 1000 loan_outlives_arm = Wrong.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Review, loop rewrite: a loop pass points a loan at a pilot the pass
+   declares. The loop invariant may not borrow it, so the loan is dead
+   after the loop. *)
+Definition loan_into_loop_local : program :=
+  [("main", main_task (block [SLet Mut "a" (EInt 1); SLet Mut "i" (EInt 0);
+                              SLetRef Mut "m" (RLendMut "a");
+                              SWhile (EBin Lt (EVar "i") (EInt 1))
+                                (block [SLet Mut "b" (EInt 2); SSetRef "m" (RLendMut "b");
+                                        SAssign "i" (EBin Add (EVar "i") (EInt 1))]);
+                              SStore "m" (EInt 3)])
+                      (EInt 0))].
+Example loan_into_loop_local_refused : check_program loan_into_loop_local = false.
+Proof. vm_compute. reflexivity. Qed.
+Example loan_into_loop_local_goes_wrong : run 1000 loan_into_loop_local = Wrong.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Review, shadowed names: `pilot w` again used to hide the loan on the
+   first w. The translator renames the second w (here w_1), so moving
+   the first w under its live loan is refused. *)
+Definition move_under_loan : program :=
+  [("eat", eat);
+   ("main", main_task (block [SLet Mut "w" (EWord "hi"); SLetRef Fixed "r" (RLend "w");
+                              SLet Mut "w_1" (EWord "shadow");
+                              SExpr (call "eat" (AVal (EVar "w") ANil))])
+                      (ELen "r"))].
+Example move_under_loan_refused : check_program move_under_loan = false.
+Proof. vm_compute. reflexivity. Qed.
+Example move_under_loan_goes_wrong : run 1000 move_under_loan = Wrong.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Review: writing through a lend mut local after it was moved on. *)
+Definition store_through_moved_loan : program :=
+  [("main", main_task (block [SLet Mut "a" (EInt 1); SLetRef Fixed "m" (RLendMut "a");
+                              SLetRef Fixed "m2" (RVar "m"); SStore "m" (EInt 3)])
+                      (EInt 0))].
+Example store_through_moved_loan_refused : check_program store_through_moved_loan = false.
+Proof. vm_compute. reflexivity. Qed.
+Example store_through_moved_loan_goes_wrong : run 1000 store_through_moved_loan = Wrong.
+Proof. vm_compute. reflexivity. Qed.

@@ -1,0 +1,40 @@
+-- Storing a handle through a guard releases the old one; clones keep theirs.
+-- bible: 4.4
+-- expect: run
+-- stdout: 1
+-- stdout: 8
+-- stdout: 9
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task swap(lend s: Shared<Fleet>) -> void {
+    check result s.borrow_mut() {
+        ok(g) -> {
+            pilot old = g.flag.clone()
+            g.flag = ship(8)
+            say take(old)
+            say hp_of(lend g.flag)
+            check result g.flag.borrow_mut() {
+                ok(h) -> h.hp = 9
+                err(e) -> say "busy"
+            }
+        }
+        err(e) -> say "busy"
+    }
+}
+task main() -> int {
+    pilot s = Shared::new(fleet(1))
+    swap(lend s)
+    pilot v = s.borrow()
+    say hp_of(lend v.flag)
+    give back 0
+}

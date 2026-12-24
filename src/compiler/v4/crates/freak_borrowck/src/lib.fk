@@ -1027,8 +1027,9 @@ task v4_borrowck_rvalue_transfer_kind(mir_id: int, body_id: int, rvalue_id: int)
             give back v4_borrowck_path_copy
         }
         -- Meiya does not track module globals: a read of a global's field
-        -- or slot copies it (codegen clones the words), so nothing moves.
-        if kind == v4_mir_rvalue_use_place and v4_mir_place_is_in_global(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) {
+        -- or slot copies it (codegen clones the words), so nothing moves. So
+        -- does a read of a maybe or result in a Shared box.
+        if kind == v4_mir_rvalue_use_place and (v4_mir_place_is_in_global(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) or v4_mir_place_is_boxed_carrier(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))) {
             give back v4_borrowck_path_copy
         }
         give back v4_borrowck_path_move
@@ -1951,6 +1952,11 @@ task v4_borrowck_path_overlap_root(path_text: word) -> word {
     give back v4_slice(canonical, 0, v4_borrowck_path_projection_end(canonical, 0))
 }
 
+task v4_borrowck_payload_owner(canon: word) -> word {
+    if canon.ends_with(".*") { give back v4_slice(canon, 0, canon.length() - 2) }
+    give back canon
+}
+
 task v4_borrowck_paths_overlap(left: word, right: word) -> bool {
     pilot left_canon = v4_borrowck_path_canon(left)
     pilot right_canon = v4_borrowck_path_canon(right)
@@ -1966,6 +1972,9 @@ task v4_borrowck_paths_overlap(left: word, right: word) -> bool {
     if v4_borrowck_path_prefix_conflicts(right_canon, left_canon) {
         give back true
     }
+    -- A payload path (`v.*`) is all of what v stands for, so it overlaps every
+    -- projection of v.
+    if left_canon.ends_with(".*") or right_canon.ends_with(".*") { give back v4_borrowck_payload_owner(left_canon) == v4_borrowck_payload_owner(right_canon) or v4_borrowck_path_prefix_conflicts(v4_borrowck_payload_owner(left_canon), right_canon) or v4_borrowck_path_prefix_conflicts(v4_borrowck_payload_owner(right_canon), left_canon) }
     give back v4_borrowck_projection_paths_may_alias(left_canon, right_canon)
 }
 
@@ -2233,7 +2242,9 @@ task v4_borrowck_call_return_lend_leaf_count(mir_id: int, body_id: int, rvalue_i
 -- A resolved FREAK method call (a receiver call has no ordinary signature
 -- proof) whose call type is its declared return type and is plain data holds
 -- no loan, whatever the callee borrowed: `p.peek()` returning int ends the
--- receiver loan. Unresolved, foreign, builtin and retyped calls stay opaque.
+-- receiver loan. So does an owned word, which is a value of its own. A
+-- sealed dyn call answers with its doctrine method's declared result.
+-- Unresolved, foreign, builtin and retyped calls stay opaque.
 task v4_borrowck_receiver_call_holds_no_loan(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_call or v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id) < 0 { give back false }
     if v4_mir_rvalue_abi(mir_id, body_id, rvalue_id) != "" or v4_mir_rvalue_builtin_method(mir_id, body_id, rvalue_id) != "" { give back false }
@@ -2245,13 +2256,20 @@ task v4_borrowck_receiver_call_holds_no_loan(mir_id: int, body_id: int, rvalue_i
     pilot owner = v4_mir_rvalue_ty(mir_id, body_id, receiver)
     if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
     pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
+    pilot call_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot slot = v4_mir_dyn_call_slot(mir_id, body_id, rvalue_id)
+    if v4_ty_is_dyn_type(owner) and slot >= 0 {
+        pilot doctrine_sig = v4_ty_doctrine_signature_id_for_name(ty_id, v4_ty_dyn_doctrine_base_name(owner))
+        if doctrine_sig < 0 or slot >= v4_ty_doctrine_method_count(ty_id, doctrine_sig) { give back false }
+        if v4_ty_canonical_type(ty_id, v4_ty_doctrine_method_return_type(ty_id, doctrine_sig, slot)) != v4_ty_canonical_type(ty_id, call_ty) { give back false }
+        give back v4_borrowck_type_holds_no_loan(mir_id, call_ty, true)
+    }
     if owner == "" or not op.starts_with(owner + ".") { give back false }
     pilot callee = v4_mir_lookup_body_name(mir_id, owner + "::" + v4_slice(op, owner.length() + 1, op.length()))
     if callee < 0 or v4_mir_body_impl_method_index(mir_id, callee, 0) < 0 or v4_mir_body_callable_param_name(mir_id, callee, 0) != "self" { give back false }
-    pilot ty_id = v4_mir_ty_id(mir_id)
-    pilot call_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     if v4_ty_canonical_type(ty_id, v4_mir_body_callable_return_type(mir_id, callee)) != v4_ty_canonical_type(ty_id, call_ty) { give back false }
-    give back v4_borrowck_type_holds_no_loan(mir_id, call_ty, false)
+    give back v4_borrowck_type_holds_no_loan(mir_id, call_ty, true)
 }
 
 -- Plain data: scalars, and tuples, fixed arrays and concrete shapes and
@@ -2711,7 +2729,7 @@ task v4_borrowck_index_target_conflict_kind(mir_id: int, body_id: int, stmt_id: 
         if place_kind == v4_mir_place_index and base >= 0 and base < place_count {
             pilot base_ty = v4_mir_place_ty(mir_id, body_id, base)
             if v4_ty_is_lend_type(base_ty) { base_ty = v4_ty_lend_target_type(base_ty) }
-            if v4_borrowck_type_is_heap_collection(mir_id, base_ty) {
+            if v4_mir_type_is_heap_collection(mir_id, base_ty) {
                 pilot collection = "list"
                 if v4_mir_hash_collection_kind(mir_id, base_ty) != "" { collection = "map" }
                 pilot base_text = v4_borrowck_place_text(mir_id, body_id, base)
@@ -3360,7 +3378,7 @@ task v4_borrowck_fill_holder_lend_provenance(mir_id: int, body_id: int, use_stmt
     pilot aggregate_holder = not v4_ty_is_lend_type(holder_ty) and v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), holder_ty)
     pilot queried_holder = holder_canon + suffix
     pilot use_block = v4_mir_stmt_block(mir_id, body_id, use_stmt)
-    if holder_canon == "" {
+    if holder_canon == "" or v4_borrowck_path_takes_closure_loan(mir_id, body_id, holder_canon) {
         v4_borrowck_provenance_mark_opaque(provenance_id)
         give back
     }
@@ -4260,7 +4278,7 @@ task v4_borrowck_report_dyn_lend_erasure(borrow_id: int, result_id: int, mir_id:
     -- An owned erasure is a DynBox: judge the concrete operand going into
     -- the box, so a lend-bearing value cannot hide behind the box's type.
     pilot rvalue_id = erased_rvalue
-    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_unary and v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_dyn_box {
+    if v4_mir_rvalue_erases_to_owned_dyn(mir_id, body_id, rvalue_id) {
         rvalue_id = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
         if rvalue_id < 0 { give back 0 }
     }
@@ -4798,6 +4816,42 @@ task v4_borrowck_one_shot_reaches_itself_unrepaired(borrow_id: int, result_id: i
     give back found
 }
 
+-- Whether a path indexes with something other than an integer literal.
+task v4_borrowck_path_has_moving_index(text: word) -> bool {
+    pilot rest: word = text
+    pilot open = v4_index_of_from(rest, "[", 0)
+    repeat until open < 0 {
+        rest = v4_slice(rest, open + 1, rest.length())
+        pilot close = v4_index_of_from(rest, "]", 0)
+        if close < 1 { give back true }
+        pilot index: word = v4_slice(rest, 0, close)
+        if word_from_int(word_to_int(index)) != index { give back true }
+        rest = v4_slice(rest, close + 1, rest.length())
+        open = v4_index_of_from(rest, "[", 0)
+    }
+    give back false
+}
+
+-- Whether an owned value moved inside a loop is moved again by the next pass:
+-- the move statement reaches itself with no store in between. A whole word,
+-- list, map or set local has the binding walk's own diagnostic, and a closure
+-- the OneShot rule. An element whose index is computed is another element each
+-- pass; taking the same one twice finds an empty slot, which panics.
+task v4_borrowck_owned_move_repeats(borrow_id: int, result_id: int, mir_id: int, body_id: int, move_stmt: int, move_block: int, move_text: word) -> bool {
+    if move_stmt < 0 or move_block < 0 or not v4_borrowck_block_can_cycle(mir_id, body_id, move_block) { give back false }
+    pilot local = v4_borrowck_visible_local(mir_id, body_id, move_text, v4_span_start(v4_mir_stmt_span(mir_id, body_id, move_stmt)))
+    if local >= 0 {
+        pilot local_ty = v4_mir_local_ty(mir_id, body_id, local)
+        if v4_ty_is_closure_type(local_ty) or v4_mir_type_is_heap_collection(mir_id, local_ty) or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), local_ty) { give back false }
+    }
+    if v4_borrowck_path_has_moving_index(v4_borrowck_path_canon(move_text)) { give back false }
+    if v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block) { give back false }
+    -- Most loop bodies bind the value in the move's own block.
+    if v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, move_block, 0 - 1, move_text, move_stmt, move_block, false) == 1 { give back false }
+    if not v4_borrowck_one_stmt_move_is_owned(mir_id, body_id, move_stmt, move_text) { give back false }
+    give back v4_borrowck_one_shot_reaches_itself_unrepaired(borrow_id, result_id, mir_id, body_id, move_stmt, move_block, move_text)
+}
+
 -- Queues the unseen successors of block_id; true when a target is out of range.
 task v4_borrowck_queue_successors(mir_id: int, body_id: int, block_id: int, queue: int, seen: int) -> bool {
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
@@ -5069,7 +5123,8 @@ task v4_borrowck_move_repaired_before_use(borrow_id: int, result_id: int, mir_id
         give back false
     }
     pilot repaired: bool = false
-    if v4_borrowck_word_path_local(mir_id, body_id, move_text) >= 0 { repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block) }
+    -- The store of `x = f(x)` runs after the call took x, so it fills x again.
+    repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block)
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
     pilot open_memo = array_new()
     pilot repaired_memo = array_new()
@@ -5249,7 +5304,8 @@ task v4_borrowck_move_repaired_before_use_summary(borrow_id: int, result_id: int
     }
     v4_borrowck_repair_summary_answers += 1
     pilot repaired: bool = false
-    if v4_borrowck_word_path_local(mir_id, body_id, move_text) >= 0 { repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block) }
+    -- The store of `x = f(x)` runs after the call took x, so it fills x again.
+    repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block)
     pilot tail = v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, move_block, move_stmt, move_text, use_stmt, use_block, repaired)
     if tail == 0 { give back false }
     if tail != 2 { give back true }
@@ -5385,7 +5441,7 @@ task v4_borrowck_find_local(mir_id: int, body_id: int, name: word) -> int {
 -- Sum carriers and lists. A shadowed one gets a `@word-local:<id>` path so
 -- two bindings that share a name never share a move path.
 task v4_borrowck_type_has_binding_path(mir_id: int, type_text: word) -> bool {
-    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), type_text) or v4_borrowck_type_is_heap_collection(mir_id, type_text)
+    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), type_text) or v4_mir_type_is_heap_collection(mir_id, type_text)
 }
 
 task v4_borrowck_word_local_path(mir_id: int, body_id: int, local_id: int) -> word {
@@ -5567,6 +5623,9 @@ task v4_borrowck_call_lends_source(mir_id: int, body_id: int, call_stmt: int, ca
     if call_rvalue < 0 or v4_mir_rvalue_kind(mir_id, body_id, call_rvalue) != v4_mir_rvalue_call {
         give back false
     }
+    -- A plain result (an int, a word) keeps no loan of what the call read.
+    pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, call_rvalue)
+    if v4_ty_is_known(result_ty) and not v4_ty_is_lend_type(result_ty) and not v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), result_ty) { give back false }
     pilot provenance_id = v4_borrowck_return_lend_provenance(mir_id, body_id, call_stmt, call_rvalue)
     give back v4_borrowck_provenance_overlaps_path(provenance_id, loan_text)
 }
@@ -5792,7 +5851,9 @@ task v4_borrowck_rvalue_returns_holder(mir_id: int, body_id: int, rvalue_id: int
         }
     }
     if kind == v4_mir_rvalue_call {
+        if v4_borrowck_call_is_shared_borrow_with_receiver(mir_id, body_id, rvalue_id) { give back v4_borrowck_rvalue_returns_holder(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0), holder) }
         pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+        if v4_borrowck_receiver_call_holds_no_loan(mir_id, body_id, rvalue_id) { give back false }
         if v4_ty_is_closure_type(result_ty) {
             pilot closure_arg_id = 0
             pilot closure_arg_count = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id)
@@ -5925,6 +5986,11 @@ task v4_borrowck_projection_array_has_whole(projections: int) -> bool {
 }
 
 task v4_borrowck_collect_call_holder_projections(mir_id: int, body_id: int, rvalue_id: int, holder: word, prefix: word, projections: int) -> void {
+    -- A borrow view keeps exactly its receiver's loan.
+    if v4_borrowck_call_is_shared_borrow_with_receiver(mir_id, body_id, rvalue_id) {
+        if v4_borrowck_rvalue_returns_holder(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0), holder) { v4_borrowck_projection_array_push_unique(projections, v4_borrowck_holder_projection_whole) }
+        give back
+    }
     pilot leaf_id = 0
     pilot relation_count = 0
     pilot call_stmt = v4_borrowck_stmt_for_rvalue(mir_id, body_id, rvalue_id)
@@ -6907,10 +6973,69 @@ task v4_borrowck_aggregate_source_liveness_at_write(mir_id: int, body_id: int, r
     give back 1
 }
 
+-- The closure effect summary: a mut closure that stores a loan of one
+-- capture into another hands the source to the target from the closure's
+-- creation on, whether or not it is ever called, and wherever the closure
+-- itself goes. Every closure in the loan's statement counts.
+task v4_borrowck_closure_transfer_live(mir_id: int, body_id: int, value: int, loan_stmt: int, loan_text: word, write_stmt: int, write_block: int, depth: int) -> bool {
+    if value < 0 { give back false }
+    if depth > 32 { give back true }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+    if kind == v4_mir_rvalue_closure {
+        pilot gives = false
+        pilot capture_id = 0
+        pilot capture_count = v4_mir_closure_capture_count(mir_id, body_id, value)
+        repeat until capture_id >= capture_count or gives {
+            pilot capture = v4_mir_closure_capture(mir_id, body_id, value, capture_id)
+            gives = v4_mir_capture_gives_loan(mir_id, body_id, capture) and v4_borrowck_paths_overlap(v4_borrowck_value_text(mir_id, body_id, capture), loan_text)
+            capture_id += 1
+        }
+        if not gives { give back false }
+        capture_id = 0
+        repeat until capture_id >= capture_count {
+            pilot capture = v4_mir_closure_capture(mir_id, body_id, value, capture_id)
+            if v4_mir_capture_takes_loan(mir_id, body_id, capture) and v4_borrowck_holder_used_at_or_after_write(mir_id, body_id, v4_borrowck_value_text(mir_id, body_id, capture), loan_stmt, write_stmt, write_block) { give back true }
+            capture_id += 1
+        }
+        give back false
+    }
+    if kind == v4_mir_rvalue_call {
+        pilot arg = 0
+        repeat until arg >= v4_mir_rvalue_call_arg_count(mir_id, body_id, value) {
+            if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, value, arg), loan_stmt, loan_text, write_stmt, write_block, depth + 1) { give back true }
+            arg += 1
+        }
+    }
+    if v4_mir_rvalue_is_aggregate_kind(kind) {
+        pilot child = 0
+        repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+            if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child), loan_stmt, loan_text, write_stmt, write_block, depth + 1) { give back true }
+            child += 1
+        }
+        give back false
+    }
+    if kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_use_local { give back false }
+    if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value), loan_stmt, loan_text, write_stmt, write_block, depth + 1) { give back true }
+    give back v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, value), loan_stmt, loan_text, write_stmt, write_block, depth + 1)
+}
+
+-- True when some closure of the body stores loans into `path`'s root: what
+-- the root holds is then not only what its own bindings say.
+task v4_borrowck_path_takes_closure_loan(mir_id: int, body_id: int, path: word) -> bool {
+    pilot root = v4_borrowck_path_root(path)
+    pilot value = 0
+    repeat until value >= v4_mir_body_rvalue_count(mir_id, body_id) {
+        if v4_mir_capture_takes_loan(mir_id, body_id, value) and v4_borrowck_path_root(v4_borrowck_value_text(mir_id, body_id, value)) == root { give back true }
+        value += 1
+    }
+    give back false
+}
+
 task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stmt: int, loan_text: word, write_stmt: int, write_block: int) -> bool {
+    pilot loan_rvalue = v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt)
+    if v4_borrowck_closure_transfer_live(mir_id, body_id, loan_rvalue, loan_stmt, loan_text, write_stmt, write_block, 0) { give back true }
     pilot repeat_live = v4_borrowck_repeat_fill_loan_live_at_write(mir_id, body_id, loan_stmt, loan_text, write_stmt, write_block)
     if repeat_live >= 0 { give back repeat_live == 1 }
-    pilot loan_rvalue = v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt)
     if loan_rvalue >= 0 {
         pilot loan_kind = v4_mir_rvalue_kind(mir_id, body_id, loan_rvalue)
         pilot projections = array_new()
@@ -7001,7 +7126,15 @@ task v4_borrowck_collect_call_callee_paths(borrow_id: int, result_id: int, mir_i
             give back
         }
         if closure_contract == v4_ty_closure_mut_callable {
-            v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_path_loan_mut, v4_borrowck_value_text(mir_id, body_id, callee_rvalue), stmt_id, block_id)
+            -- Two calls in one statement (`step() + step()`) run one after
+            -- the other: each loan ends with its call, so one path is kept.
+            pilot callee_text = v4_borrowck_value_text(mir_id, body_id, callee_rvalue)
+            pilot seen = v4_borrowck_result_path_count(borrow_id, result_id) - 1
+            repeat until seen < 0 or v4_borrowck_path_stmt(borrow_id, result_id, seen) != stmt_id {
+                if v4_borrowck_path_kind(borrow_id, result_id, seen) == v4_borrowck_path_loan_mut and v4_borrowck_path_text(borrow_id, result_id, seen) == callee_text { give back }
+                seen -= 1
+            }
+            v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_path_loan_mut, callee_text, stmt_id, block_id)
             give back
         }
     }
@@ -7071,7 +7204,11 @@ task v4_borrowck_collect_transfer_paths(borrow_id: int, result_id: int, mir_id: 
         }
     } else if rvalue_kind == v4_mir_rvalue_call {
         pilot callee = v4_borrowck_call_callee_rvalue(mir_id, body_id, rvalue_id)
-        if callee >= 0 { v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, callee) } else {
+        -- Calling a `mut` closure for its result lends the closure mutably;
+        -- only a OneShot call moves it.
+        pilot mut_callee: bool = callee >= 0 and v4_ty_is_closure_type(v4_mir_rvalue_ty(mir_id, body_id, callee))
+        if mut_callee { mut_callee = v4_ty_closure_doctrine(v4_mir_rvalue_ty(mir_id, body_id, callee)) == v4_ty_closure_mut_callable }
+        if mut_callee { v4_borrowck_collect_call_callee_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, callee) } else if callee >= 0 { v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, callee) } else {
             if v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) == 0 {
                 v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))
                 v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id))
@@ -8448,6 +8585,7 @@ task v4_borrowck_collect_scope_exits(mir_id: int, body_id: int, loan_stmt: int, 
 task v4_borrowck_loan_live_at_scope_exit(mir_id: int, body_id: int, loan_stmt: int, loan_text: word, scope: word, exit_stmt: int) -> bool {
     pilot exit_block = v4_mir_stmt_block(mir_id, body_id, exit_stmt)
     pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
+    if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt), loan_stmt, loan_text, exit_stmt, exit_block, 0) { give back true }
     if holder == "" or holder == "@temporary" { give back false }
     pilot holder_local = v4_borrowck_visible_local(mir_id, body_id, v4_borrowck_path_root(holder), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
     if holder_local >= 0 and v4_mir_scope_contains(scope, v4_mir_local_scope_span(mir_id, body_id, holder_local)) {
@@ -8476,8 +8614,9 @@ task v4_borrowck_check_scope_loans(borrow_id: int, result_id: int, mir_id: int, 
         if loan_stmt >= 0 and v4_borrowck_path_is_loan_kind(v4_borrowck_path_kind(borrow_id, result_id, path_id)) {
             pilot loan_text = v4_borrowck_path_text(borrow_id, result_id, path_id)
             pilot source_local = v4_borrowck_visible_local(mir_id, body_id, v4_borrowck_path_root(loan_text), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
-            -- A loan through a lent source belongs to that source's own loan.
-            if source_local >= 0 and not v4_ty_is_lend_type(v4_mir_local_ty(mir_id, body_id, source_local)) {
+            -- A loan through a lent source belongs to that source's own loan,
+            -- but a borrow view owns its read of the box and ends with it.
+            if source_local >= 0 and (not v4_ty_is_lend_type(v4_mir_local_ty(mir_id, body_id, source_local)) or v4_mir_local_is_shared_view(mir_id, body_id, source_local)) {
                 pilot scope: word = v4_mir_local_scope_span(mir_id, body_id, source_local)
                 if v4_borrowck_scope_has_outer_holder(scopes, scope) {
                     pilot exits = array_new()
@@ -8574,6 +8713,12 @@ task v4_borrowck_check_partial_moves(borrow_id: int, result_id: int, mir_id: int
             v4_borrowck_repair_binding_mir = mir_id
             v4_borrowck_repair_binding_body = body_id
             pilot use_idx = v4_borrowck_root_chain_first(chain, path_count, move_idx)
+            if v4_borrowck_owned_move_repeats(borrow_id, result_id, mir_id, body_id, move_stmt, move_block, move_text) {
+                v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, v4_borrowck_use_diag_span(mir_id, body_id, move_stmt), "Meiya refuses a move that a loop repeats", v4_borrowck_path_canon(move_text) + " is moved at statement " + word_from_int(move_stmt) + "; the next pass of the loop would move it again before it is filled. Clone it, lend it, or store a new value in the loop"))
+                v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
+                conflicts += 1
+                use_idx = path_count
+            }
             repeat until use_idx >= path_count or use_idx < 0 {
                 -- A OneShot call in a loop is its own next use through the
                 -- backedge, unless the loop binds the closure afresh.
@@ -9358,91 +9503,9 @@ task v4_borrowck_snapshot_restore(payload: word) -> word {
 -- Native owned-word plans use MIR binding IDs, never ambiguous display names.
 pilot v4_borrowck_word_plan_resource_failed: bool = false
 
--- Owned native storage for move plans: words, the Sum carriers, and shapes,
--- tuples and fixed arrays that hold a word at any depth. Such an aggregate
--- local moves as one value; a field read of it is never counted as a move
--- of the local (native lowering refuses those partial moves by name).
-task v4_borrowck_type_is_owned_storage(mir_id: int, type_text: word) -> bool {
-    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), type_text) or v4_borrowck_type_is_heap_collection(mir_id, type_text) or v4_borrowck_type_is_shared_handle(mir_id, type_text) or v4_borrowck_type_is_owned_dyn(type_text) or v4_borrowck_aggregate_holds_word(mir_id, type_text, 0)
-}
+-- Ownership is a fact of the type; Runtime MIR keeps it for every reader.
+task v4_borrowck_type_is_owned_storage(mir_id: int, type_text: word) -> bool { give back v4_mir_type_is_owned_storage(mir_id, type_text) }
 
--- An owned `dyn D` owns its erased box (tier 3, owned dyn row): its drop
--- runs the vtable's drop entry and frees the box. A loan of one does not.
-task v4_borrowck_type_is_owned_dyn(type_text: word) -> bool {
-    give back type_text != "" and type_text != v4_ty_unknown and v4_ty_is_dyn_type(type_text)
-}
-
--- A prelude Shared<T>, Weak<T> or SharedMut<T> handle owns one reference to
--- its shared box (tier 3), so it has a drop of its own.
-task v4_borrowck_type_is_shared_handle(mir_id: int, type_text: word) -> bool {
-    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    give back v4_mir_nominal_builtin_shared_base(mir_id, type_text) != ""
-}
-
--- A List<T> owns its element buffer (tier 3), so it has a drop of its own.
--- Map<K, V> and Set<T> own their entry buffer and hash index the same way
--- (tier 3), so every list ownership rule applies to them unchanged.
-task v4_borrowck_type_is_heap_collection(mir_id: int, type_text: word) -> bool {
-    give back v4_borrowck_type_is_list(mir_id, type_text) or v4_mir_hash_collection_kind(mir_id, type_text) != ""
-}
-
-task v4_borrowck_type_is_list(mir_id: int, type_text: word) -> bool {
-    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    give back v4_ty_list_element_type(v4_ty_canonical_type(v4_mir_ty_id(mir_id), type_text)) != v4_ty_unknown
-}
-
-task v4_borrowck_aggregate_holds_word(mir_id: int, type_text: word, depth: int) -> bool {
-    pilot ty_id = v4_mir_ty_id(mir_id)
-    if depth > 32 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    if v4_ty_canonical_type(ty_id, type_text) == v4_ty_word { give back depth > 0 }
-    if depth > 0 and (v4_borrowck_type_is_heap_collection(mir_id, type_text) or v4_borrowck_type_is_owned_dyn(type_text)) { give back true }
-    if v4_ty_is_fixed_array_type(type_text) { give back v4_borrowck_aggregate_holds_word(mir_id, v4_ty_fixed_array_element_type(type_text), depth + 1) }
-    if v4_ty_is_tuple_type(type_text) {
-        pilot slot = 0
-        repeat until slot >= v4_ty_tuple_slot_count(type_text) {
-            if v4_borrowck_aggregate_holds_word(mir_id, v4_ty_tuple_slot_type(type_text, slot), depth + 1) { give back true }
-            slot += 1
-        }
-        give back false
-    }
-    pilot sig = v4_mir_shape_signature(mir_id, type_text)
-    if sig < 0 { give back v4_borrowck_route_holds_word(mir_id, type_text, depth) }
-    pilot field = 0
-    repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
-        if v4_borrowck_aggregate_holds_word(mir_id, v4_mir_shape_field_type(mir_id, type_text, field), depth + 1) { give back true }
-        field += 1
-    }
-    give back false
-}
-
--- A concrete route owns words when some case's payload does.
-task v4_borrowck_route_holds_word(mir_id: int, type_text: word, depth: int) -> bool {
-    pilot ty_id = v4_mir_ty_id(mir_id)
-    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
-    pilot sig = v4_ty_route_signature_id_for_name(ty_id, canonical)
-    if sig < 0 { give back false }
-    pilot route_name = v4_ty_signature_name(ty_id, sig)
-    -- A concrete generic route instance (Opt<word>) owns what its
-    -- substituted payload fields own; TY applies the arguments by name.
-    if v4_ty_signature_generic_count(ty_id, sig) > 0 {
-        if not v4_mir_generic_aggregate_instance_is_native(ty_id, sig, canonical) { give back false }
-        route_name = canonical
-    } else if v4_ty_is_generic_instance_type(canonical) { give back false }
-    pilot case_id = 0
-    repeat until case_id >= v4_ty_route_case_count(ty_id, sig) {
-        pilot case_name = v4_ty_route_case_name(ty_id, sig, case_id)
-        if v4_ty_route_case_has_payload(ty_id, route_name, case_name) {
-            pilot field = 0
-            repeat until field >= v4_ty_route_case_field_count(ty_id, route_name, case_name) {
-                pilot field_ty = v4_ty_route_case_field_type(ty_id, route_name, case_name, field)
-                if v4_ty_canonical_type(ty_id, field_ty) == v4_ty_word or v4_borrowck_aggregate_holds_word(mir_id, field_ty, depth + 1) { give back true }
-                field += 1
-            }
-        }
-        case_id += 1
-    }
-    give back false
-}
 task v4_borrowck_place_word_local_move_count_depth(mir_id: int, body_id: int, place: int, local_id: int, borrowed: bool, depth: int) -> int {
     v4_borrowck_word_plan_visit_budget -= 1
     if depth > 256 or v4_borrowck_word_plan_visit_budget < 0 or place < 0 or place >= v4_mir_body_place_count(mir_id, body_id) {
@@ -9520,6 +9583,7 @@ task v4_borrowck_rvalue_word_local_move_count_depth(mir_id: int, body_id: int, v
         pilot count = 0
         pilot child_id = 0
         repeat until child_id >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+            if kind == v4_mir_rvalue_closure and v4_mir_closure_capture_moved_local(mir_id, body_id, value, child_id) == local_id and local_id >= 0 { count += 1 }
             pilot child_moves = v4_borrowck_rvalue_word_local_move_count_depth(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child_id), local_id, false, depth + 1)
             if child_moves < 0 { give back child_moves }
             count += child_moves
@@ -9644,6 +9708,10 @@ task v4_borrowck_mention_rvalue(mir_id: int, body_id: int, value: int, depth: in
     if v4_mir_rvalue_is_aggregate_kind(kind) {
         pilot child = 0
         repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) or v4_borrowck_mention_failed {
+            if kind == v4_mir_rvalue_closure {
+                pilot captured = v4_mir_closure_capture_local(mir_id, body_id, value, child)
+                if captured >= 0 { out = out + word_from_int(captured) + "," }
+            }
             out = out + v4_borrowck_mention_rvalue(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child), depth + 1)
             child += 1
         }
@@ -10086,7 +10154,7 @@ task v4_borrowck_check_word_binding_uses(borrow_id: int, result_id: int, mir_id:
     repeat until local_id >= v4_mir_body_local_count(mir_id, body_id) {
         -- A List<T> owns its buffer like a word owns its bytes, so the same
         -- ordered walk refuses a second transfer (consume(xs, xs)).
-        pilot list_local: bool = v4_borrowck_type_is_heap_collection(mir_id, v4_mir_local_ty(mir_id, body_id, local_id))
+        pilot list_local: bool = v4_mir_type_is_heap_collection(mir_id, v4_mir_local_ty(mir_id, body_id, local_id))
         if list_local or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id)) {
             v4_borrowck_word_plan_resource_failed = false
             pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, false, true)
@@ -10321,6 +10389,10 @@ task v4_borrowck_drop_plan_walk(mir_id: int, body_id: int, stmt_id: int, value: 
     if v4_mir_rvalue_is_aggregate_kind(kind) {
         pilot child_id = 0
         repeat until child_id >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+            if kind == v4_mir_rvalue_closure {
+                pilot captured = v4_mir_closure_capture_moved_local(mir_id, body_id, value, child_id)
+                if v4_borrowck_drop_plan_slot_of(captured) >= 0 and not v4_borrowck_drop_plan_record(mir_id, body_id, stmt_id, v4_mir_closure_capture(mir_id, body_id, value, child_id), captured, conditional, false) { give back false }
+            }
             if not v4_borrowck_drop_plan_walk(mir_id, body_id, stmt_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child_id), false, conditional, depth + 1) { give back false }
             child_id += 1
         }
@@ -10677,7 +10749,7 @@ task v4_borrowck_drop_plan_discard_owned(mir_id: int, body_id: int, stmt_id: int
         pilot local = v4_mir_rvalue_local_id(mir_id, body_id, root)
         give back local >= 0 and local < v4_mir_body_local_count(mir_id, body_id) and v4_mir_local_mode(mir_id, body_id, local) == v4_ty_param_mode_value
     }
-    if v4_borrowck_type_is_shared_handle(mir_id, value_ty) { give back v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, root) }
+    if v4_mir_type_is_shared_handle(mir_id, value_ty) { give back v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, root) }
     if v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), value_ty) { give back v4_mir_runtime_rvalue_is_fresh_value(mir_id, body_id, root) }
     give back v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id, body_id, root)
 }
@@ -10753,11 +10825,12 @@ task v4_borrowck_drop_plan_body(mir_id: int, body_id: int) -> bool {
     if not v4_borrowck_drop_plan_fill(count * 2, "-1") { give back false }
     v4_borrowck_drop_plan_cells_at = array_len(v4_borrowck_drop_plan_fixed)
     if not v4_borrowck_drop_plan_fill(8, "0") { give back false }
-    -- Parameters arrive initialized; every other local starts empty (2).
+    -- Parameters and value captures arrive initialized; every other local
+    -- starts empty (2).
     v4_borrowck_drop_plan_pool_len = 0
     pilot slot = 0
     repeat until slot >= count {
-        if v4_borrowck_drop_plan_at(v4_borrowck_drop_plan_slot_cell(slot, 0)) < v4_mir_body_callable_param_count(mir_id, body_id) {
+        if v4_mir_body_local_arrives_live(mir_id, body_id, v4_borrowck_drop_plan_at(v4_borrowck_drop_plan_slot_cell(slot, 0))) {
             if not v4_borrowck_drop_plan_put(v4_borrowck_drop_plan_entry, v4_borrowck_drop_plan_pool_len, word_from_int(slot)) or not v4_borrowck_drop_plan_put(v4_borrowck_drop_plan_entry, v4_borrowck_drop_plan_pool_len + 1, "1") { give back false }
             v4_borrowck_drop_plan_pool_len = v4_borrowck_drop_plan_pool_len + 2
         }

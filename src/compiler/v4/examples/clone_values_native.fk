@@ -1,0 +1,89 @@
+-- `.clone()` on lists, tuples, fixed arrays, maybe and result, and tasks that
+-- lend a maybe or result (bible 4.1, 5.1). A clone is a fresh owner: words are
+-- copied, lists get their own buffer, a Shared handle counts one more.
+use std::mem::Shared
+shape Bay {
+    name: maybe<word>,
+    slot: maybe<int>,
+    crew: List<word>,
+    rank: (word, int),
+    log: result<List<int>, word>,
+    spare: maybe<Shared<List<int>>>
+}
+fixed pilot CALLS: [word; 2] = ["alpha", "bravo"]
+
+task inspect(lend bay: Bay) -> int {
+    check bay.name.clone() {
+        got n -> say n
+        nobody -> say "-"
+    }
+    pilot mut crew = bay.crew.clone()
+    crew.push("new")
+    say crew.length() * 10 + bay.crew.length()
+    pilot rank = bay.rank.clone()
+    say rank.0
+    check result bay.log.clone() {
+        ok(xs) -> say xs.length()
+        err(e) -> say e
+    }
+    check bay.spare.clone() {
+        got handle -> {
+            pilot view = handle.borrow()
+            say view.length()
+        }
+        nobody -> say "-"
+    }
+    give back bay.slot.clone() or else 7
+}
+
+task twice<T>(lend xs: List<T>) -> List<T> { give back xs.clone() }
+task pick<T>(lend m: maybe<T>) -> maybe<T> { give back m.clone() }
+
+task value(lend m: maybe<int>) -> int { give back m.clone() or else 0 }
+task both(lend m: maybe<int>, lend bay: Bay) -> int { give back value(lend m) + value(lend bay.slot) }
+task bump(lend mut m: maybe<int>, by: int) -> void { m = some(value(lend m) + by) }
+task rename(lend mut m: maybe<word>, name: word) -> void { m = some(name) }
+task report(lend r: result<List<int>, word>) -> word {
+    check result r.clone() {
+        ok(xs) -> give back "ok " + word_from_int(xs.length())
+        err(e) -> give back e
+    }
+}
+impl Bay {
+    task peek(lend self) -> int { give back value(lend self.slot) }
+    task raise(lend mut self) -> void { bump(lend mut self.slot, 5) }
+}
+
+task main() {
+    pilot mut bay = Bay {
+        name: some("ha" + "ngar"), slot: some(3), crew: ["Mei" + "ya"], rank: ("cap" + "tain", 2),
+        log: ok([1, 2, 3]), spare: some(Shared::new([4, 5]))
+    }
+    say inspect(lend bay)
+    say both(lend bay.slot, lend bay)
+    bay.raise()
+    bay.raise()
+    say bay.peek()
+    rename(lend mut bay.name, "do" + "ck")
+    say bay.name or else "?"
+    say report(lend bay.log)
+
+    pilot words = ["a" + "b", "c" + "d"]
+    pilot copy = twice(lend words)
+    say copy[1] + words[0]
+    pilot tag: maybe<word> = some("q" + "r")
+    say pick(lend tag) or else "-"
+    say tag or else "-"
+
+    pilot calls = CALLS.clone()
+    say calls[1]
+    pilot grid: [[int; 2]; 2] = [[1, 2], [3, 4]]
+    say grid.clone()[1][0]
+    pilot rows: List<List<word>> = [["x" + "y"], []]
+    pilot first = rows[0].clone()
+    say first[0] + rows[0][0]
+    pilot slots: List<maybe<int>> = [some(4), nobody]
+    say value(lend slots[0]) + value(lend slots[1])
+    for each slot in slots { say value(lend slot) }
+    words.clone()
+}

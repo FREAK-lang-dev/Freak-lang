@@ -12,6 +12,9 @@ pilot preview_runtime_sources = "@@RUNTIME_SOURCES@@"
 -- Packaged runtime objects, one per source, compiled by bootstrap-v4 for the
 -- host target at -O2 (src/cli/bootstrap.fk, CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT).
 pilot preview_runtime_objects = "@@RUNTIME_OBJECTS@@"
+-- Bounded read-only private-engine metadata query, not an ordinary build.
+pilot PREVIEW_VERSION_REPORT_TIMEOUT_MS = 10000
+pilot PREVIEW_VERSION_REPORT_MAX_BYTES = 65536
 pilot PREVIEW_RUNTIME_OBJECT_OPT = "2"
 -- std::tls runtime (tls_source/tls_file rows of native-runtime.manifest):
 -- hashed like the inventory above, but checked, copied and linked only for a
@@ -20,6 +23,12 @@ pilot PREVIEW_RUNTIME_OBJECT_OPT = "2"
 pilot preview_runtime_tls_inventory = "@@RUNTIME_TLS_INVENTORY@@"
 pilot preview_runtime_tls_sources = "@@RUNTIME_TLS_SOURCES@@"
 pilot PREVIEW_TLS_SYMBOL = "@freak_tls_"
+-- std::ui runtime (ui_source/ui_file rows): the same, linked only into a
+-- Windows program whose module declares a freak_v4_ui_* symbol. No other
+-- target has a backend, in V3.5 or here: its linker names the symbols.
+pilot preview_runtime_ui_inventory = "@@RUNTIME_UI_INVENTORY@@"
+pilot preview_runtime_ui_sources = "@@RUNTIME_UI_SOURCES@@"
+pilot PREVIEW_UI_SYMBOL = "@freak_v4_ui_"
 pilot mut preview_error = ""
 pilot mut preview_home = ""
 pilot mut preview_directory = 0
@@ -39,9 +48,14 @@ pilot mut preview_size_sections = false
 -- exactly what they were.
 pilot mut preview_debug_lines = false
 pilot mut preview_root_mode = ""
--- Diagnostic rendering reads the user's source once, only to quote it.
+-- The Hangar package graph `freak build --v4` prepared and verified for the
+-- source's project: its lock schema 2 snapshot and the project's directory.
+-- The launcher only passes them on; "" builds without a graph.
+pilot mut preview_graph = ""
+pilot mut preview_project = ""
+-- Diagnostic rendering reads each file it quotes once: the one last quoted.
 pilot mut preview_source_text = ""
-pilot mut preview_source_loaded = false
+pilot mut preview_source_file = ""
 
 task preview_fail(message: word) -> bool {
     if preview_error == "" { preview_error = message }
@@ -230,6 +244,10 @@ task preview_module(source: word) -> word {
             if build_directory != "" { process::command_arg(command, "debugdir=" + build_directory) }
         }
     }
+    if preview_graph != "" {
+        process::command_arg(command, "graph=" + preview_graph)
+        process::command_arg(command, "project=" + preview_project)
+    }
     pilot output = preview_capture(command, "V4 frontend/codegen", 120000, 33554432)
     if preview_error != "" { give back "" }
     pilot module = preview_protocol_module(output)
@@ -247,16 +265,68 @@ task preview_module(source: word) -> word {
 
 -- ---------------------------------------------------------------------
 -- Engine diagnostics. Each record is SEVERITY|FILE@START:END|MESSAGE|HELP
--- (freak_diag over freak_span) with byte offsets into the one source file.
--- They render as V3 renders its own: a header, an arrow with
--- path:line:column, the source line, and carets under the span.
+-- (freak_diag over freak_span) with byte offsets into the build's input:
+-- the source file, or in a multi-module build the joined modules, whose
+-- ranges the engine lists as `v4-module id=N origin=O start=S end=E path=P`
+-- lines before any record. They render as V3 renders its own: a header, an
+-- arrow with path:line:column, the source line, and carets under the span.
 -- ---------------------------------------------------------------------
 task preview_source_for(source: word) -> word {
-    if not preview_source_loaded {
-        preview_source_loaded = true
+    if preview_source_file != source {
+        preview_source_file = source
+        preview_source_text = ""
         if fs::exists(source) { preview_source_text = fs::read(source) }
     }
     give back preview_source_text
+}
+
+-- The v4-module lines of an engine report, one per line. Only the lines
+-- before the module text count.
+task preview_module_rows(output: word) -> word {
+    pilot rows = word_builder::with_capacity(256)
+    pilot mut index = 0
+    repeat until index >= output.length() {
+        pilot mut line = preview_protocol_line(output, index)
+        index += line.length() + 1
+        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        if line == "@@V4-MODULE" { break }
+        if line.starts_with("v4-module id=") { word_builder::append(rows, line + "\n") }
+    }
+    give back word_builder::finish(rows)
+}
+
+-- The value of ` NAME=value` in a v4-module line; path is the last field
+-- and may hold spaces.
+task preview_module_field(row: word, name: word) -> word {
+    pilot marker = " " + name + "="
+    pilot mut index = 0
+    repeat until index + marker.length() > row.length() {
+        if row.substring(index, marker.length()) == marker {
+            pilot start = index + marker.length()
+            if name == "path" { give back row.substring(start, row.length() - start) }
+            pilot mut stop = start
+            repeat until stop >= row.length() or row.char_at(stop) == " " { stop += 1 }
+            give back row.substring(start, stop - start)
+        }
+        index += 1
+    }
+    give back ""
+}
+
+-- The v4-module line whose byte range holds OFFSET, or "" (a one-file
+-- build lists none).
+task preview_module_at(rows: word, offset: int) -> word {
+    pilot mut index = 0
+    repeat until index >= rows.length() {
+        pilot row = preview_line(rows, index)
+        index += row.length() + 1
+        pilot start = preview_module_field(row, "start")
+        pilot stop = preview_module_field(row, "end")
+        if preview_digits(start) and preview_digits(stop) {
+            if offset >= word_to_int(start) and offset <= word_to_int(stop) { give back row }
+        }
+    }
+    give back ""
 }
 
 task preview_digits(text: word) -> bool {
@@ -304,8 +374,9 @@ task preview_spaces(count: int) -> word {
     give back word_builder::finish(builder)
 }
 
--- Returns false when LINE is not a diagnostic record.
-task preview_render_record(line: word, source: word) -> bool {
+-- Returns false when LINE is not a diagnostic record. ROWS places its
+-- offsets (preview_module_rows); without a row they are in ENTRY.
+task preview_render_record(line: word, entry: word, rows: word) -> bool {
     pilot severity = preview_severity_name(preview_record_field(line, 0))
     pilot span = preview_record_field(line, 1)
     pilot message = preview_record_field(line, 2)
@@ -323,8 +394,18 @@ task preview_render_record(line: word, source: word) -> bool {
     pilot start_text = span.substring(at + 1, colon - at - 1)
     pilot end_text = span.substring(colon + 1, span.length() - colon - 1)
     if not preview_digits(start_text) or not preview_digits(end_text) { give back false }
-    pilot text = preview_source_for(source)
+    pilot mut source = entry
     pilot mut start = word_to_int(start_text)
+    pilot mut stop = word_to_int(end_text)
+    pilot row = preview_module_at(rows, start)
+    if row != "" {
+        pilot base = word_to_int(preview_module_field(row, "start"))
+        start -= base
+        stop -= base
+        -- The entry keeps the spelling the build was given.
+        if base > 0 { source = preview_module_field(row, "path") }
+    }
+    pilot text = preview_source_for(source)
     if start > text.length() { start = text.length() }
     pilot mut line_number = 1
     pilot mut line_start = 0
@@ -336,7 +417,6 @@ task preview_render_record(line: word, source: word) -> bool {
     pilot mut line_end = line_start
     repeat until line_end >= text.length() or text.char_at(line_end) == "\n" { line_end += 1 }
     if line_end > line_start and text.char_at(line_end - 1) == "\r" { line_end -= 1 }
-    pilot mut stop = word_to_int(end_text)
     if stop > line_end { stop = line_end }
     pilot mut width = stop - start
     if width < 1 { width = 1 }
@@ -371,6 +451,7 @@ task preview_render_output(output: word, source: word) -> word {
     pilot mut errors = ""
     pilot mut stage = ""
     pilot mut root_syntax = false
+    pilot rows = preview_module_rows(output)
     repeat until index >= output.length() {
         pilot mut line = preview_protocol_line(output, index)
         index += line.length() + 1
@@ -380,7 +461,7 @@ task preview_render_output(output: word, source: word) -> word {
         else if line.starts_with("v4-aborted-after=") { stage = line.substring(17, line.length() - 17) }
         else if line.starts_with("v4-native-contract-error=") { say "error: " + line.substring(25, line.length() - 25); say "" }
         else if line.starts_with("v4-source-read-error=") { say "error: cannot read source " + line.substring(21, line.length() - 21); say "" }
-        else if preview_render_record(line, source) {
+        else if preview_render_record(line, source, rows) {
             pilot message = preview_record_field(line, 2)
             if message == "root pilot needs bootstrap mode" or message == "unexpected token at top level" { root_syntax = true }
         }
@@ -430,15 +511,16 @@ task preview_write(directory: int, relative: word, text: word) -> bool {
     give back true
 }
 
--- A module needs the std::tls units when a `declare` record names a
--- freak_tls_* symbol; the marker inside a string constant does not count.
-task preview_module_needs_tls(module: word) -> bool {
-    if not module.contains(PREVIEW_TLS_SYMBOL) { give back false }
+-- A module needs the std::tls (or std::ui) units when a `declare` record
+-- names one of their symbols; the marker inside a string constant does not
+-- count.
+task preview_module_declares(module: word, symbol: word) -> bool {
+    if not module.contains(symbol) { give back false }
     pilot mut index = 0
     repeat until index >= module.length() {
         pilot line = preview_line(module, index)
         index += line.length() + 1
-        if line.starts_with("declare ") and line.contains(PREVIEW_TLS_SYMBOL) { give back true }
+        if line.starts_with("declare ") and line.contains(symbol) { give back true }
     }
     give back false
 }
@@ -452,6 +534,13 @@ task preview_copy_tls(directory: int) -> bool {
         give back preview_fail("this V4 bundle does not carry the std::tls runtime; rebuild it with freak bootstrap-v4")
     }
     give back preview_copy_inventory(directory, preview_runtime_tls_inventory)
+}
+
+task preview_copy_ui(directory: int) -> bool {
+    if preview_runtime_ui_inventory == "" or preview_runtime_ui_inventory.starts_with("@@") or preview_runtime_ui_sources == "" or preview_runtime_ui_sources.starts_with("@@") {
+        give back preview_fail("this V4 bundle does not carry the std::ui runtime; rebuild it with freak bootstrap-v4")
+    }
+    give back preview_copy_inventory(directory, preview_runtime_ui_inventory)
 }
 
 task preview_copy_inventory(directory: int, inventory: word) -> bool {
@@ -602,17 +691,18 @@ task preview_program_name() -> word {
 -- (src/compiler/v4/llvm_bridge/freak_lb_build_driver.c), which makes the
 -- module an object with the LLVM inside it and links it with LLD in process
 -- and freak's own Linux link plan. It covers the profile the packaged runtime
--- objects serve (host target, -O2, no LTO, no --size-sections, no std::tls);
+-- objects serve (host target, -O2, no LTO, no --size-sections, no std::tls or
+-- std::ui);
 -- any other build with it set is refused, so a test never passes through
 -- Clang by accident.
 task preview_build_driver() -> word {
     give back process::env("FREAK_V4_BUILD_DRIVER")
 }
 
-task preview_build_in_process(stage_root: word, tls: bool, driver: word) -> bool {
+task preview_build_in_process(stage_root: word, tls: bool, ui: bool, driver: word) -> bool {
     if not preview_absolute(driver) { give back preview_fail("FREAK_V4_BUILD_DRIVER must be an absolute path") }
-    if preview_selected_target != preview_target or preview_opt != PREVIEW_RUNTIME_OBJECT_OPT or preview_lto != "off" or preview_size_sections or tls or preview_runtime_objects == "" or preview_runtime_objects.starts_with("@@") {
-        give back preview_fail("FREAK_V4_BUILD_DRIVER builds only the packaged-objects profile (host target, --opt=" + PREVIEW_RUNTIME_OBJECT_OPT + ", no LTO, no --size-sections, no std::tls)")
+    if preview_selected_target != preview_target or preview_opt != PREVIEW_RUNTIME_OBJECT_OPT or preview_lto != "off" or preview_size_sections or tls or ui or preview_runtime_objects == "" or preview_runtime_objects.starts_with("@@") {
+        give back preview_fail("FREAK_V4_BUILD_DRIVER builds only the packaged-objects profile (host target, --opt=" + PREVIEW_RUNTIME_OBJECT_OPT + ", no LTO, no --size-sections, no std::tls or std::ui)")
     }
     pilot command = process::command_new(driver)
     process::command_arg(command, preview_selected_target)
@@ -641,9 +731,18 @@ task preview_build_in_process(stage_root: word, tls: bool, driver: word) -> bool
     give back true
 }
 
-task preview_compile(stage_root: word, tls: bool) -> bool {
+task preview_extra_sources(command: int, stage_root: word, sources: word) -> void {
+    pilot mut index = 0
+    repeat until index >= sources.length() {
+        pilot source = preview_line(sources, index)
+        index += source.length() + 1
+        if source != "" { process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime/" + source))) }
+    }
+}
+
+task preview_compile(stage_root: word, tls: bool, ui: bool) -> bool {
     pilot build_driver = preview_build_driver()
-    if build_driver != "" { give back preview_build_in_process(stage_root, tls, build_driver) }
+    if build_driver != "" { give back preview_build_in_process(stage_root, tls, ui, build_driver) }
     pilot executable = preview_clang()
     if executable == "" { give back false }
     pilot command = process::command_new(executable)
@@ -678,17 +777,21 @@ task preview_compile(stage_root: word, tls: bool) -> bool {
         }
     }
     -- std::tls units always link from source (no packaged objects), as V3.
-    if tls {
-        index = 0
-        repeat until index >= preview_runtime_tls_sources.length() {
-            pilot source = preview_line(preview_runtime_tls_sources, index)
-            index += source.length() + 1
-            if source != "" { process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime/" + source))) }
-        }
+    if tls { preview_extra_sources(command, stage_root, preview_runtime_tls_sources) }
+    if ui { preview_extra_sources(command, stage_root, preview_runtime_ui_sources) }
+    -- Clang warns about an include path no input compiles against, and
+    -- packaged objects compile nothing.
+    if inputs == preview_runtime_sources or tls or ui {
+        process::command_arg(command, "-I")
+        process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime")))
     }
-    process::command_arg(command, "-I")
-    process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime")))
     if preview_target_windows() { process::command_arg(command, "-lws2_32") } else { process::command_arg(command, "-lm") }
+    -- The Win32 backend's libraries, as V3 (cli_link_ui).
+    if ui {
+        process::command_arg(command, "-luser32")
+        process::command_arg(command, "-lgdi32")
+        process::command_arg(command, "-lmsimg32")
+    }
     process::command_arg(command, "-o")
     pilot program_name = preview_program_name()
     process::command_arg(command, preview_clang_path(preview_join(stage_root, program_name)))
@@ -752,10 +855,12 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     pilot stage_root = fs::result_word(owned)
     pilot module = preview_module(source)
     if preview_error == "" { valid = preview_write(owned, "module.ll", module) } else { valid = false }
-    pilot tls = valid and build and preview_module_needs_tls(module)
+    pilot tls = valid and build and preview_module_declares(module, PREVIEW_TLS_SYMBOL)
+    pilot ui = valid and build and preview_target_windows() and preview_module_declares(module, PREVIEW_UI_SYMBOL)
     if valid and build { valid = preview_copy_runtime(owned) }
     if valid and tls { valid = preview_copy_tls(owned) }
-    if valid and build { valid = preview_compile(stage_root, tls) }
+    if valid and ui { valid = preview_copy_ui(owned) }
+    if valid and build { valid = preview_compile(stage_root, tls, ui) }
     pilot mut selected = "module.ll"
     if build { selected = preview_program_name() }
     if valid {
@@ -779,7 +884,8 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
 -- Trailing options after the fixed positions. Each may appear once.
 -- --opt=N is the Clang level for build; --target=TRIPLE selects the module
 -- and link target (cross links need a sysroot for it); --bootstrap-root admits V3-style
--- root pilots and root statements for this one file; -g adds line tables.
+-- root pilots and root statements for this one file; -g adds line tables;
+-- --graph=SNAPSHOT --project=DIRECTORY name the prepared package graph.
 task preview_options(command: word, first: int) -> bool {
     pilot argc = process::args_count()
     pilot mut index = first
@@ -808,26 +914,35 @@ task preview_options(command: word, first: int) -> bool {
             target_seen = true
         } else if option == "--bootstrap-root" and preview_root_mode == "" {
             preview_root_mode = "bootstrap"
+        } else if option.starts_with("--graph=") and preview_graph == "" {
+            preview_graph = option.substring(8, option.length() - 8)
+            if preview_graph == "" { give back false }
+        } else if option.starts_with("--project=") and preview_project == "" {
+            preview_project = option.substring(10, option.length() - 10)
+            if preview_project == "" { give back false }
         } else {
             give back false
         }
         index += 1
     }
-    give back true
+    -- One describes the other: a snapshot without its project places nothing.
+    give back (preview_graph == "") == (preview_project == "")
 }
 
 task preview_main() -> void {
     pilot argc = process::args_count()
     if argc < 2 or process::arg(1) == "--help" {
         say "FREAK V4 native preview (task main, panic abort)"
-        say "  freak-v4 --version"
+        say "  freak-v4 --version [--verbose]"
         say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [-g] [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--lto=thin|full] [--size-sections] [-g] [--target=TRIPLE] [--bootstrap-root]"
+        say "  Projects with packages: freak build --v4, which verifies hangar.lock and passes --graph=SNAPSHOT --project=DIRECTORY"
         give back
     }
     pilot command = process::arg(1)
-    pilot mut valid = command == "--version" and argc == 2
+    pilot verbose_version = command == "--version" and argc == 3 and process::arg(2) == "--verbose"
+    pilot mut valid = command == "--version" and (argc == 2 or verbose_version)
     pilot mut source = ""
     pilot mut output = ""
     if command == "check" and argc >= 3 { valid = preview_options(command, 3); source = process::arg(2) }
@@ -850,6 +965,10 @@ task preview_main() -> void {
         say "FREAK V4 preview: -g needs an unlocked-development V4 bundle; the byte-verified engine predates line tables"
         process::exit(1)
     }
+    if preview_graph != "" and preview_locked_source == "byte-verified" {
+        say "FREAK V4 preview: a Hangar project needs an unlocked-development V4 bundle; the byte-verified engine predates packages"
+        process::exit(1)
+    }
     if preview_admit() {
         if command == "--version" {
             say "FREAK V4 native preview"
@@ -857,6 +976,19 @@ task preview_main() -> void {
             say "Source input SHA256: " + preview_source_input_sha256 + " (" + preview_locked_source + ")"
             say "Native V3.5 builder: " + preview_builder_sha256 + " (" + preview_builder_id + ")"
             say "Host target: " + preview_target
+            if verbose_version {
+                pilot report = process::command_new(preview_engine)
+                process::command_arg(report, "--version-contracts")
+                pilot details = preview_capture(report, "V4 version contract report", PREVIEW_VERSION_REPORT_TIMEOUT_MS, PREVIEW_VERSION_REPORT_MAX_BYTES)
+                if preview_error == "" {
+                    if not details.starts_with("V4 snapshot and wire formats:") { preview_fail("private V4 engine did not provide its version contracts") }
+                    else {
+                        -- Captured native stdout may already contain CRLF. Emit LF
+                        -- internally so Windows text-mode stdout translates it once.
+                        say details.replace("\r\n", "\n").trim()
+                    }
+                }
+            }
         } else if command == "check" {
             preview_module(source)
             if preview_error == "" { say "FREAK V4 preview: checked " + source }

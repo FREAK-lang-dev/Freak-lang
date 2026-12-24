@@ -1,0 +1,83 @@
+-- `when`, `check` and `only on` match a named value where it lives: a lent
+-- route or word stays the caller's, and an owned one keeps every part that
+-- no arm takes (bible 6.4).
+route Order { Stop, Move { to: int }, Call { sign: word, tries: int } }
+shape Radio { last: Order, band: word }
+
+impl Radio {
+    task steps(lend self) -> int {
+        when self.last {
+            Order::Move { to } -> give back to
+            Order::Call { tries, .. } -> give back tries
+            _ -> give back 0
+        }
+    }
+}
+
+impl Order {
+    task code(lend self) -> int {
+        when self {
+            Order::Stop -> give back 1
+            Order::Move { to } -> give back to
+            Order::Call { tries, .. } -> give back 100 + tries
+        }
+    }
+}
+
+task band(lend name: word) -> int {
+    when name {
+        "red" -> give back 1
+        "blue" -> give back 2
+        _ -> give back 0
+    }
+}
+
+task routed(lend o: Order) -> int {
+    check route o {
+        Order::Stop -> give back 7
+        Order::Move { to } -> give back to + 1
+        Order::Call { tries, .. } -> give back tries + 2
+    }
+}
+
+task narrow(lend o: Order) -> int {
+    only on Order::Move { to } from o { give back to }
+    give back 0 - 1
+}
+
+task take(o: Order) -> word {
+    when o {
+        Order::Call { sign, .. } -> give back sign + "!"
+        _ -> give back "-"
+    }
+}
+
+task main() {
+    pilot call = Order::Call { sign: "Lancer" + "1", tries: 3 }
+    say call.code()
+    say routed(lend call)
+    say narrow(lend call)
+    when call {
+        Order::Call { tries, .. } -> say tries
+        _ -> say 0
+    }
+    say take(call)
+    pilot step = Order::Move { to: 5 }
+    say step.code() + routed(lend step) + narrow(lend step)
+    pilot name = "bl" + "ue"
+    say band(lend name)
+    when name {
+        "blue" -> say "again " + name
+        _ -> say "lost"
+    }
+    say name
+    pilot mut radio = Radio { last: Order::Stop, band: "vhf" }
+    say radio.steps()
+    radio.last = Order::Call { sign: "Hive", tries: 8 }
+    say radio.steps()
+    say radio.band
+    when radio.last {
+        Order::Call { sign, tries } -> say sign + word_from_int(tries)
+        _ -> say "none"
+    }
+}

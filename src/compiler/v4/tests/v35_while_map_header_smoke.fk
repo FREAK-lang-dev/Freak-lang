@@ -84,8 +84,8 @@ task v35_while_map_run(mode: int) -> void {
     pilot ty = v4_ty_lower_resolve(0, resolve)
     pilot mir = v4_mir_lower_ty(0, ty)
     v35_while_map_assert(v4_lex_diag_count(stream) + v4_parse_diag_count(tree) + v4_hir_diag_count(hir) + v4_resolve_diag_count(resolve) + v4_ty_diag_count(ty) == 0, "header preserves frontend syntax")
-    pilot loop_token = v4_mir_find_token_value(stream, 0, v4_lex_token_count(stream), "while")
-    if mode == 2 or mode == 15 or mode == 23 or mode == 26 { loop_token = v4_mir_prev_nontrivia(stream, loop_token - 1, 0) }
+    pilot loop_token = v4_hir_form_scan_any(stream, 0, v4_lex_token_count(stream), "while")
+    if mode == 2 or mode == 15 or mode == 23 or mode == 26 { loop_token = v4_hir_form_previous(stream, loop_token - 1, 0) }
     pilot open = v4_mir_loop_body_token(mir, stream, loop_token, v4_lex_token_count(stream))
     pilot body = v4_mir_lookup_body_name(mir, "main")
     v35_while_map_assert(body >= 0, "following main survives")
@@ -100,7 +100,7 @@ task v35_while_map_run(mode: int) -> void {
         v35_while_map_assert(branches == 1, "following conditional preserved")
     } else {
         v35_while_map_assert(open >= 0, "body found after complete header")
-        pilot close = v4_mir_find_matching_brace(stream, open, v4_lex_token_count(stream))
+        pilot close = v4_hir_form_brace_close(stream, open, v4_lex_token_count(stream))
         pilot expected_body = ("{" + " visits += 1; break " + "}")
         if mode == 18 or mode == 19 { expected_body = ("{" + " pilot marker: bool = true; break " + "}") }
         if mode == 24 or mode == 26 or mode == 27 { expected_body = ("{" + " visits += 1; pilot marker: bool = true; break " + "}") }

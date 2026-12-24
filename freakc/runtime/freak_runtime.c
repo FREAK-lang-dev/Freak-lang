@@ -37,6 +37,8 @@
 #undef freak_word_ends_with
 #undef freak_word_byte_at
 #undef freak_array_get
+#undef freak_array_get_int
+#undef freak_word_char_at
 #undef freak_array_len
 
 #include <inttypes.h>
@@ -732,6 +734,7 @@ freak_word freak_word_lit(const char* s) {
     w.length     = len;
     w.char_count = len;   /* ASCII assumption for now */
     w.heap       = false;
+    w.borrowed   = false;
     return w;
 }
 
@@ -747,6 +750,7 @@ freak_word freak_word_own(char* s, size_t len) {
     w.length     = len;
     w.char_count = len;
     w.heap       = true;
+    w.borrowed   = false;
     freak_c_ownership_audit_acquire();
     return w;
 }
@@ -1028,7 +1032,9 @@ void freak_word_append_owned(freak_word* slot, freak_word suffix, bool release_s
         old_length, suffix.length, "word append");
     size_t total = required - 1;
     bool same_input = slot->data && slot->data == suffix.data;
-    freak_c_append_buffer* tracked = freak_c_append_find((void*)slot->data);
+    /* A borrowed slot may view a caller's growable buffer: never grow that. */
+    freak_c_append_buffer* tracked =
+        slot->borrowed ? NULL : freak_c_append_find((void*)slot->data);
     freak_concat_audit_append(suffix.length);
 
     if (!tracked) {
@@ -1104,13 +1110,15 @@ freak_word freak_word_concat_consuming(freak_word a, freak_word b, bool release_
 }
 
 freak_word freak_word_clone(freak_word source) {
-    if (!source.heap || !source.data) return source;
+    if ((!source.heap && !source.borrowed) || !source.data) return source;
     char* buf = freak_word_buf_alloc(source.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     memcpy(buf, source.data, source.length);
     buf[source.length] = '\0';
     freak_c_ownership_audit_acquire();
     source.data = buf;
+    source.heap = true;
+    source.borrowed = false;
     return source;
 }
 
@@ -2346,23 +2354,21 @@ freak_word freak_word_replace(freak_word w, freak_word old_s, freak_word new_s) 
     return freak_word_own(buf, new_len);
 }
 
+/* Every one-byte word, NUL-terminated, so reading a character allocates
+   nothing. */
+#define FREAK_BYTE_WORD(n) { (char)(unsigned char)(n), '\0' }
+#define FREAK_BYTE_WORDS_4(n) \
+    FREAK_BYTE_WORD(n), FREAK_BYTE_WORD((n) + 1), FREAK_BYTE_WORD((n) + 2), FREAK_BYTE_WORD((n) + 3)
+#define FREAK_BYTE_WORDS_16(n) \
+    FREAK_BYTE_WORDS_4(n), FREAK_BYTE_WORDS_4((n) + 4), FREAK_BYTE_WORDS_4((n) + 8), FREAK_BYTE_WORDS_4((n) + 12)
+#define FREAK_BYTE_WORDS_64(n) \
+    FREAK_BYTE_WORDS_16(n), FREAK_BYTE_WORDS_16((n) + 16), FREAK_BYTE_WORDS_16((n) + 32), FREAK_BYTE_WORDS_16((n) + 48)
+const char freak_word_byte_words[256][2] = {
+    FREAK_BYTE_WORDS_64(0), FREAK_BYTE_WORDS_64(64), FREAK_BYTE_WORDS_64(128), FREAK_BYTE_WORDS_64(192)
+};
+
 static const char* freak_word_byte_literal(unsigned char value) {
-    static char byte_words[256][2];
-    static atomic_bool ready = false;
-    static atomic_flag init_lock = ATOMIC_FLAG_INIT;
-    if (!atomic_load_explicit(&ready, memory_order_acquire)) {
-        while (atomic_flag_test_and_set_explicit(&init_lock, memory_order_acquire)) {
-        }
-        if (!atomic_load_explicit(&ready, memory_order_relaxed)) {
-            for (size_t i = 0; i < 256; i++) {
-                byte_words[i][0] = (char)i;
-                byte_words[i][1] = '\0';
-            }
-            atomic_store_explicit(&ready, true, memory_order_release);
-        }
-        atomic_flag_clear_explicit(&init_lock, memory_order_release);
-    }
-    return byte_words[value];
+    return freak_word_byte_words[value];
 }
 
 freak_word freak_word_char_at(freak_word w, int64_t index) {
@@ -2374,6 +2380,7 @@ freak_word freak_word_char_at(freak_word w, int64_t index) {
     out.length = 1;
     out.char_count = 1;
     out.heap = false;
+    out.borrowed = false;
     return out;
 }
 
@@ -2458,6 +2465,7 @@ static freak_word freak_word_copy_range(freak_word w, size_t start, size_t end) 
         out.length = 1;
         out.char_count = 1;
         out.heap = false;
+        out.borrowed = false;
         return out;
     }
     char* buf = freak_word_buf_alloc(len + 1);
@@ -2603,6 +2611,7 @@ freak_word freak_word_substring(freak_word w, int64_t start, int64_t len) {
         out.length = 1;
         out.char_count = 1;
         out.heap = false;
+        out.borrowed = false;
         return out;
     }
     char* buf = freak_word_buf_alloc((size_t)len + 1);
@@ -3053,7 +3062,7 @@ void freak_process_set_env(freak_word name, freak_word value) {
 }
 
 freak_word freak_process_env(freak_word name) {
-    freak_word result;
+    freak_word result = FREAK_WORD_EMPTY;
     (void)freak_process_environment_snapshot(name, &result);
     return result;
 }
@@ -3342,19 +3351,8 @@ void freak_llvm_setup_args(int64_t argc, int64_t argv) {
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct freak_llvm_owned_word {
-    void* pointer;
-    size_t length;
-    size_t capacity;
-    /* Cached scalar count, valid while scalar_length == length. */
-    size_t scalar_length;
-    size_t scalar_count;
-    /* Owners sharing this immutable allocation (bootstrap word copies). */
-    size_t refs;
-    struct freak_llvm_owned_word* next;
-} freak_llvm_owned_word;
-
-static freak_llvm_owned_word** freak_llvm_owned_buckets = NULL;
+freak_llvm_owned_word** freak_llvm_owned_buckets = NULL;
+unsigned freak_llvm_owned_shift = 0;
 static size_t freak_llvm_owned_bucket_count = 0;
 static size_t freak_llvm_owned_count = 0;
 /* Released registry records are kept for reuse: every owned word needs one,
@@ -3385,12 +3383,37 @@ static void freak_llvm_owned_record_free(freak_llvm_owned_word* record) {
     freak_llvm_owned_spare_count += 1;
 }
 
-static size_t freak_llvm_owned_bucket(void* pointer, size_t bucket_count) {
-    uint64_t value = (uint64_t)(uintptr_t)pointer;
-    value ^= value >> 33;
-    value *= UINT64_C(0xff51afd7ed558ccd);
-    value ^= value >> 33;
-    return (size_t)(value & (uint64_t)(bucket_count - 1));
+/* Short words keep their bytes in the record's own block: one allocation, and
+   the record and its bytes share a cache line. 40 bytes fit every int, the
+   usual names and keys, and keep the block at 104 bytes on 64-bit targets.
+   Sanitized builds always use separate buffers, so a stale read is reported. */
+#define FREAK_LLVM_WORD_INLINE_BYTES 40
+typedef struct freak_llvm_inline_word {
+    freak_llvm_owned_word record;
+    char bytes[FREAK_LLVM_WORD_INLINE_BYTES];
+} freak_llvm_inline_word;
+static freak_llvm_owned_word* freak_llvm_inline_spare = NULL;
+static size_t freak_llvm_inline_spare_count = 0;
+/* Released blocks kept for reuse, at most (about 1.7 MB). */
+#define FREAK_LLVM_INLINE_SPARE_MAX 16384
+/* Constant words in the registry: they live to process exit by design, so the
+   ownership audit subtracts them. */
+static size_t freak_llvm_static_count = 0;
+
+/* Frees a record that already left the registry, with the bytes it owns. */
+static void freak_llvm_owned_destroy(freak_llvm_owned_word* owned) {
+    if (owned->storage == FREAK_LLVM_WORD_INLINE) {
+        if (freak_llvm_inline_spare_count >= FREAK_LLVM_INLINE_SPARE_MAX) {
+            free(owned);
+            return;
+        }
+        owned->next = freak_llvm_inline_spare;
+        freak_llvm_inline_spare = owned;
+        freak_llvm_inline_spare_count += 1;
+        return;
+    }
+    freak_word_buf_free_raw(owned->pointer);
+    freak_llvm_owned_record_free(owned);
 }
 
 static bool freak_llvm_owned_resize(size_t new_bucket_count) {
@@ -3398,11 +3421,13 @@ static bool freak_llvm_owned_resize(size_t new_bucket_count) {
     freak_llvm_owned_word** resized = (freak_llvm_owned_word**)calloc(
         new_bucket_count, sizeof(*resized));
     if (!resized) return false;
+    unsigned new_shift = 64;
+    for (size_t left = new_bucket_count; left > 1; left /= 2) new_shift -= 1;
     for (size_t bucket = 0; bucket < freak_llvm_owned_bucket_count; bucket++) {
         freak_llvm_owned_word* current = freak_llvm_owned_buckets[bucket];
         while (current) {
             freak_llvm_owned_word* next = current->next;
-            size_t target = freak_llvm_owned_bucket(current->pointer, new_bucket_count);
+            size_t target = freak_llvm_owned_bucket(current->pointer, new_shift);
             current->next = resized[target];
             resized[target] = current;
             current = next;
@@ -3410,6 +3435,7 @@ static bool freak_llvm_owned_resize(size_t new_bucket_count) {
     }
     free(freak_llvm_owned_buckets);
     freak_llvm_owned_buckets = resized;
+    freak_llvm_owned_shift = new_shift;
     freak_llvm_owned_bucket_count = new_bucket_count;
     return true;
 }
@@ -3434,7 +3460,7 @@ static freak_llvm_owned_word* freak_llvm_owned_find(
         void* pointer, freak_llvm_owned_word*** link_out) {
     if (link_out) *link_out = NULL;
     if (!pointer || freak_llvm_owned_bucket_count == 0) return NULL;
-    size_t bucket = freak_llvm_owned_bucket(pointer, freak_llvm_owned_bucket_count);
+    size_t bucket = freak_llvm_owned_bucket(pointer, freak_llvm_owned_shift);
     freak_llvm_owned_word** link = &freak_llvm_owned_buckets[bucket];
     while (*link) {
         if ((*link)->pointer == pointer) {
@@ -3460,7 +3486,7 @@ static void freak_llvm_owned_repoint(
     if (!owned || owned->pointer == pointer) return;
     if (old_link && *old_link == owned) *old_link = owned->next;
     owned->pointer = pointer;
-    size_t bucket = freak_llvm_owned_bucket(pointer, freak_llvm_owned_bucket_count);
+    size_t bucket = freak_llvm_owned_bucket(pointer, freak_llvm_owned_shift);
     owned->next = freak_llvm_owned_buckets[bucket];
     freak_llvm_owned_buckets[bucket] = owned;
 }
@@ -3474,24 +3500,21 @@ static bool freak_llvm_ownership_audit_registered = false;
  * Terminates the process with status 86 if unreleased allocations remain.
  */
 static void freak_llvm_ownership_audit_at_exit(void) {
-    if (freak_llvm_owned_count != 0) {
+    if (freak_llvm_owned_count != freak_llvm_static_count) {
         freak_word_foundation_audit_emit();
         fprintf(stderr,
                 "FREAK: LLVM ownership audit found %llu unreleased word allocation(s)\n",
-                (unsigned long long)freak_llvm_owned_count);
+                (unsigned long long)(freak_llvm_owned_count - freak_llvm_static_count));
         fflush(stderr);
         _Exit(86);
     }
 }
 #endif
 
-int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
-    if (length > (size_t)INT64_MAX || length == SIZE_MAX || (!pointer && length)) return 0;
-    if (!pointer) return pointer;
-    freak_llvm_owned_word* existing = freak_llvm_owned_find((void*)pointer, NULL);
-    if (existing) {
-        return existing->length == length ? pointer : 0;
-    }
+/* Registers pointer (non-null, length already validated) in one bucket walk.
+   Returns its record, the existing record when it is already registered with
+   this length, or NULL on a length conflict or when memory runs out. */
+static freak_llvm_owned_word* freak_llvm_owned_adopt_record(int64_t pointer, size_t length) {
 #ifdef FREAK_RUNTIME_OWNERSHIP_AUDIT
     if (!freak_llvm_ownership_audit_registered) {
         if (atexit(freak_llvm_ownership_audit_at_exit) != 0) {
@@ -3501,20 +3524,122 @@ int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
         freak_llvm_ownership_audit_registered = true;
     }
 #endif
-    if (!freak_llvm_owned_ensure_capacity()) return 0;
-    size_t bucket = freak_llvm_owned_bucket((void*)pointer, freak_llvm_owned_bucket_count);
+    /* Grow first (at most one entry early) so one hash serves the lookup and
+       the insertion. */
+    if (!freak_llvm_owned_ensure_capacity()) {
+        freak_llvm_owned_word* existing = freak_llvm_owned_find((void*)pointer, NULL);
+        return existing && existing->length == length ? existing : NULL;
+    }
+    size_t bucket = freak_llvm_owned_bucket((void*)pointer, freak_llvm_owned_shift);
+    for (freak_llvm_owned_word* existing = freak_llvm_owned_buckets[bucket]; existing; existing = existing->next) {
+        if (existing->pointer == (void*)pointer) return existing->length == length ? existing : NULL;
+    }
     freak_llvm_owned_word* owned = freak_llvm_owned_record_new();
-    if (!owned) return 0;
+    if (!owned) return NULL;
     owned->pointer = (void*)pointer;
     owned->length = length;
     owned->capacity = owned->length + 1;
     owned->scalar_length = SIZE_MAX;
     owned->scalar_count = 0;
     owned->refs = 1;
+    owned->storage = FREAK_LLVM_WORD_BUFFER;
     owned->next = freak_llvm_owned_buckets[bucket];
     freak_llvm_owned_buckets[bucket] = owned;
     freak_llvm_owned_count += 1;
-    return pointer;
+    return owned;
+}
+
+int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
+    if (length > (size_t)INT64_MAX || length == SIZE_MAX || (!pointer && length)) return 0;
+    if (!pointer) return pointer;
+    return freak_llvm_owned_adopt_record(pointer, length) ? pointer : 0;
+}
+
+freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length, bool* untracked) {
+    *untracked = false;
+#ifndef FREAK_SLAB_ASAN_ACTIVE
+    if (length < FREAK_LLVM_WORD_INLINE_BYTES) {
+        /* The first word goes through try_adopt_sized below, which also
+           registers the ownership audit. */
+        if (freak_llvm_owned_bucket_count != 0) {
+            if (!freak_llvm_owned_ensure_capacity()) {
+                *untracked = true;
+                return NULL;
+            }
+            freak_llvm_owned_word* owned = freak_llvm_inline_spare;
+            if (owned) {
+                freak_llvm_inline_spare = owned->next;
+                freak_llvm_inline_spare_count -= 1;
+            } else {
+                freak_llvm_inline_word* block = (freak_llvm_inline_word*)malloc(sizeof(*block));
+                if (!block) return NULL;
+                owned = &block->record;
+                owned->pointer = block->bytes;
+                owned->capacity = FREAK_LLVM_WORD_INLINE_BYTES;
+                owned->storage = FREAK_LLVM_WORD_INLINE;
+            }
+            owned->length = length;
+            owned->scalar_length = SIZE_MAX;
+            owned->refs = 1;
+            size_t bucket = freak_llvm_owned_bucket(owned->pointer, freak_llvm_owned_shift);
+            owned->next = freak_llvm_owned_buckets[bucket];
+            freak_llvm_owned_buckets[bucket] = owned;
+            freak_llvm_owned_count += 1;
+            return owned;
+        }
+    }
+#endif
+    if (length >= SIZE_MAX - 1) return NULL;
+    char* buffer = (char*)malloc(length + 1);
+    if (!buffer) return NULL;
+    if (!freak_llvm_word_try_adopt_sized((int64_t)(uintptr_t)buffer, length)) {
+        free(buffer);
+        *untracked = true;
+        return NULL;
+    }
+    return freak_llvm_owned_find(buffer, NULL);
+}
+
+freak_llvm_owned_word* freak_llvm_word_record_static(const char* data, size_t length, size_t scalar_count) {
+    freak_llvm_owned_word* owned = freak_llvm_owned_find((void*)(uintptr_t)data, NULL);
+    if (owned) return owned;
+    if (!freak_llvm_word_try_adopt_sized((int64_t)(uintptr_t)data, length)) return NULL;
+    owned = freak_llvm_owned_find((void*)(uintptr_t)data, NULL);
+    owned->storage = FREAK_LLVM_WORD_STATIC;
+    owned->scalar_length = length;
+    owned->scalar_count = scalar_count;
+    freak_llvm_static_count += 1;
+    return owned;
+}
+
+freak_llvm_owned_word* freak_llvm_word_record_ascii(unsigned char byte) {
+    return freak_llvm_word_record_static(freak_word_byte_literal(byte), 1, 1);
+}
+
+bool freak_llvm_word_record_append(freak_llvm_owned_word* owned, const char* bytes, size_t length) {
+    size_t required = freak_word_concat_required(owned->length, length, "LLVM word append");
+    if (required > owned->capacity) {
+        size_t capacity = freak_word_append_capacity(required);
+        freak_llvm_owned_word** link = NULL;
+        (void)freak_llvm_owned_find(owned->pointer, &link);
+        char* grown;
+        if (freak_word_buf_is_slab(owned->pointer)) {
+            grown = (char*)malloc(capacity);
+            if (!grown) return false;
+            memcpy(grown, owned->pointer, owned->length);
+            freak_word_buf_free_raw(owned->pointer);
+        } else {
+            grown = (char*)realloc(owned->pointer, capacity);
+            if (!grown) return false;
+        }
+        freak_llvm_owned_repoint(owned, link, grown);
+        owned->capacity = capacity;
+    }
+    char* data = (char*)owned->pointer;
+    if (length) memcpy(data + owned->length, bytes, length);
+    owned->length = required - 1;
+    data[owned->length] = '\0';
+    return true;
 }
 
 int64_t freak_llvm_word_adopt_sized(int64_t pointer, size_t length) {
@@ -3546,6 +3671,7 @@ int64_t freak_llvm_word_owned_size(int64_t pointer, size_t* length) {
 int64_t freak_llvm_word_share(int64_t pointer) {
     if (!pointer) return 0;
     freak_llvm_owned_word* owned = freak_llvm_owned_find((void*)(uintptr_t)pointer, NULL);
+    if (owned && owned->storage == FREAK_LLVM_WORD_STATIC) return pointer;
     if (!owned || owned->refs == SIZE_MAX) return 0;
     owned->refs += 1;
     return pointer;
@@ -3578,7 +3704,7 @@ size_t freak_llvm_word_size(int64_t pointer) {
 
 freak_word freak_llvm_word_view(int64_t pointer) {
     size_t length = freak_llvm_word_size(pointer);
-    freak_word value = {pointer ? (const char*)pointer : "", length, length, false};
+    freak_word value = {pointer ? (const char*)pointer : "", length, length, false, false};
     return value;
 }
 
@@ -3593,6 +3719,7 @@ int64_t freak_llvm_word_adopt(int64_t pointer) {
 }
 
 int64_t freak_llvm_word_take(freak_word value) {
+    if (value.borrowed) value = freak_word_clone(value);
     if (!value.heap) return (int64_t)(uintptr_t)value.data;
     /* Transfer bookkeeping, not bytes: there remains exactly one owner. */
     if (!freak_word_buf_is_slab(value.data)) freak_c_append_untrack((void*)value.data);
@@ -3634,24 +3761,29 @@ void freak_llvm_word_release_replaced(int64_t previous, int64_t replacement) {
     if (!previous || previous == replacement) return;
     /* Literal/static/foreign pointers are deliberately absent from this
        registry and therefore ignored. Only adopted allocations are freed. */
-    if (freak_llvm_owned_bucket_count == 0) return;
-    size_t bucket = freak_llvm_owned_bucket((void*)previous, freak_llvm_owned_bucket_count);
+    (void)freak_llvm_word_release_owned(previous);
+}
+
+bool freak_llvm_word_release_owned(int64_t previous) {
+    if (freak_llvm_owned_bucket_count == 0) return false;
+    size_t bucket = freak_llvm_owned_bucket((void*)previous, freak_llvm_owned_shift);
     freak_llvm_owned_word** link = &freak_llvm_owned_buckets[bucket];
     while (*link) {
         freak_llvm_owned_word* owned = *link;
         if (owned->pointer == (void*)previous) {
+            if (owned->storage == FREAK_LLVM_WORD_STATIC) return true;
             if (owned->refs > 1) {
                 owned->refs -= 1;
-                return;
+                return true;
             }
             *link = owned->next;
-            freak_word_buf_free_raw(owned->pointer);
-            freak_llvm_owned_record_free(owned);
+            freak_llvm_owned_destroy(owned);
             freak_llvm_owned_count -= 1;
-            return;
+            return true;
         }
         link = &owned->next;
     }
+    return false;
 }
 
 /* Assignment drops the slot's previous owner. When the new value is the same
@@ -3705,6 +3837,13 @@ int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t r
         owned->refs -= 1;
         owned = NULL;
     }
+    /* V4 words with inline or constant bytes have no buffer to grow: append
+       into a fresh one, and give up an inline word's only owner afterwards. */
+    int64_t replaced_inline = 0;
+    if (owned && owned->storage != FREAK_LLVM_WORD_BUFFER) {
+        if (owned->storage == FREAK_LLVM_WORD_INLINE) replaced_inline = previous;
+        owned = NULL;
+    }
 
     if (!owned) {
         size_t capacity = freak_word_append_capacity(required);
@@ -3720,6 +3859,7 @@ int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t r
         if (release_suffix && (!same_input || shared_same_input)) {
             freak_llvm_word_release_replaced(suffix, 0);
         }
+        freak_llvm_word_release_replaced(replaced_inline, 0);
         return result;
     }
 
@@ -3810,6 +3950,33 @@ int64_t freak_llvm_word_concat(int64_t a, int64_t b) {
     return freak_llvm_word_adopt_sized((int64_t)buf, a_len + b_len);
 }
 
+/* Concatenation whose result is appended to next (the first link of an
+   a + b + c chain): the buffer gets headroom for the extra bytes the later
+   links are expected to add, so they grow it in place. */
+int64_t freak_llvm_word_concat_growable(int64_t a, int64_t b, int64_t extra) {
+    const char* sa = (const char*)a;
+    const char* sb = (const char*)b;
+    if (!sa) sa = "";
+    if (!sb) sb = "";
+    size_t a_len = freak_llvm_word_size(a);
+    size_t b_len = freak_llvm_word_size(b);
+    size_t required = freak_word_concat_required(
+        a_len, b_len, "LLVM word concatenation");
+    freak_concat_audit_concat(a_len + b_len);
+    size_t headroom = extra > 0 && extra <= 4096 ? (size_t)extra : 0;
+    size_t capacity = freak_word_append_capacity(
+        required <= SIZE_MAX - headroom ? required + headroom : required);
+    char* buf = (char*)malloc(capacity);
+    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    memcpy(buf, sa, a_len);
+    memcpy(buf + a_len, sb, b_len);
+    buf[a_len + b_len] = '\0';
+    int64_t result = freak_llvm_word_adopt_sized((int64_t)buf, a_len + b_len);
+    freak_llvm_owned_word* owned = freak_llvm_owned_find(buf, NULL);
+    if (owned) owned->capacity = capacity;
+    return result;
+}
+
 int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
     const char* text = pattern ? (const char*)pattern : "";
     size_t length = 0;
@@ -3818,12 +3985,23 @@ int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
     return freak_llvm_word_adopt_sized((int64_t)buffer, length);
 }
 
-int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
+static inline int64_t freak_llvm_word_eq_inline(int64_t a, int64_t b) {
+    if (a == b) return 1;
+    /* Different first bytes decide it without two registry lookups. A null
+       word reads as "", whose first byte is the terminator. Most compares
+       that share a first byte are equal, so the lengths decide the rest. */
+    unsigned char fa = a ? *(const unsigned char*)a : 0;
+    unsigned char fb = b ? *(const unsigned char*)b : 0;
+    if (fa != fb) return 0;
     return freak_word_eq(freak_llvm_word_view(a), freak_llvm_word_view(b)) ? 1 : 0;
 }
 
+int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
+    return freak_llvm_word_eq_inline(a, b);
+}
+
 int64_t freak_llvm_word_neq(int64_t a, int64_t b) {
-    return 1 - freak_llvm_word_eq(a, b);
+    return 1 - freak_llvm_word_eq_inline(a, b);
 }
 
 int64_t freak_llvm_word_length(int64_t a) {
@@ -4624,7 +4802,20 @@ static void freak_byte_buffer_append_bytes(
 static bool freak_byte_buffer_utf8_valid(const uint8_t* data, size_t length) {
     size_t i = 0;
     while (i < length) {
-        /* ASCII fast path: eight bytes with no high bit and no NUL. */
+        /* ASCII fast path: 32 bytes with no high bit and no NUL. */
+        while (i + 32 <= length) {
+            uint64_t c0, c1, c2, c3;
+            memcpy(&c0, data + i, 8); memcpy(&c1, data + i + 8, 8);
+            memcpy(&c2, data + i + 16, 8); memcpy(&c3, data + i + 24, 8);
+            const uint64_t ones = UINT64_C(0x0101010101010101);
+            const uint64_t highs = UINT64_C(0x8080808080808080);
+            uint64_t high = (c0 | c1 | c2 | c3) & highs;
+            uint64_t zero = ((c0 - ones) & ~c0) | ((c1 - ones) & ~c1) |
+                            ((c2 - ones) & ~c2) | ((c3 - ones) & ~c3);
+            if (high | (zero & highs)) break;
+            i += 32;
+        }
+        /* Then eight bytes with no high bit and no NUL. */
         while (i + 8 <= length) {
             uint64_t chunk;
             memcpy(&chunk, data + i, 8);
@@ -5183,6 +5374,8 @@ int64_t freak_array_new(void) {
     freak_arrays[h].next_free = -1;
     freak_arrays[h].in_use = true;
     freak_arrays[h].owns_elements = false;
+    freak_arrays[h].ints = NULL;
+    freak_arrays[h].ints_capacity = 0;
     freak_arrays[h].data = (freak_word*)malloc(64 * sizeof(freak_word));
     if (!freak_arrays[h].data) {
         fprintf(stderr, "FREAK: out of memory for array\n");
@@ -5237,6 +5430,8 @@ int64_t freak_word_snapshot_lines(freak_word w) {
     freak_arrays[slot].next_free = -1;
     freak_arrays[slot].in_use = true;
     freak_arrays[slot].owns_elements = true;
+    freak_arrays[slot].ints = NULL;
+    freak_arrays[slot].ints_capacity = 0;
     freak_array_live_count += 1;
     return freak_array_make_handle(slot, freak_arrays[slot].generation);
 fail:
@@ -5321,6 +5516,24 @@ freak_word freak_array_get(int64_t handle, int64_t index) {
     return a->data[index];
 }
 
+int64_t freak_array_get_int(int64_t handle, int64_t index) {
+    int64_t slot = freak_array_slot_for_handle(handle);
+    if (slot < 0) return 0;
+    freak_dyn_array* a = &freak_arrays[slot];
+    if ((uint64_t)index >= (uint64_t)a->length) return 0;
+    if (index >= a->ints_capacity) {
+        /* Cover every current element at once. The element capacity already
+           passed the SIZE_MAX check for a wider element type. */
+        int64_t* grown = (int64_t*)realloc(a->ints, (size_t)a->capacity * sizeof(int64_t));
+        if (!grown) return freak_word_to_int(a->data[index]);
+        for (int64_t i = a->ints_capacity; i < a->capacity; ++i) grown[i] = FREAK_ARRAY_INT_UNKNOWN;
+        a->ints = grown;
+        a->ints_capacity = a->capacity;
+    }
+    if (a->ints[index] == FREAK_ARRAY_INT_UNKNOWN) a->ints[index] = freak_word_to_int(a->data[index]);
+    return a->ints[index];
+}
+
 int64_t freak_array_len(int64_t handle) {
     int64_t slot = freak_array_slot_for_handle(handle);
     if (slot < 0) return 0;
@@ -5336,6 +5549,7 @@ void freak_array_set(int64_t handle, int64_t index, freak_word item) {
                 (long long)index, (long long)a->length);
         exit(1);
     }
+    if (index < a->ints_capacity) a->ints[index] = FREAK_ARRAY_INT_UNKNOWN;
     if (a->owns_elements) {
         /* Clone before releasing the old value, including same-array aliases. */
         freak_word_replace_owned(&a->data[index], freak_word_clone(item));
@@ -5356,6 +5570,7 @@ void freak_array_set_owned(int64_t handle, int64_t index, freak_word item) {
                 (long long)index, (long long)a->length);
         exit(1);
     }
+    if (index < a->ints_capacity) a->ints[index] = FREAK_ARRAY_INT_UNKNOWN;
     freak_word_replace_owned(&a->data[index], item);
 }
 
@@ -5367,7 +5582,10 @@ void freak_array_release(int64_t handle) {
         for (int64_t i = 0; i < a->length; ++i) freak_word_release_owned(&a->data[i]);
     }
     free(a->data);
+    free(a->ints);
     a->data = NULL;
+    a->ints = NULL;
+    a->ints_capacity = 0;
     a->length = 0;
     a->capacity = 0;
     a->in_use = false;
@@ -6513,11 +6731,23 @@ typedef struct {
     int64_t *data;
     unsigned char *kinds;
     int64_t length, capacity, refs, next_free;
-    uint32_t generation;
+    /* The live handle (plus FREAK_V3_KEY_SHAPE for shapes); FREAK_V3_KEY_DEAD
+       while the slot is free. One compare checks liveness, generation and
+       container type together. */
+    uint64_t key;
     uint64_t visit;
+    /* Fields initialised with shape kind; kinds never change after init. */
+    int64_t shape_fields;
+    /* Bytes of the data allocation a free slot keeps for its next owner. */
+    size_t spare_bytes;
+    uint32_t generation;
     unsigned char kind;
     bool live, shape;
 } freak_v3_container;
+#define FREAK_V3_KEY_SHAPE (UINT64_C(1) << 63)
+#define FREAK_V3_KEY_DEAD UINT64_MAX
+/* A free slot keeps a data allocation up to this size for reuse. */
+#define FREAK_V3_SPARE_MAX 1024
 static freak_v3_container *freak_v3_objects;
 static int64_t freak_v3_count, freak_v3_capacity, freak_v3_free = -1;
 static int64_t freak_v3_arrays_live, freak_v3_shapes_live, freak_v3_words_live;
@@ -6542,17 +6772,17 @@ static void *freak_v3_alloc(size_t count, size_t size) {
     if (!p) freak_v3_fail("out of memory allocating container");
     return p;
 }
-static void freak_v3_kind(int64_t kind) {
-    if (kind < FREAK_V3_INT || kind > FREAK_V3_C_WORD) freak_v3_fail("invalid array element kind");
+FREAK_V3_HOT void freak_v3_kind(int64_t kind) {
+    if ((uint64_t)kind > (uint64_t)FREAK_V3_C_WORD) freak_v3_fail("invalid array element kind");
 }
 FREAK_V3_HOT freak_v3_container *freak_v3_object(int64_t handle, bool shape) {
     uint64_t raw = (uint64_t)handle;
     uint32_t slot = (uint32_t)raw;
-    uint32_t generation = (uint32_t)(raw >> 32);
     if (handle <= 0 || slot >= (uint64_t)freak_v3_count)
         freak_v3_fail("invalid or released container handle");
     freak_v3_container *p = &freak_v3_objects[slot];
-    if (!p->live || p->generation != generation || p->shape != shape)
+    /* key == handle only while live with this generation and type. */
+    if (p->key != (raw | (shape ? FREAK_V3_KEY_SHAPE : 0)))
         freak_v3_fail("invalid or released container handle");
     return p;
 }
@@ -6562,7 +6792,8 @@ FREAK_V3_COLD static void freak_v3_index_fail(freak_v3_container *p, int64_t ind
     exit(1);
 }
 FREAK_V3_HOT void freak_v3_index(freak_v3_container *p, int64_t index) {
-    if (index < 0 || index >= p->length) freak_v3_index_fail(p, index);
+    /* length is never negative, so one unsigned compare covers index < 0. */
+    if ((uint64_t)index >= (uint64_t)p->length) freak_v3_index_fail(p, index);
 }
 
 /* Array index failures. `site` is the static text the V3.5 emitters build for
@@ -6687,13 +6918,31 @@ static int64_t freak_v3_new(bool shape, int64_t kind, int64_t count) {
     p->generation++;
     p->shape = shape; p->kind = (unsigned char)kind; p->refs = 1; p->live = true;
     p->length = count; p->capacity = count ? count : 8; p->next_free = -1;
-    p->data = freak_v3_alloc((size_t)p->capacity, sizeof(int64_t));
-    p->kinds = shape ? freak_v3_alloc((size_t)count, 1) : NULL;
+    p->shape_fields = 0;
+    /* A shape's field kinds live in the same allocation, after its values. */
+    size_t cells = (size_t)p->capacity;
+    if (shape && cells > (SIZE_MAX - cells) / sizeof(int64_t))
+        freak_v3_fail("container capacity is too large");
+    size_t bytes = cells * sizeof(int64_t) + (shape ? cells : 0);
+    if (p->data && p->spare_bytes >= bytes) {
+        /* Reuse the allocation the free slot kept; zero it like calloc. */
+        memset(p->data, 0, bytes);
+    } else {
+        free(p->data);
+        p->data = freak_v3_alloc(bytes, 1);
+        p->spare_bytes = 0;
+    }
+    int64_t handle = (int64_t)(((uint64_t)p->generation << 32) | (uint32_t)slot);
+    p->key = (uint64_t)handle | (shape ? FREAK_V3_KEY_SHAPE : 0);
     if (shape) {
+        p->kinds = (unsigned char *)(p->data + cells);
         memset(p->kinds, 255, (size_t)count);
         freak_v3_shapes_live++;
-    } else freak_v3_arrays_live++;
-    return (int64_t)(((uint64_t)p->generation << 32) | (uint32_t)slot);
+    } else {
+        p->kinds = NULL;
+        freak_v3_arrays_live++;
+    }
+    return handle;
 }
 int64_t freak_v3_array_new(int64_t kind) { return freak_v3_new(false, kind, 0); }
 int64_t freak_v3_shape_new(int64_t fields) { return freak_v3_new(true, 0, fields); }
@@ -6705,9 +6954,21 @@ FREAK_V3_HOT int64_t freak_v3_retain(int64_t handle, bool shape) {
 }
 int64_t freak_v3_array_retain(int64_t h) { return freak_v3_retain(h, false); }
 int64_t freak_v3_shape_retain(int64_t h) { return freak_v3_retain(h, true); }
-static int64_t freak_v3_copy(int64_t kind, int64_t value) {
+/* Every empty untracked word a container stores points here. Releases ignore
+   untracked pointers and writers never grow one in place, so the slot needs
+   no allocation of its own. */
+static const char freak_v3_empty_word[1] = "";
+/* Word copies are out of line; scalar and shape copies stay inline. */
+static int64_t freak_v3_copy_slow(int64_t kind, int64_t value) {
     if (kind == FREAK_V3_WORD && value) {
-        value = freak_llvm_word_clone(value);
+        /* Tracked words are immutable while shared (writers copy first), so
+           a container slot takes a reference instead of a byte copy. */
+        int64_t shared = freak_llvm_word_share(value);
+        if (shared) value = shared;
+        else if (*(const char *)(intptr_t)value == '\0' &&
+                 (const char *)(intptr_t)value != freak_word_byte_literal(0))
+            value = (int64_t)(intptr_t)freak_v3_empty_word;
+        else value = freak_llvm_word_clone(value);
         freak_v3_words_live++;
     } else if (kind == FREAK_V3_C_WORD && value) {
         freak_word *copy = freak_v3_alloc(1, sizeof(freak_word));
@@ -6717,7 +6978,12 @@ static int64_t freak_v3_copy(int64_t kind, int64_t value) {
     } else if (kind == FREAK_V3_SHAPE && value) freak_v3_shape_retain(value);
     return value;
 }
-static void freak_v3_drop(int64_t kind, int64_t value) {
+FREAK_V3_HOT int64_t freak_v3_copy(int64_t kind, int64_t value) {
+    if (!value || kind == FREAK_V3_INT || kind == FREAK_V3_NUM) return value;
+    if (kind == FREAK_V3_SHAPE) return freak_v3_retain(value, true);
+    return freak_v3_copy_slow(kind, value);
+}
+static void freak_v3_drop_slow(int64_t kind, int64_t value) {
     if (kind == FREAK_V3_WORD && value) {
         freak_llvm_word_release_replaced(value, 0); freak_v3_words_live--;
     } else if (kind == FREAK_V3_C_WORD && value) {
@@ -6726,6 +6992,12 @@ static void freak_v3_drop(int64_t kind, int64_t value) {
     } else if (kind == FREAK_V3_SHAPE && value) freak_v3_shape_release(value);
 }
 static void freak_v3_destroy(int64_t handle);
+FREAK_V3_HOT void freak_v3_release(int64_t handle, bool shape);
+FREAK_V3_HOT void freak_v3_drop(int64_t kind, int64_t value) {
+    if (!value || kind == FREAK_V3_INT || kind == FREAK_V3_NUM) return;
+    if (kind == FREAK_V3_SHAPE) { freak_v3_release(value, true); return; }
+    freak_v3_drop_slow(kind, value);
+}
 FREAK_V3_HOT void freak_v3_release(int64_t handle, bool shape) {
     /* A consumed compiler binding is cleared to zero before scope cleanup. */
     if (!handle) return;
@@ -6743,10 +7015,14 @@ static void freak_v3_destroy(int64_t handle) {
     while (used) {
         int64_t slot = pending[--used];
         p = &freak_v3_objects[slot];
-        for (int64_t i = 0; i < p->length; i++) {
-            int64_t kind = p->shape ? p->kinds[i] : p->kind;
+        bool shape_object = p->shape;
+        int64_t length = p->length;
+        for (int64_t i = 0; i < length; i++) {
             int64_t value = p->data[i];
-            if (kind == FREAK_V3_SHAPE && value) {
+            if (!value) continue;
+            int64_t kind = shape_object ? p->kinds[i] : p->kind;
+            if (kind <= FREAK_V3_NUM) continue;
+            if (kind == FREAK_V3_SHAPE) {
                 freak_v3_container *child = freak_v3_object(value, true);
                 if (--child->refs) continue;
                 if (used == capacity) {
@@ -6761,13 +7037,19 @@ static void freak_v3_destroy(int64_t handle) {
                 pending[used++] = (int64_t)(uint32_t)value;
             } else freak_v3_drop(kind, value);
         }
-        free(p->data); free(p->kinds);
-        p->data = NULL; p->kinds = NULL; p->live = false; p->length = p->capacity = 0;
+        size_t bytes = (size_t)p->capacity * sizeof(int64_t) + (p->shape ? (size_t)p->capacity : 0);
+        p->kinds = NULL; p->live = false; p->key = FREAK_V3_KEY_DEAD;
+        p->length = p->capacity = 0; p->shape_fields = 0;
         if (p->shape) freak_v3_shapes_live--; else freak_v3_arrays_live--;
         /* Retire generations instead of wrapping stale handles into validity. */
         if (p->generation < UINT32_C(0x7fffffff)) {
+            /* A small allocation stays with the free slot for its next owner. */
+            if (bytes <= FREAK_V3_SPARE_MAX) p->spare_bytes = bytes;
+            else { free(p->data); p->data = NULL; p->spare_bytes = 0; }
             p->next_free = freak_v3_free;
             freak_v3_free = slot;
+        } else {
+            free(p->data); p->data = NULL; p->spare_bytes = 0;
         }
     }
     if (pending != local) free(pending);
@@ -6844,8 +7126,16 @@ int64_t freak_v3_array_filled(int64_t kind, int64_t count, int64_t value) {
 }
 /* Reject cycles before a shape takes ownership. Refcounts then reclaim every
    reachable owned field; traversal is confined to shape-valued mutation. */
-static void freak_v3_no_cycle(int64_t owner, int64_t value) {
+static void freak_v3_no_cycle_walk(int64_t owner, int64_t value);
+FREAK_V3_HOT void freak_v3_no_cycle(int64_t owner, int64_t value) {
     if (!value) return;
+    freak_v3_container *root = freak_v3_object(value, true);
+    if (value == owner) freak_v3_fail("cyclic owned shape assignment");
+    /* A shape without shape fields reaches only itself. */
+    if (root->shape_fields == 0) return;
+    freak_v3_no_cycle_walk(owner, value);
+}
+static void freak_v3_no_cycle_walk(int64_t owner, int64_t value) {
     if (++freak_v3_visit == 0) {
         for (int64_t i = 0; i < freak_v3_count; i++) freak_v3_objects[i].visit = 0;
         freak_v3_visit = 1;
@@ -6863,6 +7153,11 @@ static void freak_v3_no_cycle(int64_t owner, int64_t value) {
             freak_v3_container *child_object = freak_v3_object(child, true);
             if (child_object->visit == freak_v3_visit) continue;
             child_object->visit = freak_v3_visit;
+            /* A leaf shape reaches nothing further: compare, do not queue. */
+            if (child_object->shape_fields == 0) {
+                if (child == owner) { free(seen); freak_v3_fail("cyclic owned shape assignment"); }
+                continue;
+            }
             if (used == capacity) {
                 if (capacity > SIZE_MAX / sizeof(int64_t) / 2) freak_v3_fail("shape graph is too large");
                 capacity *= 2;
@@ -6880,19 +7175,51 @@ FREAK_V3_HOT freak_v3_container *freak_v3_field(int64_t h, int64_t i) {
     if (p->kinds[i] == 255) freak_v3_fail("uninitialized shape field");
     return p;
 }
+/* Owned-value halves of init and set. The scalar paths stay leaf code. */
+__attribute__((noinline)) static void freak_v3_shape_init_owned(
+        freak_v3_container *p, int64_t h, int64_t i, int64_t kind, int64_t value) {
+    if (kind == FREAK_V3_SHAPE) { freak_v3_no_cycle(h, value); p->shape_fields++; }
+    p->data[i] = freak_v3_copy(kind, value); p->kinds[i] = (unsigned char)kind;
+}
 void freak_v3_shape_init(int64_t h, int64_t i, int64_t kind, int64_t value) {
     freak_v3_kind(kind);
     freak_v3_container *p = freak_v3_object(h, true); freak_v3_index(p, i);
     if (p->kinds[i] != 255) freak_v3_fail("shape field initialized twice");
-    if (kind == FREAK_V3_SHAPE) freak_v3_no_cycle(h, value);
-    p->data[i] = freak_v3_copy(kind, value); p->kinds[i] = (unsigned char)kind;
+    if (kind <= FREAK_V3_NUM) { p->data[i] = value; p->kinds[i] = (unsigned char)kind; return; }
+    freak_v3_shape_init_owned(p, h, i, kind, value);
+}
+/* Constructor runs: up to eight consecutive fields of one shape, with kind
+   codes '0'..'4' in a terminated string. Every field keeps the checks of
+   freak_v3_shape_init; the handle is validated once because nothing in a
+   field initialisation can create or release a container slot. */
+void freak_v3_shape_init_run(int64_t h, int64_t start, int64_t kinds, int64_t count,
+        int64_t v0, int64_t v1, int64_t v2, int64_t v3,
+        int64_t v4, int64_t v5, int64_t v6, int64_t v7) {
+    int64_t values[8] = {v0, v1, v2, v3, v4, v5, v6, v7};
+    if (!kinds || (uint64_t)count > 8) freak_v3_fail("invalid shape field run");
+    const unsigned char *codes = (const unsigned char *)(intptr_t)kinds;
+    freak_v3_container *p = freak_v3_object(h, true);
+    for (int64_t j = 0; j < count; j++) {
+        int64_t kind = (int64_t)codes[j] - '0';
+        freak_v3_kind(kind);
+        int64_t i = (int64_t)((uint64_t)start + (uint64_t)j);
+        freak_v3_index(p, i);
+        if (p->kinds[i] != 255) freak_v3_fail("shape field initialized twice");
+        if (kind <= FREAK_V3_NUM) { p->data[i] = values[j]; p->kinds[i] = (unsigned char)kind; }
+        else freak_v3_shape_init_owned(p, h, i, kind, values[j]);
+    }
 }
 int64_t freak_v3_shape_get(int64_t h, int64_t i) { return freak_v3_field(h, i)->data[i]; }
-void freak_v3_shape_set(int64_t h, int64_t i, int64_t value) {
-    freak_v3_container *p = freak_v3_field(h, i); int64_t kind = p->kinds[i];
+__attribute__((noinline)) static void freak_v3_shape_set_owned_kind(
+        freak_v3_container *p, int64_t h, int64_t i, int64_t kind, int64_t value) {
     if (kind == FREAK_V3_SHAPE) freak_v3_no_cycle(h, value);
     int64_t copy = freak_v3_copy(kind, value);
     freak_v3_drop(kind, p->data[i]); p->data[i] = copy;
+}
+void freak_v3_shape_set(int64_t h, int64_t i, int64_t value) {
+    freak_v3_container *p = freak_v3_field(h, i); int64_t kind = p->kinds[i];
+    if (kind <= FREAK_V3_NUM) { p->data[i] = value; return; }
+    freak_v3_shape_set_owned_kind(p, h, i, kind, value);
 }
 int64_t freak_v3_shape_take(int64_t h, int64_t i) {
     freak_v3_container *p = freak_v3_field(h, i); int64_t value = p->data[i]; p->data[i] = 0;

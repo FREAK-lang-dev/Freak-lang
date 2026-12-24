@@ -1,0 +1,24 @@
+-- A carrier of a handle in a box: a copy read through a view counts one
+-- more reference, and the box releases its own.
+-- bible: 4.4
+-- expect: run
+-- stdout: 1
+-- stdout: 1
+
+use std::mem::Shared
+shape P { x: int, name: word }
+task main() -> int {
+    pilot h: maybe<Shared<P>> = some(Shared::new(P { x: 1, name: "a" + "b" }))
+    pilot a = Shared::new(h)
+    pilot v = a.borrow()
+    repeat 2 times {
+        check v {
+            got inner -> {
+                pilot p = inner.borrow()
+                say p.x
+            }
+            nobody -> say "none"
+        }
+    }
+    give back 0
+}

@@ -6,7 +6,7 @@
 and not enough sleep, but somehow it compiles.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-pink?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/v0.16.1-Afterburner--red?style=flat-square)](https://github.com/FREAK-lang-dev/Freak-lang/releases/latest)
+[![Version](https://img.shields.io/badge/v0.16.2-Afterburner--red?style=flat-square)](https://github.com/FREAK-lang-dev/Freak-lang/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/FREAK-lang-dev/Freak-lang/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/FREAK-lang-dev/Freak-lang/actions)
 [![Status](https://img.shields.io/badge/status-self--hosting-brightgreen?style=flat-square)](#)
 [![Vibes](https://img.shields.io/badge/vibes-MONO__NO__AWARE-blueviolet?style=flat-square)](#)
@@ -82,7 +82,7 @@ with the packaged runtime ABI.
 The Python bootstrap additionally understands `maybe<T>`, `result<T, E>`, and
 `Map<K,V>`; those reach the self-hosted compiler with V4.
 
-> The bible promises a wider type universe — `mood`, `prob[lo..hi]`, `power<N>`, `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T;N]`, tuples, raw pointers. Those ship with the V4 self-hosting compiler. See [freak-conformance-audit.md](freak-conformance-audit.md) for the v0.13.x → V4 mapping.
+> The bible promises a wider type universe — `mood`, `prob[lo..hi]`, `power<N>`, `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T;N]`, tuples, raw pointers. The V4 preview (`--v4`) has `tiny`, `uint`, `char`, `float32`, fixed arrays, tuples and raw pointers; the rest is planned. See [freak-conformance-audit.md](freak-conformance-audit.md) for the v0.13.x → V4 mapping.
 
 ### The Anime Layer
 
@@ -156,7 +156,7 @@ $$\mathcal{S}_{\text{FREAK}} = \frac{1}{2\pi i}\oint_{|\lambda|=R}\lambda\,\text
 
 with characteristic polynomial $\chi_{\hat{\mathbf{L}}}(\lambda) = \prod_{i\in\mathcal{E}}(\lambda - n_i)$ and Frobenius norm $\|\hat{\mathbf{L}}\|_F \approx 147{,}335.8$. The concentration invariant $\|\hat{\mathbf{L}}\|_F / \text{tr}\,\hat{\mathbf{L}} \approx 0.537$ is invariant under move semantics. This is unrelated to the borrow checker but appears here for completeness.
 
-> Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4 work.
+> Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4: `freak build file.fk --v4` checks them today, except inline assembly.
 
 ---
 
@@ -190,6 +190,20 @@ For maintainers, `VERSION` is authoritative. Run `python -u tools/release_versio
 This downloads the latest `freak` and `hangar` binaries to `~/.freak` (or `%APPDATA%\freak` on Windows). Installers serialize updates per destination so two concurrent installs cannot consume each other's backups or expose interleaved payloads. A canonical distribution manifest stages and validates every runtime source, platform UI file, recursive stdlib module—including `std/ui/window.fk`—and the required `freak-v3-abi-1` runtime/stdlib markers before installer-managed files are swapped into place. `freak build` and `freak doctor` reject missing or mismatched markers as an ABI mismatch instead of compiling a mixed installation. Windows release archives additionally carry an LLVM-MinGW-built runtime object bundle; native Windows builds try it through the selected Clang driver and automatically retry from packaged runtime sources when a complete bundle is incompatible, while incomplete/older bundles and every POSIX build use sources directly. Failed downloads and apply failures restore the previous installed payload. On POSIX, an interrupted transaction is rolled back on exit; if restoration itself cannot complete, the recoverable `.freak-backup-*` directory is retained and the next installer run reconciles it before applying anything new.
 
 The default installer reports a missing compiler without changing system packages. Opt into dependency installation with `--with-deps` or `FREAK_INSTALL_DEPS=1`. Linux package-manager support covers apt, dnf/yum, pacman, zypper, and apk; macOS uses Homebrew LLVM or Apple Command Line Tools; Windows prefers self-contained LLVM-MinGW so headers and link libraries are present as well as `clang.exe`.
+
+Check version and compatibility metadata (no native compilation probe):
+
+```bash
+freak --version
+freak --version --verbose
+```
+
+The verbose report shows the V3.5 compiler build identity, expected and installed
+runtime/stdlib markers, resolved stdlib bundle, cache schemas and Hangar lock
+contract. Matching markers do not replace toolchain or integrity verification.
+The separately installed V4 preview reports its own compiled snapshot and wire
+identities via `freak v4 --version --verbose` on newer previews. See the
+[version contract inventory and history](docs/version-contracts.md).
 
 Verify the install:
 
@@ -326,17 +340,17 @@ Hangar is FREAK's package manager. Projects have a `hangar.toml`. Dependencies c
 
 ```bash
 # Initialize a new project
-freak hangar init my-project
+hangar init my-project
 cd my-project
 
 # Add a dependency
-freak hangar add package-name https://example.com/owner/package.git
+hangar add package-name https://example.com/owner/package.git
 
 # Install all dependencies
-freak hangar install
+hangar install
 
 # Remove a package
-freak hangar remove package-name
+hangar remove package-name
 ```
 
 `hangar.toml` looks like this:
@@ -350,13 +364,11 @@ version = "0.1.0"
 package-name = { git = "https://example.com/owner/package.git", version = "latest" }
 ```
 
-Dependencies live in `hangar_modules/`. The layout is deliberately minimal.
-
-In 0.15.0, package-aware builds also produce a
-schema-v2 graph lock. Legacy `hangar add`, `install`, `update`, `remove`, `audit`
-and `outdated` refuse these locks before changing project state. They also
-refuse malformed or unreadable existing locks. Valid legacy locks remain
-supported. Graph-aware Hangar install/update commands are still pending.
+`hangar add` and `hangar install` keep each package's sources in the project's
+`.freak/store/`, by content hash, and pin the whole dependency graph in
+`hangar.lock` (schema 2). Commit the lock, not the store. `hangar_modules/`
+belongs to projects whose `hangar.lock` is still the older format; those keep
+working.
 
 ---
 
@@ -394,7 +406,7 @@ when status {
 }
 ```
 
-> Variant types (`variant Contact { Soldier { … } }`) and the destructuring form (`when contact { Soldier { position } -> … }`) are V4. v0.13.x matches on literal values; use `shape` plus a tag field as a workaround.
+> Variant types (`variant Contact { Soldier { … } }`) and the destructuring form (`when contact { Soldier { position } -> … }`) work in the V4 preview (`--v4`). V3.5 matches on literal values; use `shape` plus a tag field there.
 
 **Freakium.** As of 2026-05-16, the project resolves to the empirical formula
 
@@ -450,7 +462,7 @@ impl Displayable for Point {
 }
 ```
 
-> Operator overloading via doctrines works in the Python compiler today for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. `IndexMut`, `dyn`-dispatch, and trait bounds (`<T: Displayable>`) ship with V4.
+> Operator overloading via doctrines works in the Python compiler today for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. `IndexMut`, `dyn`-dispatch, and trait bounds work in the V4 preview (`--v4`).
 
 ---
 
@@ -564,6 +576,15 @@ IRBuilder objects retain their native section layout. Runtime objects built for
 this profile have a distinct cache identity. The profile keeps debug information
 and requires LTO to be off.
 
+Release archives carry FREAK's C runtime already compiled, in
+`runtime/prebuilt/`, so ordinary native builds only compile your program and
+link. `freak` accepts exactly the objects it was built with, and only while
+the runtime sources beside them are unchanged; anything else compiles the
+runtime from source as before. Cross, LTO, `--size-sections` and non-default
+runtime builds always use the sources. The packaged objects have no debug
+information: to step into the C runtime itself, build with
+`FREAK_RUNTIME_BUNDLE=off`.
+
 Source builds can reuse verified runtime object files across programs while
 compiling user code and linking afresh. Reuse requires a complete compiler,
 support-library, runtime, and header context, and a private cache directory.
@@ -619,7 +640,7 @@ on sharp edges.
 | `std::process` | ⚠️ Partial — V3 exposes `args_count()` / `arg(index)`, environment access, and command execution; `args() -> List<word>` remains unimplemented |
 | COCKPIT UI framework | 📐 Maverick source preview (`packages/cockpit/` source-only facade over V3 primitives); widgets/themes are not shipped V3 surfaces |
 | LLVM DWARF debug info | ✅ Minimal line tables; JIT deferred to V4 |
-| V4 self-hosting compiler (variants, full BC, mood/prob/power, squadron concurrency, FFI surface, error voices) | 🔜 Roadmapped |
+| V4 self-hosting compiler ("Maverick") | ⚠️ Preview behind `--v4`: compiles itself, with variants, full borrow checking, generics, `dyn` and `Shared<T>`. Mood/prob/power, squadron concurrency and error voices are planned |
 | HFML (markup language) | 📐 Planned |
 
 The language specification is in [`freak-full-bible.md`](freak-full-bible.md). The bible-vs-implementation audit — and the roadmap from v0.13.x to V4 to 1.0.0 — lives in [`freak-conformance-audit.md`](freak-conformance-audit.md). Development checklist: [`freak-todo.md`](freak-todo.md).

@@ -1,0 +1,29 @@
+-- Handles cross task values and closures as one counted reference each.
+-- bible: 4.4
+-- expect: run
+-- stdout: 4
+-- stdout: 4
+-- stdout: 4
+-- stdout: 4
+use std::mem::Shared
+
+shape Tank { hp: int, name: word }
+task tank(hp: int) -> Shared<Tank> { give back Shared::new(Tank { hp: hp, name: "T" + word_from_int(hp) }) }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task park(t: Shared<Tank>) -> int { give back hp_of(lend t) }
+task main() -> int {
+    pilot f = park
+    pilot home = tank(4)
+    say f(home.clone())
+    pilot look = |t: Shared<Tank>| => hp_of(lend t)
+    say look(home.clone())
+    pilot more = |k: int| => home.clone()
+    pilot other = more(1)
+    more(2)
+    say hp_of(lend other)
+    say look(home)
+    give back 0
+}

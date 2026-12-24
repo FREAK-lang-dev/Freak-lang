@@ -1226,7 +1226,15 @@ def main() -> int:
             git_output = output_parent / 'git-bundle'
             images = {'installed': installed, 'selected_clang_wrapper': wrapper, 'underlying_clang': clang}
             image_identities = save_git_build_capture(args.evidence, None, images)
-            git_result = bootstrap(installed, checkout, git_output, env)
+            git_env = env
+            if os.name == 'nt':
+                # Git Bash puts mingw64/bin before cmd/, whose git.exe is a
+                # wrapper. This one must find its system configuration itself.
+                exec_path = Path(subprocess.check_output(['git', '--exec-path'], text=True).strip())
+                git_bin = exec_path.parents[1] / 'bin'
+                assert (git_bin / 'git.exe').is_file(), git_bin
+                git_env = {**env, 'PATH': str(git_bin) + os.pathsep + env['PATH']}
+            git_result = bootstrap(installed, checkout, git_output, git_env)
             save_git_build_capture(args.evidence, git_result, images, image_identities)
             if os.name == 'nt':
                 raw=witness.read_bytes() if witness.exists() else b''
@@ -1254,6 +1262,44 @@ def main() -> int:
         contradictory = {**env, 'FREAK_HOME': str(root / 'absent-payload')}
         version = subprocess.run([preview, '--version'], cwd=root, env=contradictory, capture_output=True, timeout=30)
         assert version.returncode == 0 and stable_hash.encode() in version.stdout and report['source_input_sha256'].encode() in version.stdout, version
+        # Frozen bootstrap sources deliberately predate the current checkout's
+        # HIR v15 / MIR v10. The executable must report its actual locked
+        # constants, not a copied current-source inventory. This test is pinned
+        # to the frozen source contract; update expectations when re-pinning.
+        verbose_version = subprocess.run([preview, '--version', '--verbose'], cwd=root, env=contradictory, capture_output=True, timeout=30)
+        assert verbose_version.returncode == 0 and not verbose_version.stderr, verbose_version
+        assert verbose_version.stdout.startswith(version.stdout), verbose_version.stdout
+        expected_contracts = {
+            b'Lexer snapshot: freak-lex-snapshot-v1',
+            b'Parser snapshot: freak-parse-snapshot-v1',
+            b'Expansion snapshot: freak-expand-snapshot-v1',
+            b'HIR snapshot: freak-hir-snapshot-v11',
+            b'Resolve snapshot: freak-resolve-snapshot-v1',
+            b'Type snapshot: freak-ty-snapshot-v1',
+            b'MIR snapshot: freak-mir-snapshot-v9',
+            b'Borrowck snapshot: freak-borrowck-snapshot-v2',
+            b'Borrowck legacy reader: freak-borrowck-snapshot-v1',
+            b'Query snapshot: freak-query-snapshot-v1',
+            b'Macro API wire: freak-macro-api-contract-v1',
+            b'Target wire: freak-target-spec-v1',
+            b'Diagnostics snapshot: freak-diagnostics-snapshot-v1',
+            b'Semantic snapshot: freak-semantic-snapshot-v1',
+            b'Hover snapshot: freak-hover-snapshot-v1',
+            b'Definition snapshot: freak-definition-snapshot-v1',
+            b'Document symbols snapshot: freak-document-symbols-snapshot-v1',
+            b'Completion snapshot: freak-completion-snapshot-v1',
+            b'00-Unit snapshot: freak-00-unit-snapshot-v3',
+            b'00-Unit manifest: freak-00-unit-manifest-v1',
+            b'00-Unit diff: freak-00-unit-snapshot-diff-v1',
+            b'00-Unit diff input: freak-00-unit-snapshot-diff-input-v1',
+            b'00-Unit health: freak-00-unit-health-v1',
+        }
+        assert b"\r\r\n" not in verbose_version.stdout, verbose_version.stdout
+        additional = verbose_version.stdout[len(version.stdout):].splitlines()
+        assert additional[0].strip() == b'V4 snapshot and wire formats:', additional
+        reported = [line.strip() for line in additional[1:]]
+        assert len(reported) == len(expected_contracts) and set(reported) == expected_contracts, reported
+        checks.append('locked preview verbose identity uses compiled constants, preserves plain version prefix')
         program = root / "program é 日本 ' $ &.fk"
         program.write_text(PROGRAM, encoding='utf-8')
         documented_build = None
@@ -1325,15 +1371,39 @@ def main() -> int:
         runtime_file = relocated / 'runtime/freak_v4_word_runtime.c'
         prior = runtime_file.read_bytes()
         runtime_file.write_bytes(prior + b'\ncorrupt\n')
-        corrupt = subprocess.run([preview, '--version'], env=contradictory, capture_output=True, timeout=30)
-        assert corrupt.returncode != 0 and b'hash mismatch' in corrupt.stdout, corrupt
+        for version_args in (['--version'], ['--version', '--verbose']):
+            corrupt = subprocess.run([preview, *version_args], env=contradictory, capture_output=True, timeout=30)
+            assert corrupt.returncode != 0 and b'hash mismatch' in corrupt.stdout, corrupt
+            assert b'V4 snapshot and wire formats:' not in corrupt.stdout, corrupt
         runtime_file.write_bytes(prior)
         prior = engine.read_bytes()
         engine.write_bytes(prior + b'corrupt')
-        corrupt = subprocess.run([preview, '--version'], env=contradictory, capture_output=True, timeout=30)
-        assert corrupt.returncode != 0 and b'hash mismatch' in corrupt.stdout, corrupt
+        for version_args in (['--version'], ['--version', '--verbose']):
+            corrupt = subprocess.run([preview, *version_args], env=contradictory, capture_output=True, timeout=30)
+            assert corrupt.returncode != 0 and b'hash mismatch' in corrupt.stdout, corrupt
+            assert b'V4 snapshot and wire formats:' not in corrupt.stdout, corrupt
         engine.write_bytes(prior)
         checks.append('corrupted engine and private runtime byte inventory refused')
+        # A self-consistent metadata inventory can still describe a launcher
+        # that advertises verbose version reporting but cannot query its
+        # engine. The producer must exercise that operation before publication.
+        launcher_source = selected / 'tools/preview_launcher.fk'
+        prior_launcher = launcher_source.read_bytes()
+        prior_lock = (selected / 'bootstrap.lock').read_bytes()
+        report_arg = b'process::command_arg(report, "--version-contracts")'
+        assert prior_launcher.count(report_arg) == 1
+        try:
+            launcher_source.write_bytes(prior_launcher.replace(
+                report_arg, b'process::command_arg(report, "--version-contracts-invalid")'))
+            rewrite_lock(selected, 'tools/preview_launcher.fk')
+            incompatible = output_parent / 'incompatible-version-report'
+            rejected = bootstrap(installed, selected, incompatible, env)
+            failed(rejected, incompatible, output_parent)
+            assert b'native preview version contracts probe failed' in rejected.stdout, rejected
+        finally:
+            launcher_source.write_bytes(prior_launcher)
+            (selected / 'bootstrap.lock').write_bytes(prior_lock)
+        checks.append('advertised verbose operation verified before publication; incompatible launcher refused')
         # Frozen source mutations fail before creating an owned stage.
         crate = next(path for role, _, path in records if role == 'source')
         original = (selected / crate).read_bytes()

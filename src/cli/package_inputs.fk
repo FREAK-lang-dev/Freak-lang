@@ -5,6 +5,10 @@
 -- int64-BE mode=0, int64-BE content-length, then the exact unmodified bytes.
 -- A fixed header and int64-BE record count precede sorted records.
 
+-- Hash-domain identity for the canonical declared package input tree.
+-- Change only when the canonical serialization/meaning changes.
+pilot package_input_tree_domain = "FREAK-source-input-tree-v2"
+
 extern task freak_byte_buffer_write_buffer(dst: ByteBuffer, src: ByteBuffer) -> void
 
 pilot package_input_nodes = 0
@@ -443,7 +447,7 @@ task package_hash_declared_inputs_rooted_ex(node: int, root_ticket: int, manifes
     pilot created = array_new()
     pilot canonical: ByteBuffer = ByteBuffer::with_capacity(package_input_canonical_initial_cap)
     pilot logical: ByteBuffer = ByteBuffer::new()
-    canonical.write_word("FREAK-source-input-tree-v2\n")
+    canonical.write_word(package_input_tree_domain + "\n")
     canonical.write_int_be(array_len(package_pending_paths))
     pilot index = 0
     pilot valid = true

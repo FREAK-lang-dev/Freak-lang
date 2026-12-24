@@ -54,7 +54,9 @@ A body is `clean` or `blocked`. Any error stops the build after the
 
 - **Moves.** Non-copy values (`word`, lists, maps, shapes that own them,
   owned `dyn`, closures that capture owners) move on assignment, call and
-  return. Use after move is an error, also later in the same statement. A value moved on some paths only gets a
+  return. Use after move is an error, also later in the same statement, and
+  a move the next pass of a loop would repeat is one too, unless the value is
+  filled again first (`x = f(x)`). A task value is a code address and Copy. A value moved on some paths only gets a
   drop flag.
 - **Loans.** `lend` is shared, `lend mut` is exclusive. Loans are tracked
   through locals, aggregate fields (projection-aware holders), closure
@@ -70,6 +72,117 @@ A body is `clean` or `blocked`. Any error stops the build after the
 - **`Shared<T>` guards.** A `.borrow()` / `.borrow_mut()` guard may not
   escape. The `trust me` honor ladder and the raw-pointer surface are carried
   in MIR alongside these facts (see the record below).
+
+## Ownership contract
+
+What owns a value, who drops it, and where each rule is proven. Evidence
+names are `tests/v4_safety/cases/` files unless they start with `examples/`
+or `tests/`; `tests/v4_review_guards/test_ownership_contract.py` checks that
+every one exists.
+
+**Aggregates.** A shape, tuple, fixed array, route, `maybe` or `result` owns
+the owned values in its slots; a list, map or set owns its elements.
+
+- Moving a whole aggregate moves every part. Moving one part (`p.name`,
+  `t.1[0]`) leaves the others with the owner: the part cannot be read again,
+  the whole cannot be used, and the rest still drops at the owner's end. A
+  store to the part repairs it.
+  Evidence: `borrowck_moves/partial_move_sibling_fields`,
+  `borrowck_moves/partial_move_then_whole_use`,
+  `borrowck_moves/partial_move_repaired`,
+  `borrowck_moves/partial_move_repaired_one_branch`,
+  `examples/drops_native.fk`.
+- A part moved on some paths only is empty at the join, and its release of an
+  empty part does nothing; a whole aggregate moved on some paths only has a
+  drop flag. An element moved out of a list leaves a hole that a later read
+  refuses. Evidence: `borrowck_moves/branch_reinit_only_one_arm`,
+  `dyn/list_element_hole_panics`, `examples/lists_nested_native.fk`.
+- A store into a slot releases the slot's old value after the new one is
+  built. Evidence: `borrowck_moves/move_into_own_reassignment`,
+  `borrowck_moves/self_store_shadowed`, `examples/drops_try_native.fk`.
+- A part read off a temporary keeps that part and releases the rest at the
+  end of the statement's block. Evidence:
+  `borrowck_moves/temporary_part_use_after_move`,
+  `examples/temporaries_native.fk`.
+- A `when` or `check` arm takes only the part it binds. Evidence:
+  `borrowck_moves/when_payload_move_then_use`,
+  `examples/when_places_native.fk`.
+
+**Closure environments.** The environment lives in the frame that creates the
+closure.
+
+- A borrow or `mut` capture is the address of the owner's storage. The owner
+  keeps the value and drops it; a store through a `mut` capture releases the
+  old value in place. A `copy` capture is refused for owned values.
+  Evidence: `borrowck_closures/mut_capture_blocks_observe`,
+  `borrowck_closures/mut_closure_result_twice_run`,
+  `borrowck_closures/copy_capture_word`.
+- `move` moves the value into the environment, whose first word is its
+  release. The one call hands every captured value to the body, which drops
+  what it does not move on; a closure that is never called releases the
+  environment where it goes out of scope, under a flag when only some paths
+  call it. Evidence: `borrowck_closures/move_capture_conditional_run`,
+  `borrowck_closures/generic_closure_word_move_capture`,
+  `borrowck_closures/dyn_capture_moved_in`,
+  `examples/closures_owned_native.fk`.
+- An owning closure is one owner: it moves on assignment, and a second call
+  is a use after move. It never leaves its frame. Returning it, passing it as
+  a task value or storing it in another value is refused by name, because a
+  task value is a Copy pair of pointers that cannot own an environment.
+  Evidence: `borrowck_closures/oneshot_called_twice`,
+  `borrowck_closures/move_capture_then_use`, and the refusals in
+  `check_v4_native_closures_owned`.
+
+**Receivers and lends.** The mode in the signature decides, not the call
+site.
+
+- A by-value parameter or `self` is the callee's: it moves in at the call and
+  the callee drops it. Evidence: `borrowck_moves/method_value_self_consumes`,
+  `borrowck_moves/say_by_value_self_word_run`.
+- `lend` / `lend mut` (and `lend self` / `lend mut self`) is the address of
+  the caller's place. The callee never drops it and cannot move out of it; a
+  whole store through `lend mut` releases the caller's old value. Evidence:
+  `borrowck_lends/move_out_of_lend_param`,
+  `borrowck_lends/method_lend_self_write`,
+  `borrowck_moves/method_lend_mut_self_reuse`, `examples/lend_abi_native.fk`.
+- A returned loan owns nothing and keeps its arguments on loan while it is
+  used; a plain result ends the call's loans. Evidence:
+  `borrowck_lends/binary_result_loan_ends_run`,
+  `borrowck_lends/loan_local_reborrow_outlives`,
+  `borrowck_closures/mut_closure_result_twice_run`.
+- A receiver that is a temporary is stored first and dropped by the caller.
+  Evidence: `examples/temporaries_order_native.fk`.
+- A C boundary owns nothing: owned values cross only as `lend word` bytes.
+  Evidence: `examples/c_words_native.fk`.
+
+**Generics.** Ownership is decided per instance, after substitution. The
+template is checked for every type argument (a `T` moves unless it is known
+to be Copy), then each instance gets its own Meiya check, its own drop plan
+and its own closures, so `T = int` drops nothing where `T = List<word>` drops
+a list. No template reaches codegen. Evidence:
+`borrowck_moves/generic_instances_own_run`,
+`borrowck_moves/statement_generic_instance_moves_twice`,
+`borrowck_closures/generic_closure_word_move_capture`,
+`examples/generics_native.fk`, `examples/generics_lists_native.fk`,
+`tests/generic_instance_snapshot_smoke.fk`.
+
+**Panic path.** A panic ends the process: it reports, flushes and exits
+(status 101) or aborts, and unwinds no frame. No value is dropped on that
+path, no cleanup list names one, and codegen emits no landing pad, so a value
+that is half moved when the panic happens is never released twice. Unwinding
+(tier 5) replaces this rule with cleanup blocks from the same drop plan.
+Evidence: `borrowck_moves/panic_leaves_owners_alone`,
+`borrowck_moves/eventually_panic_ends_exit_path`,
+`numeric/trap_uses_panic_status`.
+
+**What Runtime MIR reads.** Whether a value is moved, needs a drop, its drop
+mode, whether it needs a flag and where cleanup runs are sealed in the drop
+plan. A body's loan set and its return-loan origins are Meiya facts too
+(`v4_borrowck_result_path_count` with `v4_borrowck_path_kind` rows `Loan`,
+`LoanMut`, `ReturnLoan` and `ReturnLoanMut`), valid while
+`v4_borrowck_result_is_current` holds. Runtime MIR carries no loans, so the
+transform reads neither, and a Runtime MIR snapshot does not exist: the plan
+is recomputed from Built MIR, and no snapshot code names it.
 
 ## What Meiya refuses by name
 
@@ -106,8 +219,8 @@ retain the same structural admission rules.
 
 `freak_mir_build` owns HIR/Resolve/TY-to-Built-MIR construction: source expression
 and statement lowering, scope and control-flow wiring, construction diagnostics,
-and checked compaction before publication. Its transitional syntax dependency
-allowlists are exact and shrinking. Moving lowering into the authority would
+and checked compaction before publication. It reads no token itself: `freak_hir`'s
+source forms say how a region is written, and the syntax allowlists are empty. Moving lowering into the authority would
 bypass that boundary, even though bootstrap compilation flattens the crates.
 
 The checker rejects every `v4_lex_`, `v4_parse_`, `v4_expand_`, `v4_hir_`,
@@ -200,7 +313,14 @@ address-of rvalues.
 **The transform may read** Built MIR, Meiya's sealed queries (is moved, needs
 drop, drop mode, flag required, loan set, return-loan origins, cleanup
 requirement) and TY layout facts. It references no lexer, parser, HIR,
-Resolve or LLVM emission task.
+Resolve or LLVM emission task. Today it asks Meiya only to run or reuse a
+check, read that check's diagnostics and per-body results, validate each
+local's drop fact, and publish the drop plan; whether a value is moved,
+needs a drop, its drop mode, whether it needs a flag and where cleanup runs
+arrive sealed inside that plan. `check_v4.py` holds the exact list
+(`MIR_TRANSFORM_MEIYA_QUERIES`). Loan sets and return-loan origins are not
+read, because Runtime MIR carries no loans; they join the list with their
+first Runtime MIR consumer.
 
 **Validation before codegen.** Every owned value is dropped exactly once or
 moved on every path to every exit, including a value dropped by replacement
@@ -209,8 +329,7 @@ analysis-only operation is left; every cleanup block ends in its exit's
 terminator; every block still has exactly one terminator.
 
 **Not in this contract:** a Runtime MIR snapshot (none until a consumer needs
-one), panic-path cleanup (waits for unwinding) and generic ownership before
-monomorphization.
+one) and panic-path cleanup (waits for unwinding).
 
 **Transition.** The sealed drop plan (`v4_mir_drop_plan_*`) already carries
 the drop rows above for owned locals. `freak_mir_transform` owns the Meiya
@@ -455,8 +574,9 @@ direct `Weak<T>.borrow()` and escaping `SharedMut<T>` guards produce targeted
 diagnostics. Guard escape checks are value-sensitive: an actual
 `SharedMut<T>` return is blocked, while `result<SharedMut<T>, BorrowError>`
 failure paths are not rejected just because the success arm could carry a
-guard. Runtime reference counters, borrow-state guards, `Send`/`Sync`, and
-backend allocation layout remain later slices.
+guard. Runtime counters, borrow-state guards and the box layout are native
+(see CODEGEN.md, "Native Shared and Weak"); `Send`/`Sync` remains a later
+slice.
 `trust me "..." on my honor as .level` now carries the honor ladder in MIR:
 `.cadet`, `.pilot`, `.ace`, `.commander`, and `.humanity` are validated,
 unknown levels diagnose, raw-pointer reads require at least `.cadet`, and

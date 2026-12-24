@@ -60,6 +60,230 @@ task main() -> int {
         self.assertIn('(let fixed x (word "a"))', out)
         self.assertIn("(call f (lend x) (lendmut y))", out)
 
+    def test_shadowing_renames(self):
+        out = fk2kernel.translate(EAT + """
+task main() -> int {
+    pilot a = "x"
+    if true {
+        pilot a = "y"
+        eat(a)
+    }
+    pilot a = "z"
+    say a
+    give back 0
+}""")
+        self.assertIn('(let mut a (word "x"))', out)
+        self.assertIn('(let mut a$1 (word "y")) (expr (call eat (val (var a$1))))', out)
+        self.assertIn('(let mut a$2 (word "z")) (expr (len a$2))', out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_loan_locals_end_at_last_use(self):
+        out = fk2kernel.translate("""
+shape P { x: int }
+task main() -> int {
+    pilot mut a = P { x: 4 }
+    pilot r = lend a
+    pilot k = r.x
+    a.x = 9
+    give back a.x + k
+}""")
+        self.assertIn("(letref mut r (lend a)) (let mut k (call $get.P.x (lend r))) (end r)", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_write_while_loan_is_live_is_refused(self):
+        out = fk2kernel.translate("""
+shape P { x: int }
+task main() -> int {
+    pilot mut a = P { x: 4 }
+    pilot r = lend a
+    a.x = 9
+    pilot k = r.x
+    give back 0
+}""")
+        self.assertIn("(let mut k (call $get.P.x (lend r))) (end r)", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out).split()[0], "check=reject")
+
+    def test_loan_rebind_and_lend_through(self):
+        out = fk2kernel.translate("""
+task look(lend w: word) -> int { give back w.length() }
+task main() -> int {
+    pilot a = "hi"
+    pilot b = "there"
+    pilot mut r = lend a
+    say r
+    r = lend b
+    pilot n = look(r)
+    give back n
+}""")
+        self.assertIn("(expr (len r)) (end r) (setref r (lend b))", out)
+        self.assertIn("(let mut n (call look (lend r))) (end r)", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_loan_used_by_give_back_stays_live(self):
+        out = fk2kernel.translate("""
+task look(lend w: word) -> int { give back w.length() }
+task main() -> int {
+    pilot a = "hi"
+    pilot r = lend a
+    give back look(r)
+}""")
+        self.assertNotIn("(end r)", out)
+        self.assertIn("(call look (lend r))", out)
+
+    def test_loan_ends_inside_the_arm_that_drops_it(self):
+        out = fk2kernel.translate("""
+task main() -> int {
+    pilot mut w = "a"
+    pilot r = lend mut w
+    if process::args_count() > 1 {
+        r = lend mut w
+        pilot s = lend w
+        say s
+    } else {
+        say r
+    }
+    give back 0
+}""")
+        self.assertIn("(if (lt (int 1) (int 1)) (seq (end r) (setref r (lendmut w)) (end r)", out)
+        self.assertIn("(seq (expr (len r)) (end r))", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_loop_keeps_a_loan_live_until_after_it(self):
+        out = fk2kernel.translate("""
+task main() -> int {
+    pilot mut w = "a"
+    pilot r = lend w
+    repeat 2 times { say r }
+    w = "b"
+    give back 0
+}""")
+        self.assertRegex(out, r"\(while .*\(expr \(len r\)\).*\) \(end r\) \(assign w")
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_loan_rebound_each_pass_is_dead_at_the_pass_start(self):
+        out = fk2kernel.translate("""
+task main() -> int {
+    pilot mut w = "a"
+    pilot mut r = lend mut w
+    repeat 2 times {
+        r = lend mut w
+    }
+    say r
+    give back 0
+}""")
+        self.assertIn("(seq (end r) (seq (setref r (lendmut w))", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_passing_a_lend_mut_loan_moves_it(self):
+        source = """
+task poke(lend mut w: word) -> int {
+    w = "z"
+    give back 0
+}
+task main() -> int {
+    pilot mut a = "x"
+    pilot r = lend mut a
+    poke(r)
+    poke(r)
+    give back 0
+}"""
+        out = fk2kernel.translate(source)
+        self.assertIn("(expr (call poke (lendmut r))) (end r) (expr (call poke (lendmut r)))", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out).split()[0], "check=reject")
+
+    def test_passing_a_lend_mut_loan_twice_in_one_statement_is_out(self):
+        head = """
+task poke(lend mut w: word) -> int {
+    w = "z"
+    give back 0
+}
+task main() -> int {
+    pilot mut a = "x"
+    pilot r = lend mut a
+"""
+        for body in ("    pilot n = poke(r) + poke(r)\n    give back n\n}",
+                     "    give back poke(r) + poke(r)\n}"):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(fk2kernel.OutOfFragment, "after a call passed on"):
+                    fk2kernel.translate(head + body)
+
+    def test_a_move_in_one_give_back_does_not_leak_into_the_next_task(self):
+        out = fk2kernel.translate("""
+task poke(lend mut w: word) -> int {
+    w = "z"
+    give back 0
+}
+task one() -> int {
+    pilot mut a = "x"
+    pilot r = lend mut a
+    give back poke(r)
+}
+task main() -> int {
+    pilot mut b = "y"
+    pilot r = lend mut b
+    give back poke(r)
+}""")
+        self.assertEqual(out.count("(call poke (lendmut r))"), 2)
+
+    def test_reading_after_passing_on_a_lend_mut_loan_is_out(self):
+        source = """
+task poke(lend mut w: word) -> int {
+    w = "z"
+    give back 0
+}
+task wlen(lend w: word) -> int {
+    give back w.length()
+}
+task main() -> int {
+    pilot mut a = "x"
+    pilot r = lend mut a
+    pilot n = poke(r) + wlen(lend a)
+    pilot m = poke(lend mut a) + 1
+    give back n + m
+}"""
+        with self.assertRaisesRegex(fk2kernel.OutOfFragment, "after a call passed on"):
+            fk2kernel.translate(source)
+        # A literal after the move, and a plain lend mut (not a loan local), are fine.
+        fk2kernel.translate(source.replace("    pilot n = poke(r) + wlen(lend a)\n", "    pilot n = poke(r) + 1\n"))
+
+    def test_rebinding_a_loan_to_another_shape_is_out(self):
+        source = """
+shape P { n: int }
+shape Q { n: int }
+task main() -> int {
+    pilot p = P { n: 1 }
+    pilot q = Q { n: 2 }
+    pilot r = lend p
+    r = lend q
+    give back 0
+}"""
+        with self.assertRaisesRegex(fk2kernel.OutOfFragment, "another type of loan"):
+            fk2kernel.translate(source)
+
+    def test_loan_and_plain_names_stay_apart(self):
+        out = fk2kernel.translate("""
+task main() -> int {
+    pilot a = "x"
+    if process::args_count() > 1 {
+        pilot r = lend a
+        say r
+    } else {
+        pilot r = "y"
+        say r
+    }
+    give back 0
+}""")
+        self.assertIn("(letref mut r (lend a))", out)
+        self.assertIn('(let mut r$1 (word "y"))', out)
+
     def test_shapes_become_opaque_move_values(self):
         out = fk2kernel.translate("""
 shape P { x: int, w: word }
@@ -191,7 +415,12 @@ task main() -> int {
         cases = {
             "use std::io\ntask main() -> int { give back 0 }": "top-level 'use'",
             "task main() -> int {\n pilot a: List<int> = []\n give back 0\n}": "type List",
-            "task main() -> int {\n pilot a = 1\n pilot a = 2\n give back 0\n}": "shadowing",
+            "task main() -> int {\n pilot a = 1\n pilot r = lend a\n give back r + 1\n}":
+                "value use of a loan local",
+            "shape P { x: int }\ntask main() -> int {\n pilot a = P { x: 1 }\n"
+            " pilot r = lend a.x\n give back 0\n}": "non-local place",
+            "task main() -> int {\n pilot a = 1\n pilot r = lend a\n pilot q = lend r\n"
+            " give back 0\n}": "reborrow",
             "task main() -> int {\n if true { give back 1 }\n give back 0\n}": "early give back",
             "task main() -> int {\n pilot x = 9223372036854775807\n give back 0\n}": "int range",
         }

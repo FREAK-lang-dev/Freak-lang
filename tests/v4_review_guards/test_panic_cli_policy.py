@@ -47,7 +47,7 @@ class PanicCliPolicy(unittest.TestCase):
                     if policy == "abort":
                         command.append("abort")
                     command.append("std=" + str(build.std_root()))
-                    run.assert_called_once_with(command, label="V4 compile: source.fk", timeout_seconds=900, memory_limit_mb=2048)
+                    run.assert_called_once_with(command, label="V4 compile: source.fk", timeout_seconds=900, memory_limit_mb=4096, output_limit_mb=256)
 
     def test_bootstrap_root_mode_spells_policy_before_named_std_root(self):
         module = "define i32 @main() { ret i32 0 }\n"
@@ -56,7 +56,7 @@ class PanicCliPolicy(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(build.emit_module(Path("compiler"), self.source, "target", root_mode="bootstrap"), module)
         command = ["compiler", str(self.source.resolve()), "target", "unwind", "bootstrap", "std=" + str(build.std_root())]
-        run.assert_called_once_with(command, label="V4 compile: source.fk", timeout_seconds=900, memory_limit_mb=2048)
+        run.assert_called_once_with(command, label="V4 compile: source.fk", timeout_seconds=900, memory_limit_mb=4096, output_limit_mb=256)
 
     def test_direct_invalid_policy_never_starts_compilation(self):
         for policy in ("", "ABORT", "catch", "abort\x00", "abort "):

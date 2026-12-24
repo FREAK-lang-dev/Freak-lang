@@ -40,7 +40,7 @@ POSITIVE_CASES = (
 )
 NORMAL_ROWS = (
     "compiler-array-ownership=ok", "compiler-array-tickets=ok",
-    "compiler-array-integer-facts=ok", "compiler-array-snapshot-join=ok",
+    "compiler-array-integer-facts=ok", "compiler-array-int-cells=ok", "compiler-array-snapshot-join=ok",
     "compiler-array-rollback-recovery=ok",
 )
 PROFILE_ROWS = {
@@ -52,6 +52,8 @@ EXIT_CASES = {
     "fatal-null-out": "FREAK: V4 compiler arrays: invalid result slot\n",
     "fatal-index-negative": "FREAK: array_set index -1 out of bounds (len 0)\n",
     "fatal-index-end": "FREAK: array_set index 0 out of bounds (len 0)\n",
+    "fatal-int-index-negative": "FREAK: array_set index -1 out of bounds (len 0)\n",
+    "fatal-int-index-end": "FREAK: array_set index 0 out of bounds (len 0)\n",
     "fatal-push-resource": "FREAK: V4 compiler arrays: out of memory growing array\n",
     "fatal-set-resource": "FREAK: V4 compiler arrays: out of memory replacing array word\n",
     "fatal-get-resource": "FREAK: V4 compiler arrays: out of memory copying array word\n",
@@ -460,7 +462,7 @@ def main() -> int:
         except BaseException:
             pass
         raise
-    print(f"Private compiler-array prerequisite PASS: 18 positive executions,45 exact rejections, "
+    print(f"Private compiler-array prerequisite PASS: 18 positive executions,51 exact rejections, "
           f"{len(report['capabilities'])} real capabilities; {'plain' if args.plain else 'ASan/UBSan'}", flush=True)
     return 0
 

@@ -10,6 +10,12 @@ src/cli/version.fk
 src/cli/stopwatch.fk
 src/cli/view.fk
 src/cli/fx.fk
+src/cli/skull.fk
+src/cli/temper.fk
+src/cli/logo.fk
+src/cli/board.fk
+src/cli/waifu.fk
+src/cli/waifu_art.fk
 src/diagnostics/embedded_cast.fk
 src/cli/diagnostic_cast.fk
 src/cli/diagnostic_cast_adapter.fk
@@ -28,6 +34,7 @@ src/cli/std_sign.fk
 src/cli/std_store.fk
 src/cli/std_commands.fk
 src/cli/runtime_cache.fk
+src/cli/runtime_prebuilt.fk
 src/cli/build.fk
 src/cli/irbuilder.fk
 src/cli/run.fk

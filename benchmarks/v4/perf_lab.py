@@ -8,8 +8,9 @@ host, no timing thresholds). Routes:
 * ``v4``: ``build_v4.py SRC -o BIN [--bootstrap-root] --compiler V4``, the
   V4 development route: V4 compiles to an LLVM module, Clang links it at -O2
   with the hash-cached runtime objects. ``--v4-compiler`` is the compiler
-  ``build_v4.bootstrap`` makes by default (built from V3.5's C at -O0, as
-  ``freak bootstrap-v4`` builds the release engine).
+  ``build_v4.bootstrap`` makes from V3.5's C at the level
+  ``freak bootstrap-v4`` builds the release engine with (read from
+  ``src/cli/bootstrap.fk``).
 * ``v4-o2`` (``--v4-o2-compiler``): the same route with a V4 compiler whose
   C was compiled at -O2 (``build_v4.bootstrap(clang, 2)``): what an -O2
   engine build would buy, not what ships.
@@ -78,6 +79,8 @@ import run_parity  # noqa: E402
 from runtime_vs_v3 import STOP_GRACE_SECONDS  # noqa: E402
 
 SCHEMA = "freak.v4.perf-lab.v1"
+# Characters of a failed build's output the JSON report keeps.
+LOG_TAIL = 2000
 # The shapes and sizes named in the release checklist row's brief: the
 # sibling-loop residual shape across four doublings, and the three linear
 # shapes at the size where earlier reports put V3 and V4 near each other.
@@ -101,6 +104,9 @@ def clean_env() -> dict[str, str]:
     for key in ("FREAK_HOME", "FREAK_IRBUILDER", "FREAK_IRBUILDER_TRACE", "FREAK_V4_COMPILER",
                 "FREAK_TIMINGS", "CFLAGS", "LDFLAGS"):
         env.pop(key, None)
+    # The V3.5 CLI looks for Clang in its own order; V4 takes PATH's. One
+    # comparison uses one Clang, the one the report names.
+    env["FREAK_CLANG"] = shutil.which("clang") or "clang"
     return env
 
 
@@ -160,7 +166,7 @@ def timed(command: list[str], cwd: Path) -> dict:
         exit_code = exit_code or TIMEOUT_EXIT
     return {"wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
             "maxrss_kib": maxrss_kib(usage), "exit": exit_code, "timed_out": timed_out.is_set(),
-            "log": text[-2000:], "module_markers": len(MODULE_MARKER.findall(text))}
+            "log": text[-LOG_TAIL:], "output": text, "module_markers": len(MODULE_MARKER.findall(text))}
 
 
 def maxrss_kib(usage) -> int:
@@ -387,6 +393,15 @@ def corpus_summary(rows: list[dict], routes: list[str]) -> dict:
     return summary
 
 
+def shipping_engine_opt() -> int:
+    """The Clang level ``freak bootstrap-v4`` compiles the V4 engine with."""
+    source = (ROOT / "src" / "cli" / "bootstrap.fk").read_text(encoding="utf-8")
+    levels = re.findall(r'^pilot CLI_BOOTSTRAP_ENGINE_OPT = "([0-3])"\r?$', source, re.MULTILINE)
+    if len(levels) != 1:
+        raise RuntimeError(f"src/cli/bootstrap.fk names {len(levels)} engine levels, expected one")
+    return int(levels[0])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--freak", type=Path, default=ROOT / "build" / "freak", help="the V3.5 CLI")
@@ -411,7 +426,7 @@ def main() -> int:
     if args.v4_compiler is None:
         sys.path.insert(0, str(TOOLS))
         import build_v4
-        args.v4_compiler = build_v4.bootstrap(clang)
+        args.v4_compiler = build_v4.bootstrap(clang, shipping_engine_opt(), allow_prebuilt=False)
     args.v4_compiler = args.v4_compiler.resolve()
     args.routes = ["v4", "v35-c"]
     if args.v4_o2_compiler:

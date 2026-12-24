@@ -1,0 +1,27 @@
+-- A carrier drops the box inside the shape it holds once, taken or not.
+-- bible: 1.6
+-- expect: run
+-- stdout: 2
+-- stdout: none
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+shape Holder { u: dyn Unit }
+task show(m: maybe<Holder>) -> void {
+    check m {
+        got h -> say h.u.power()
+        nobody -> say "none"
+    }
+}
+task main() -> int {
+    pilot unopened: maybe<Holder> = some(Holder { u: tank(1) })
+    show(some(Holder { u: tank(2) }))
+    show(nobody)
+    give back 0
+}

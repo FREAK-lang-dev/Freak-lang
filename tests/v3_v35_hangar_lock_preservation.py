@@ -1016,7 +1016,7 @@ def execute(args, root: Path, recorder: Recorder, receipt: dict,
     assert code == 23 and output == "injected Git attempt\n", output
     assert report.read_bytes() == b"attempted Git\n", "Git witness did not record actual execution"
     report.write_bytes(b"")
-    invocations = [("freak", freak, ["hangar"]), ("standalone", hangar, [])]
+    invocations = [("standalone", hangar, [])]
     diamond = root / "diamond"
     source_project = REPO / "examples/v35/package-consumer"
     copied_directories = tuple(path.relative_to(source_project)

@@ -1023,6 +1023,30 @@ task cli_run_cache_record(fingerprint: word, binary: word) -> word {
     give back fingerprint + "|artifact=" + artifact
 }
 
+-- Another build may replace the proof while it is read. An unreadable proof
+-- proves nothing, so it counts as a mismatch instead of ending freak.
+task cli_run_proof_matches(cache_file: word, record: word) -> bool {
+    pilot read = fs::read_ticket(cache_file)
+    if not fs::result_ok(read) {
+        fs::result_release(read)
+        give back false
+    }
+    pilot proof: word = fs::result_word(read)
+    fs::result_release(read)
+    give back proof == record
+}
+
+-- A write that loses to another build is not fatal: the launch check then
+-- finds no matching proof and refuses to run the binary.
+task cli_run_proof_write(cache_file: word, record: word) -> void {
+    pilot written = fs::write_checked(cache_file, record)
+    if not fs::result_ok(written) {
+        cli_view_live_clear()
+        say "  Could not save the run proof " + cache_file + ": " + fs::result_error(written)
+    }
+    fs::result_release(written)
+}
+
 task cli_run_program(run_path: word, program_arg_start: int) -> int {
     -- Program arguments are independent argv entries. Never render them as
     -- shell text: empty words and metacharacters must reach the child intact.
@@ -1115,7 +1139,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
 
     if fingerprint != "" and fs::exists(binary) and fs::exists(cache_file) {
         pilot expected_record = cli_run_cache_record(fingerprint, binary)
-        if expected_record != "" and fs::read(cache_file) == expected_record { cache_hit = true }
+        if expected_record != "" and cli_run_proof_matches(cache_file, expected_record) { cache_hit = true }
     }
     if cache_hit { cli_view_quiet_step_end(lookup_lap, "Run cache lookup (hit)") } else { cli_view_quiet_step_end(lookup_lap, "Run cache lookup") }
 
@@ -1150,7 +1174,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
             say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " The built executable could not be hashed."
             give back 1
         }
-        fs::write(cache_file, confirmed_record)
+        cli_run_proof_write(cache_file, confirmed_record)
     }
 
     -- Revalidate both inputs and the output artifact immediately before
@@ -1158,7 +1182,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
     -- replaced binaries that appear after the initial cache decision.
     pilot launch_fingerprint = cli_run_fingerprint(src_file, target, profile, opt, lto, runtime_policy, runtime_stats, cross)
     pilot launch_record = cli_run_cache_record(launch_fingerprint, binary)
-    if launch_fingerprint == "" or launch_record == "" or launch_fingerprint != fingerprint or not fs::exists(cache_file) or fs::read(cache_file) != launch_record {
+    if launch_fingerprint == "" or launch_record == "" or launch_fingerprint != fingerprint or not fs::exists(cache_file) or not cli_run_proof_matches(cache_file, launch_record) {
         if fs::exists(cache_file) { fs::delete(cache_file) }
         say ""
         cli_run_report_launch_conflict(src_file, binary, target, launch_fingerprint == "" or launch_fingerprint != fingerprint)

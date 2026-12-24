@@ -68,6 +68,7 @@ hangar_cache/
 # Claude Code (worktrees, per-project state, local settings)
 .claude/
 .llvm-irbuilder/
+.lto-cache/
 freakc/runtime/LLVM-C.dll
 
 # per-package Hangar caches made by local `freak test` runs

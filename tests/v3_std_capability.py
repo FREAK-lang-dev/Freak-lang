@@ -68,7 +68,7 @@ def check_marker_decoder(repo: Path, root: Path, invoke) -> None:
     """Exercise the actual reader's decoder, including failed transport frames."""
     implementation = (repo / "src/cli/build.fk").read_text(encoding="utf-8")
     helpers = implementation[implementation.index("task cli_std_marker_path_hex("):
-                             implementation.index("task cli_payload_std_api_value(")]
+                             implementation.index("task cli_payload_marker_value(")]
     token = b"freak-v3-std-api-1"
     frame = lambda data: "FREAK_STD_HEX:" + data.hex() + ":END"
     cases = [
@@ -111,6 +111,51 @@ def check_marker_decoder(repo: Path, root: Path, invoke) -> None:
         assert run.stdout.splitlines() == [value for _, value in cases] + [
             b"path %HOME% & quote ' ".hex()], run.stdout + run.stderr
     print("PASS C/LLVM exact marker decoder: framing, all 256 bytes, path encoding, 4096-byte bound")
+
+
+def check_linked_payload(root: Path, payload: Path, env: dict[str, str], invoke) -> None:
+    """Scoop's `current` is a junction and a Homebrew prefix may be a symlink."""
+    link = root / "current"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(payload), str(link))
+    else:
+        link.symlink_to(payload, target_is_directory=True)
+    selected = env["FREAK_HOME"]
+    env["FREAK_HOME"] = str(link)
+    try:
+        source = root / "linked.fk"
+        source.write_text('task main() { say "LINKED_PAYLOAD" }\n', encoding="utf-8")
+        result = invoke("run", str(source))
+        assert result.returncode == 0 and "LINKED_PAYLOAD" in result.stdout, result.stdout + result.stderr
+        created = invoke("init", str(root / "linked-project"))
+        assert created.returncode == 0, created.stdout + created.stderr
+        assert (root / "linked-project/hangar.toml").is_file()
+    finally:
+        env["FREAK_HOME"] = selected
+        # Removes the link, never the payload behind it.
+        link.rmdir() if sys.platform == "win32" else link.unlink()
+
+
+def check_unlistable_parent(root: Path, payload: Path, env: dict[str, str], invoke) -> None:
+    """A parent such as /home may be 0711: entering it is allowed, listing it is not."""
+    if not sys.platform.startswith("linux") or os.geteuid() == 0:
+        return  # macOS has no O_PATH, and root reads every directory.
+    parent = root / "unlistable"
+    parent.mkdir()
+    moved = parent / "freak"
+    payload.rename(moved)
+    selected = env["FREAK_HOME"]
+    env["FREAK_HOME"] = str(moved)
+    parent.chmod(0o311)
+    try:
+        report = json.loads(invoke("doctor", "--json").stdout)
+        assert report["checks"]["stdlib_api"]["ok"] is True, report
+    finally:
+        parent.chmod(0o700)
+        moved.rename(payload)
+        env["FREAK_HOME"] = selected
 
 
 def main() -> int:
@@ -159,6 +204,8 @@ def main() -> int:
         env["FREAK_UPGRADE_SCRIPT"] = str(fix)
 
         check_marker_decoder(repo, root, invoke)
+        check_linked_payload(root, payload, env, invoke)
+        check_unlistable_parent(root, payload, env, invoke)
         for backend in ("--c", "--llvm"):
             warm = root / f"warm{backend}.fk"
             cold = root / f"cold{backend}.fk"

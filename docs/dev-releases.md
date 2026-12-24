@@ -43,7 +43,8 @@ downloadable; older ones are deleted, but their tags stay.
 set to `on`. Anything else turns them off.
 
 **By hand.** Run the *Dev release* workflow from the Actions tab. That ignores
-the three-day wait and nothing else. *dry_run* builds without publishing.
+the three-day wait and nothing else. *dry_run* builds without publishing; as it
+creates no tag, it also accepts workflow files that changed since the nightly.
 
 ## Promoting one to a release
 
@@ -61,6 +62,7 @@ python -u tools/dev_release.py check-promotion v0.17.0-dev.3
 ```
 
 `check-promotion` fails if anything but release prep changed on top of the dev
-build. Then tag that commit `v0.17.0` and push the tag, which starts
-`release.yml`. Finally open a pull request from the branch so `main` gets the
+build. Then push the branch and run the *Release prebuild* workflow on it, so
+the files are ready before the tag ([releasing.md](releasing.md)). Tag that
+commit `v0.17.0` and push the tag, which starts `release.yml`. Finally open a pull request from the branch so `main` gets the
 version bump and changelog too.

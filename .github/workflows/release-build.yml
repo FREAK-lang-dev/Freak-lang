@@ -87,6 +87,13 @@ jobs:
             echo "LINK_FLAGS=" >> "$GITHUB_ENV"
           fi
 
+      - name: Stamp the exact release version into the build
+        if: startsWith(inputs.build_id, 'release-v')
+        shell: bash
+        # Sources between releases report the next patch as a prerelease
+        # (e.g. 0.16.2-dev); only a tagged release build reports the release itself.
+        run: python -u tools/release_version.py stamp --tag "v${{ inputs.version }}"
+
       - name: Build V3 compiler (two current-source generations)
         shell: bash
         run: |
@@ -101,6 +108,19 @@ jobs:
       - name: Fetch pinned LLVM for the IRBuilder
         shell: bash
         run: python -u tools/irbuilder_cli.py fetch --dest "$RUNNER_TEMP/freak-llvm"
+
+      # Ships as runtime/prebuilt/. Built before the CLI, which is stamped
+      # with the manifest's SHA-256 and accepts no other set.
+      - name: Compile the packaged runtime objects
+        shell: bash
+        run: |
+          clangs=()
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            # MinGW and MSVC Clangs can't link each other's objects; the
+            # runner's own LLVM is the MSVC one.
+            clangs=(--clang "$FREAK_CLANG" --clang "C:/Program Files/LLVM/bin/clang.exe")
+          fi
+          python -u tools/prebuilt_runtime.py build --out build/prebuilt "${clangs[@]}"
 
       - name: Build full CLI (Stage 2 — current V3 compiler + CLI + Hangar)
         shell: bash
@@ -121,6 +141,7 @@ jobs:
           assert text.count(marker) == 1, "build identity marker not found once"
           cli.write_text(text.replace(marker, f'pilot FREAK_V35_BUILD_ID = "{os.environ["BUILD_ID"]}"'), encoding="utf-8")
           PY
+          python -u tools/prebuilt_runtime.py stamp --out build/prebuilt --cli build/freakc_cli.fk
           ./build/freakc_v3_stage2${{ matrix.ext }} build/freakc_cli.fk --c
           # 0.16.0: the released freak lowers V3.5 programs through the
           # in-process LLVM IRBuilder (static LLVM; LLVM-C.dll on Windows).
@@ -184,10 +205,19 @@ jobs:
             cp freakc/runtime/freak_ui_win32.obj dist/freak/runtime/
             cp freakc/runtime/LLVM-C.dll dist/freak/runtime/
           fi
+          cp -R build/prebuilt dist/freak/runtime/prebuilt
           cp packaging/distribution-files.manifest dist/freak/distribution-files.manifest
           # Standalone binaries for direct download
           cp build/freak${{ matrix.ext }} dist/freak-${{ matrix.target }}${{ matrix.ext }}
           cp build/hangar${{ matrix.ext }} dist/hangar-${{ matrix.target }}${{ matrix.ext }}
+
+      - name: Smoke the packaged runtime objects
+        shell: bash
+        run: |
+          python -u tests/v3_prebuilt_runtime.py --install dist/freak
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            FREAK_CLANG="C:/Program Files/LLVM/bin/clang.exe" python -u tests/v3_prebuilt_runtime.py --install dist/freak
+          fi
 
       # `freak v4` forwards to <install root>/v4/freak-v4. Build that bundle
       # with the staged, installed-layout CLI from this commit's own

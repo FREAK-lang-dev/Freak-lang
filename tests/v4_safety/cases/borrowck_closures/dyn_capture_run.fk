@@ -1,0 +1,32 @@
+-- A borrow capture reads the owner's dyn value and a mut capture changes it.
+-- bible: 5.2
+-- expect: run
+-- stdout: 10
+-- stdout: 6
+-- stdout: 12
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot mut unit: dyn Unit = tank(9)
+    pilot look = |k: int| => k + unit.power()
+    say look(1)
+    pilot wound = mut |k: int| { unit.hit(k) }
+    wound(1)
+    wound(2)
+    say unit.power()
+    pilot outer = |k: int| {
+        pilot inner = |j: int| => j * unit.power()
+        give back inner(k)
+    }
+    say outer(2)
+    give back 0
+}

@@ -347,11 +347,11 @@ task v35_while_contract_run(mode: int) -> void {
         say "v35-while-contract case=" + word_from_int(mode) + " heading-rejected=true module=false"
         give back
     }
-    if (mode >= 1 and mode <= 5) or mode == 22 or mode == 23 or mode == 24 or mode == 25 or mode == 28 or (mode >= 68 and mode <= 73) {
+    if (mode >= 1 and mode <= 5) or mode == 22 or mode == 23 or mode == 24 or mode == 25 or mode == 28 or (mode >= 68 and mode <= 72) {
         pilot expected = "while condition must be bool"
         if mode == 3 or mode == 4 { expected = "while loop requires a condition" }
         if mode == 5 or mode == 24 or mode == 25 or mode == 68 or mode == 69 { expected = "while loop requires a body" }
-        if mode == 22 or mode == 23 or mode == 73 { expected = "unsupported while condition" }
+        if mode == 22 or mode == 23 { expected = "unsupported while condition" }
         if mode == 70 { expected = "shape field type mismatch" }
         if mode == 71 { expected = "unknown shape field" }
         pilot found = false
@@ -400,7 +400,7 @@ task v35_while_contract_run(mode: int) -> void {
         v35_while_contract_assert(v4_diag_message(v4_mir_diag(mir, 0)) == "unknown task: launch", "legacy launch callee named by MIR")
     }
     if (mode >= 38 and mode <= 59) or mode == 77 or mode == 80 or mode == 81 {
-        v35_while_contract_assert(v4_mir_pattern_is_simple_local("While") and v4_mir_pattern_is_simple_local("WHILE") and not v4_mir_pattern_is_simple_local("while"), "exact pattern binding spelling")
+        v35_while_contract_assert(v4_hir_pattern_is_name("While") and v4_hir_pattern_is_name("WHILE") and not v4_hir_pattern_is_name("while"), "exact pattern binding spelling")
         pilot token = 0
         pilot seen_name = false
         repeat until token >= v4_lex_token_count(stream) {
@@ -463,6 +463,7 @@ task v35_while_contract_run(mode: int) -> void {
     if mode == 13 { v35_while_contract_assert(positive == 0 and inverted == 0, "existing keyword local compatible") }
     if mode == 21 or mode == 26 or mode == 35 or mode == 36 { v35_while_contract_assert(positive == 2 and inverted == 0, "quoted names or separated bodies remain valid") }
     if mode == 27 { v35_while_contract_assert(positive == 1 and inverted == 0, "grouped condition separated body") }
+    if mode == 73 { v35_while_contract_assert(positive == 1 and inverted == 0, "a field read from a constructor is a bool condition") }
     if mode == 41 { v35_while_contract_assert(positive == 1 and inverted == 0, "uppercase local is a bool condition") }
     if (mode >= 61 and mode <= 67) or mode == 78 or mode == 79 { v35_while_contract_assert(positive == 1 and inverted == 0, "complete constructor condition owns the following body") }
     if mode == 60 { v35_while_contract_assert(positive == 0 and inverted == 0, "constructor Boolean expression initializer baseline") }
@@ -506,10 +507,11 @@ task v35_while_contract_run(mode: int) -> void {
         pilot routed = v4_codegen_llvm_lower_owned_mir(0, mir)
         v35_while_contract_assert(v4_codegen_llvm_native_module_error(routed) == "" and v4_codegen_llvm_module_text(routed, v4_target_spec_new("x86_64-unknown-linux-gnu")) != "", "route while condition publishes natively")
     }
-    -- Shape and route Eq through their impl methods now lower natively.
-    if (mode >= 60 and mode <= 64) or mode == 66 or mode == 67 or mode == 78 or mode == 79 {
+    -- Shape and route Eq through their impl methods, and a field of a
+    -- constructed shape, lower natively.
+    if (mode >= 60 and mode <= 64) or mode == 66 or mode == 67 or mode == 73 or mode == 78 or mode == 79 {
         pilot published = v4_codegen_llvm_lower_owned_mir(0, mir)
-        v35_while_contract_assert(v4_codegen_llvm_native_module_error(published) == "" and v4_codegen_llvm_module_text(published, v4_target_spec_new("x86_64-unknown-linux-gnu")) != "", "shape Eq impl method publishes natively")
+        v35_while_contract_assert(v4_codegen_llvm_native_module_error(published) == "" and v4_codegen_llvm_module_text(published, v4_target_spec_new("x86_64-unknown-linux-gnu")) != "", "shape condition publishes natively")
     }
     say "v35-while-contract case=" + word_from_int(mode) + " frontend=true positive=" + word_from_int(positive) + " inverted=" + word_from_int(inverted) + " restore=true"
 }

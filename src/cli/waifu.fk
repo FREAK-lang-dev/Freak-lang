@@ -1,0 +1,356 @@
+-- ===================================================================
+-- FREAK CLI — Captain Tomoshi (waifu mode, off by default)
+-- ===================================================================
+-- FREAK's flight captain, 27, an original character. With --waifu (or
+-- FREAK_WAIFU=1) she shares the stage while a command works and reacts to the
+-- result. The result is always printed first and in full; she only comments
+-- under it. She follows the motion policy in fx.fk, never waits, and never
+-- appears in plain output (pipes, CI, FREAK_PLAIN).
+--
+-- She has two bodies, both generated into waifu_art.fk by
+-- tools/waifu/tomoshi.py (redraw or recolour her there):
+--   image   240x240 Sixel, for terminals that can show pictures
+--   pixels  32x32 half-block pixels, for every other terminal
+-- FREAK_WAIFU_ART=image|pixels overrides the choice.
+-- ===================================================================
+
+pilot cli_waifu_on = false
+
+pilot CLI_WAIFU_IDLE = 0
+pilot CLI_WAIFU_TALK = 1
+pilot CLI_WAIFU_BLINK = 2
+pilot CLI_WAIFU_DERE = 3
+pilot CLI_WAIFU_JUDGE = 4
+pilot CLI_WAIFU_HAPPY = 5
+pilot CLI_WAIFU_WINK = 6
+pilot CLI_WAIFU_RAGE = 7
+
+-- Columns between her and whatever is next to her.
+pilot CLI_WAIFU_GAP = 2
+
+-- True when she comments on results; the usual closing quote then stays out.
+task cli_waifu_here() -> bool {
+    give back cli_waifu_on and view_live
+}
+
+-- ── Which body ───────────────────────────────────────
+
+-- -1 not looked yet, 0 pixels, 1 image.
+pilot cli_waifu_art = -1
+-- Size of a character cell in pixels. Windows Terminal always scales Sixel as
+-- if a cell were 10x20; other terminals are asked.
+pilot cli_waifu_cell_w = 10
+pilot cli_waifu_cell_h = 20
+-- Cells below 18 pixels would cut her chin off the nine-row stage. Above 30 she
+-- would shrink to a stamp.
+pilot CLI_WAIFU_CELL_MIN = 18
+pilot CLI_WAIFU_CELL_MAX = 30
+-- Asks the terminal for its cell size (CSI 16 t) and features (CSI c; 4 means
+-- Sixel). Every terminal answers the second, so it ends the wait; `time 2`
+-- gives up after 0.2 s of silence.
+pilot CLI_WAIFU_ASK = "exec 2>/dev/null </dev/tty; old=$(stty -g) || exit 0; trap 'stty \"$old\"' EXIT; stty raw -echo min 0 time 2; printf '\\033[16t\\033[c' >/dev/tty; reply=; while part=$(dd bs=64 count=1); [ -n \"$part\" ]; do reply=\"$reply$part\"; case $part in *c) break;; esac; done; printf %s \"$reply\" | tr '\\033' '~'"
+
+task cli_waifu_image() -> bool {
+    if cli_waifu_art >= 0 { give back cli_waifu_art == 1 }
+    cli_waifu_art = 0
+    pilot wanted = process::env("FREAK_WAIFU_ART")
+    if wanted == "pixels" { give back false }
+    -- The image needs the cursor to move, and pixels need no terminal support.
+    if cli_fx_motion == CLI_FX_OFF or C_RESET == "" or CLI_ASCII_ART { give back false }
+    if process::platform_is_windows() {
+        -- Windows Terminal, which shows Sixel since 1.22.
+        if wanted == "image" or process::env("WT_SESSION") != "" { cli_waifu_art = 1 }
+        give back cli_waifu_art == 1
+    }
+    pilot reply = process::exec_capture(CLI_WAIFU_ASK)
+    pilot sixel = false
+    pilot parts = reply.trim()
+    -- Replies look like ~[6;20;10t~[?62;4;22c
+    pilot at = cli_waifu_find(parts, "~[6;", 0)
+    if at >= 0 {
+        pilot middle = cli_waifu_find(parts, ";", at + 4)
+        pilot last = cli_waifu_find(parts, "t", at + 4)
+        if middle > 0 and last > middle {
+            pilot high = parts.substring(at + 4, middle - at - 4)
+            pilot wide = parts.substring(middle + 1, last - middle - 1)
+            if cli_fx_decimal(high) and cli_fx_decimal(wide) and high.to_int() > 0 and wide.to_int() > 0 {
+                cli_waifu_cell_h = high.to_int()
+                cli_waifu_cell_w = wide.to_int()
+            }
+        }
+    }
+    pilot features = cli_waifu_find(parts, "~[?", 0)
+    if features >= 0 {
+        pilot list = parts.substring(features + 3, parts.length() - features - 3)
+        sixel = list.contains(";4;") or list.contains(";4c")
+    }
+    if (sixel and cli_waifu_cell_h >= CLI_WAIFU_CELL_MIN and cli_waifu_cell_h <= CLI_WAIFU_CELL_MAX) or wanted == "image" { cli_waifu_art = 1 }
+    give back cli_waifu_art == 1
+}
+
+task cli_waifu_find(text: word, piece: word, start: int) -> int {
+    pilot i = start
+    repeat until i + piece.length() > text.length() {
+        if text.substring(i, piece.length()) == piece { give back i }
+        i += 1
+    }
+    give back -1
+}
+
+-- ── Pixels ───────────────────────────────────────────
+
+-- First of her palette entries, in the order of CLI_WAIFU_INKS.
+pilot CLI_WAIFU_BASE = 217
+-- The stage shows her from the brim of the cap to the chin: a CLI_WAIFU_W wide
+-- window into the portrait.
+pilot CLI_WAIFU_W = 24
+pilot CLI_WAIFU_STAGE_X = 4
+pilot CLI_WAIFU_STAGE_Y = 9
+
+-- One pixel row of her for the stage, as letters; "." is transparent.
+task cli_waifu_stage_row(mood: int, y: int) -> word {
+    give back cli_waifu_pixels(mood, y + CLI_WAIFU_STAGE_Y).substring(CLI_WAIFU_STAGE_X, CLI_WAIFU_W)
+}
+
+-- Palette index of the letter at `x`: A..Z, then a..z (CLI_WAIFU_INKS).
+task cli_waifu_ink(row: word, x: int) -> int {
+    pilot code = row.byte_at(x)
+    if code >= 97 { give back CLI_WAIFU_BASE + code - 71 }
+    if code >= 65 { give back CLI_WAIFU_BASE + code - 65 }
+    give back 0
+}
+
+-- One character row of the full portrait (two pixel rows).
+task cli_waifu_cells(mood: int, row: int) -> word {
+    cli_fx_palette_ready()
+    pilot top = cli_waifu_pixels(mood, row * 2)
+    pilot low = cli_waifu_pixels(mood, row * 2 + 1)
+    pilot out = ""
+    pilot x = 0
+    repeat until x >= CLI_WAIFU_ART {
+        pilot upper = cli_waifu_ink(top, x)
+        pilot lower = cli_waifu_ink(low, x)
+        if upper == 0 and lower == 0 { out = out + C_RESET + " " }
+        else if upper == 0 { out = out + C_RESET + cli_fx_ink(lower) + "\xe2\x96\x84" }
+        else {
+            out = out + C_RESET + cli_fx_ink(upper)
+            if lower != 0 { out = out + cli_fx_bg.substring(lower * cli_fx_stride, cli_fx_stride) }
+            out = out + "\xe2\x96\x80"
+        }
+        x += 1
+    }
+    give back out + C_RESET
+}
+
+-- ── Image ────────────────────────────────────────────
+
+task cli_waifu_columns() -> int {
+    if not cli_waifu_image() { give back CLI_WAIFU_W }
+    give back (CLI_WAIFU_IMAGE + cli_waifu_cell_w - 1) / cli_waifu_cell_w
+}
+
+-- Sixel for bands `from`..`upto`; the bands above stay transparent.
+task cli_waifu_picture(mood: int, from: int, upto: int) -> word {
+    pilot builder = word_builder::with_capacity(40000)
+    word_builder::append(builder, "\x1bP0;1;0q\"1;1;" + word_from_int(CLI_WAIFU_IMAGE) + ";" + word_from_int((upto + 1) * 6) + CLI_WAIFU_COLORS)
+    pilot band = 0
+    repeat until band > upto {
+        if band > 0 { word_builder::append(builder, "-") }
+        if band >= from { word_builder::append(builder, cli_waifu_bands(mood, band)) }
+        band += 1
+    }
+    word_builder::append(builder, "\x1b\\")
+    give back word_builder::finish(builder)
+}
+
+-- Mood on screen; -1 when the stage has no picture yet.
+pilot cli_waifu_shown = -1
+
+-- Bytes that put her picture on a stage whose top is `up` rows above the
+-- cursor. Empty when the right one is already there: an unchanged face costs
+-- nothing, and a changed one resends only the bands with her face.
+task cli_waifu_overlay(fresh: bool, up: int, t: int) -> word {
+    if not cli_waifu_on or not cli_waifu_image() { give back "" }
+    pilot mood = cli_waifu_live_mood(t)
+    if fresh { cli_waifu_shown = -1 }
+    if mood == cli_waifu_shown { give back "" }
+    pilot from = CLI_WAIFU_FACE_FROM
+    pilot upto = CLI_WAIFU_FACE_TO
+    if cli_waifu_shown < 0 {
+        from = 0
+        upto = CLI_FX_ROWS * cli_waifu_cell_h / 6 - 1
+        if upto >= CLI_WAIFU_BANDS { upto = CLI_WAIFU_BANDS - 1 }
+    }
+    cli_waifu_shown = mood
+    give back "\x1b7\x1b[" + word_from_int(up) + "A\r\x1b[2C" + cli_waifu_picture(mood, from, upto) + "\x1b8"
+}
+
+-- Her face while a command works: lips move while a line is being typed, a
+-- blink every 3.7 s, and an unimpressed look when a phase drags on.
+task cli_waifu_live_mood(ms: int) -> int {
+    if cli_temper_level >= 3 {
+        if ms / 260 % 4 == 3 { give back CLI_WAIFU_JUDGE }
+        give back CLI_WAIFU_RAGE
+    }
+    if ms % 3700 < 130 { give back CLI_WAIFU_BLINK }
+    if ms % CLI_WAIFU_LINE_MS * CLI_WAIFU_CPS / 1000 < cli_waifu_chatter(ms / CLI_WAIFU_LINE_MS).length() {
+        if ms / 200 % 2 == 0 { give back CLI_WAIFU_TALK }
+        if cli_temper_level > 0 { give back CLI_WAIFU_JUDGE }
+        give back CLI_WAIFU_IDLE
+    }
+    if cli_temper_level > 0 or ms / CLI_WAIFU_LINE_MS % 3 == 2 { give back CLI_WAIFU_JUDGE }
+    give back CLI_WAIFU_IDLE
+}
+
+-- ── Lines ────────────────────────────────────────────
+
+pilot CLI_WAIFU_LINE_MS = 3600
+pilot CLI_WAIFU_CPS = 35
+
+task cli_waifu_chatter(index: int) -> word {
+    if cli_temper_forging or cli_temper_level > 0 { give back cli_temper_waifu_line(index) }
+    pilot slot = index % 12
+    if slot == 0 { give back "It's not like I WANTED to compile this." }
+    if slot == 1 { give back "Stop staring at the progress bar. Or at me." }
+    if slot == 2 { give back "Hmph. I've seen worse code. Once." }
+    if slot == 3 { give back "Sit up straight. We're linking." }
+    if slot == 4 { give back "I'm only fast because I'm bored." }
+    if slot == 5 { give back "Who named this variable? ...Never mind." }
+    if slot == 6 { give back "Don't talk to me while I'm optimizing." }
+    if slot == 7 { give back "Clang is slow today. Not my fault, okay?" }
+    if slot == 8 { give back "If this works, it's because of ME." }
+    if slot == 9 { give back "Go drink some water. N-not that I care!" }
+    if slot == 10 { give back "I read your comments. They were... fine." }
+    give back "Almost there. Try to look impressed."
+}
+
+-- Lines under a good result. "|" is a line break.
+task cli_waifu_praise(seed: int) -> word {
+    pilot slot = seed % 14
+    if slot == 0 { give back "I-It's not because I optimized it|especially for you, idiot!" }
+    if slot == 1 { give back "...Fine. It's not bad.|Don't get used to it." }
+    if slot == 2 { give back "It built. Obviously.|I was the one flying." }
+    if slot == 3 { give back "D-don't thank me!|Thank the linker or something." }
+    if slot == 4 { give back "Zero errors? You?|...I mean, I knew you could." }
+    if slot == 5 { give back "I had a spare millisecond.|That's the only reason." }
+    if slot == 6 { give back "Wipe that grin off your face.|It's one build." }
+    if slot == 7 { give back "Hmph. Clean landing.|Even with you navigating." }
+    if slot == 8 { give back "I wasn't worried.|My hands always shake like this." }
+    if slot == 9 { give back "You can run it now.|I'll be here. By coincidence." }
+    if slot == 10 { give back "It's kind of elegant.|If you tell anyone I said that..." }
+    if slot == 11 { give back "Build it again if you want.|It's not like I'd mind." }
+    if slot == 12 { give back "See? That's what happens|when you listen to me." }
+    give back "I saved you a good register.|It was just lying around, okay?!"
+}
+
+-- Lines under a failed result. The error above them stays the real one.
+task cli_waifu_scold(seed: int, phase: word) -> word {
+    if phase == "Parsing" or phase == "Lexing" {
+        pilot spelling = seed % 4
+        if spelling == 0 { give back "I can't read this.|Is it a program or a poem?" }
+        if spelling == 1 { give back "One missing symbol and you|expect ME to guess it? Hmph." }
+        if spelling == 2 { give back "Read it out loud.|Hear it? Exactly." }
+        give back "The keyboard has all the keys.|Use the right ones, idiot."
+    }
+    pilot slot = seed % 12
+    if slot == 0 { give back "Hmph. It's not like I wanted your|program to compile or anything." }
+    if slot == 1 { give back "The line number is right there.|I even pointed at it for you." }
+    if slot == 2 { give back "Idiot. ...It's a small mistake.|You'll have it in a minute." }
+    if slot == 3 { give back "I refuse to fly that.|Fix it and ask me nicely." }
+    if slot == 4 { give back "I'm not mad.|I'm just disappointed. And mad." }
+    if slot == 5 { give back "You were so close!|I mean... whatever. Do it again." }
+    if slot == 6 { give back "Did you even look at it|before you handed it to me?" }
+    if slot == 7 { give back "I'll wait.|Not for you. I like this hangar." }
+    if slot == 8 { give back "Everyone crashes sometimes.|Not me. But everyone else." }
+    if slot == 9 { give back "Don't make that face.|It's one error, not the end." }
+    if slot == 10 { give back "I stopped it before it hurt you.|You're welcome. Baka." }
+    give back "Take a break, then fix it.|That's an order, not concern!"
+}
+
+task cli_waifu_test_line(succeeded: bool, seed: int) -> word {
+    pilot slot = seed % 3
+    if succeeded {
+        if slot == 0 { give back "Y-you did it! I mean...|obviously. Hmph." }
+        if slot == 1 { give back "Every single one!|...Stop looking at me smiling!" }
+        give back "All targets down.|You can sit next to me. Once."
+    }
+    if slot == 0 { give back "You missed one.|I counted. Twice." }
+    if slot == 1 { give back "The tests caught it, not users.|Be grateful, idiot." }
+    give back "Back to the range.|I'll hold your coffee."
+}
+
+task cli_waifu_hangar_line(succeeded: bool, seed: int) -> word {
+    pilot slot = seed % 3
+    if succeeded {
+        if slot == 0 { give back "Cargo's loaded.|I didn't carry it for you." }
+        if slot == 1 { give back "New package? Fine.|Keep my hangar tidy." }
+        give back "It's locked in.|Like I'd let it drift."
+    }
+    if slot == 0 { give back "The delivery failed.|Don't blame the captain." }
+    if slot == 1 { give back "Check the name again.|I'm not asking them for you." }
+    give back "My hangar, my rules.|Try that again, properly."
+}
+
+-- ── Reactions ────────────────────────────────────────
+
+-- Her portrait with a line beside it, printed once under the real result.
+task cli_waifu_say(mood: int, line: word) -> void {
+    if not cli_waifu_here() { give back }
+    pilot cut = 0
+    repeat until cut >= line.length() or line.char_at(cut) == "|" { cut += 1 }
+    pilot first = line.substring(0, cut)
+    pilot second = ""
+    if cut < line.length() { second = line.substring(cut + 1, line.length() - cut - 1) }
+    -- Without colour or Unicode there is no portrait, only her words.
+    if C_RESET == "" or CLI_ASCII_ART {
+        say ""
+        say "  Captain Tomoshi: \"" + (first + " " + second).trim() + "\""
+        give back
+    }
+    pilot image = cli_waifu_image()
+    pilot rows = CLI_WAIFU_ART / 2
+    if image { rows = (CLI_WAIFU_IMAGE + cli_waifu_cell_h - 1) / cli_waifu_cell_h }
+    pilot middle = rows / 2
+    pilot row = 0
+    say ""
+    repeat until row >= rows {
+        pilot beside = ""
+        if row == middle - 1 { beside = C_BOLD + cli_fx_gradient("CAPTAIN TOMOSHI", 0) }
+        if row == middle {
+            beside = C_ITALIC + "\"" + first
+            if second == "" { beside = beside + "\"" }
+            beside = beside + C_RESET
+        }
+        if row == middle + 1 and second != "" { beside = " " + C_ITALIC + second + "\"" + C_RESET }
+        if image { say "\x1b[" + word_from_int(cli_waifu_columns() + 4) + "C" + beside }
+        else { say "  " + cli_waifu_cells(mood, row) + "  " + beside }
+        row += 1
+    }
+    if image {
+        -- The empty row keeps the picture's end off the last line, where some
+        -- terminals would scroll.
+        say ""
+        io::write("\x1b7\x1b[" + word_from_int(rows + 1) + "A\r\x1b[2C" + cli_waifu_picture(mood, 0, CLI_WAIFU_BANDS - 1) + "\x1b8")
+    }
+}
+
+-- After a build, check, run, test or Hangar command.
+task cli_waifu_react(succeeded: bool, phase: word) -> void {
+    if not cli_waifu_on { give back }
+    pilot seed = cli_fx_hash(time::now_ms() % 1000003, 7)
+    pilot mood = CLI_WAIFU_JUDGE
+    pilot line = ""
+    if sw_command == "test" {
+        if succeeded { mood = CLI_WAIFU_HAPPY }
+        line = cli_waifu_test_line(succeeded, seed)
+    } else if sw_command.starts_with("hangar") {
+        if succeeded { mood = CLI_WAIFU_WINK }
+        line = cli_waifu_hangar_line(succeeded, seed)
+    } else if succeeded {
+        mood = CLI_WAIFU_DERE
+        line = cli_waifu_praise(seed)
+    } else {
+        line = cli_waifu_scold(seed, phase)
+    }
+    cli_waifu_say(mood, line)
+}

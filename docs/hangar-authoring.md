@@ -42,8 +42,8 @@ description = "A tiny greeting library for FREAK."
   blocks bind, each with its mode: `sqlite3 = "link"` or `greet = "load"`.
   A dependency's extern block whose library isn't listed here fails to
   build. See [native-ffi.md](native-ffi.md#in-a-hangar-project).
-- Consumers of your package get your source tree vendored under their
-  `hangar_modules/<your-name>/`. Keep the root tidy: source files at the top
+- Consumers of your package get your source tree in their project's
+  `.freak/store/`, under its content hash. Keep the root tidy: source files at the top
   level (or `src/`), one entry-point `<name>.fk` matching the package name.
 
 ## 2. Worked example — `greeter` 0.1.0
@@ -51,12 +51,12 @@ description = "A tiny greeting library for FREAK."
 Create and scaffold the project:
 
 ```bash
-freak hangar init greeter
+hangar init greeter
 cd greeter
 ```
 
 `init` writes `hangar.toml`, a `src/main.fk` hello stub, and an empty
-`hangar_modules/` directory. Replace the stub with the library:
+`hangar_modules/` directory (used only by projects with an older lock). Replace the stub with the library:
 
 ```fk
 -- greeter.fk -- a tiny greeting library
@@ -68,14 +68,14 @@ task greet(name: word) -> word {
 Set the manifest fields and check the version command:
 
 ```bash
-freak hangar version        # shows: greeter v0.1.0
-freak hangar version minor  # bumps to 0.2.0 (major | minor | patch | <explicit>)
+hangar version        # shows: greeter v0.1.0
+hangar version minor  # bumps to 0.2.0 (major | minor | patch | <explicit>)
 ```
 
 Depend on it from an application using the Git form:
 
 ```bash
-freak hangar add greeter https://github.com/example/greeter.git 0.1.0
+hangar add greeter https://github.com/example/greeter.git 0.1.0
 ```
 
 which records in the application's `hangar.toml`:
@@ -88,8 +88,8 @@ greeter = { git = "https://github.com/example/greeter.git", version = "0.1.0" }
 then installs and pins:
 
 ```bash
-freak hangar install   # clones into hangar_modules/, writes hangar.lock
-freak hangar audit     # verifies installed trees against hangar.lock
+hangar install   # fills .freak/store/, writes hangar.lock
+hangar audit     # verifies installed trees against hangar.lock
 ```
 
 `hangar.lock` pins each package (`[[package]]` with `name`, `version`,
@@ -125,8 +125,8 @@ newest release. Prefer `^` ranges in libraries and exact pins in applications.
    another file if yours lives elsewhere; a declared changelog also ships in
    the archive. With a hangar older than 0.16, list it under `[assets]`
    (`changelog = "CHANGELOG.md"`) so the registry finds it in the archive.
-3. `freak hangar publish --dry-run` is clean.
-4. `freak hangar publish` uploads; `hangar.lock` consumers re-resolve on
+3. `hangar publish --dry-run` is clean.
+4. `hangar publish` uploads; `hangar.lock` consumers re-resolve on
    their next `hangar update`. The registry runs its archive checks first
    and refuses an archive that breaks them (links, paths that climb out of
    the package, oversized or malformed archives), listing every problem.
@@ -136,6 +136,6 @@ newest release. Prefer `^` ranges in libraries and exact pins in applications.
    and `--no-ai-review` declines it (a person reviews it instead).
 5. Tag the release in Git so `git`-form consumers can pin it.
 
-Login once with `freak hangar login` before publishing. Transitive
+Login once with `hangar login` before publishing. Transitive
 dependencies are resolved from each dependency's own `hangar.toml` at install
 time — keep yours accurate.

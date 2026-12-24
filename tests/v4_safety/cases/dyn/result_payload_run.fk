@@ -1,0 +1,37 @@
+-- ok(box) and err(word): `?` moves the box out or returns the word, and the
+-- unopened carriers drop what they hold.
+-- bible: 1.6
+-- expect: run
+-- stdout: 8
+-- stdout: bad -1
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task load(hp: int) -> result<dyn Unit, word> {
+    if hp < 0 { give back err("bad " + word_from_int(hp)) }
+    give back ok(tank(hp))
+}
+task both(hp: int) -> result<int, word> {
+    pilot a = load(hp)?
+    pilot b = load(hp - 2)?
+    give back ok(a.power() + b.power())
+}
+task show(hp: int) -> void {
+    check result both(hp) {
+        ok(sum) -> say sum
+        err(why) -> say why
+    }
+}
+task main() -> int {
+    show(5)
+    show(1)
+    pilot unopened = load(0 - 9)
+    load(9)
+    give back 0
+}

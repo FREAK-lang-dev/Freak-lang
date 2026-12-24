@@ -1,0 +1,69 @@
+-- maybe and result values stored in shape fields, route payloads, tuples,
+-- fixed arrays, lists and other maybe/result values (bible 5.1, 5.2).
+shape Pilot { call: maybe<word>, hp: maybe<int>, log: List<maybe<word>> }
+route Ev { None, Say { what: maybe<word>, code: result<word, word> }, N { a: result<int, word> } }
+task ev(k: int) -> Ev {
+    if k == 0 { give back Ev::Say { what: some("w" + "1"), code: err("e" + "1") } }
+    if k == 1 { give back Ev::N { a: ok(5) } }
+    give back Ev::Say { what: nobody, code: ok("o" + "k") }
+}
+task deep(k: int) -> result<maybe<word>, word> {
+    if k == 0 { give back ok(some("in" + "ner")) }
+    if k == 1 { give back ok(nobody) }
+    give back err("de" + "ep")
+}
+task pass(k: int) -> result<int, word> {
+    pilot m = deep(k)?
+    check m {
+        got w -> give back ok(w.length())
+        nobody -> give back ok(0)
+    }
+}
+task show(r: result<int, word>) {
+    check result r {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+}
+task tag(lend p: Pilot) -> int { give back p.log.length() }
+task nested() {
+    pilot a: maybe<maybe<int>> = some(some(3))
+    check a {
+        got b -> say b or else 0
+        nobody -> say 1
+    }
+}
+task main() {
+    pilot mut p = Pilot { call: some("Va" + "l"), hp: some(3), log: [some("x" + "y"), nobody] }
+    say tag(lend p)
+    say p.hp or else 4
+    p.call = some("Zo" + "e")
+    check p.call {
+        got c -> say c
+        nobody -> say "-"
+    }
+    p.call = nobody
+    say p.call or else "none"
+    for each k in 0..3 {
+        when ev(k) {
+            Ev::Say { what, code } -> {
+                say what or else "silent"
+                say code or else "err"
+            }
+            Ev::N { a } -> show(a)
+            Ev::None -> say 0
+        }
+        show(pass(k))
+    }
+    ev(0)
+    deep(0)
+    pilot kept = deep(0)
+    pilot t = (some("tu" + "p"), 3)
+    pilot fleet = [Pilot { call: some("f" + "1"), hp: nobody, log: [] }]
+    for each q in fleet {
+        say q.call or else "q"
+    }
+    pilot a: [maybe<word>; 2] = [some("a" + "r"), nobody]
+    say a[0] or else "z"
+    nested()
+}

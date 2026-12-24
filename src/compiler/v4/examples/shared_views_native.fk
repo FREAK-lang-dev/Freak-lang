@@ -1,0 +1,99 @@
+-- Whole payloads: nested handles, and borrow views and SharedMut guards that
+-- are passed, called on, walked and stored through as the T they stand for
+-- (bible 4.4).
+use std::mem::{Shared, Weak}
+
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+
+task ship(hp: int, name: word) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: name + "-" + word_from_int(hp) }) }
+
+impl Fleet {
+    task power(lend self) -> int { give back hp_of(lend self.flag) * self.size }
+    task grow(lend mut self, by: int) -> void { self.size = self.size + by }
+}
+
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+
+task size_of_fleet(lend f: Fleet) -> int { give back f.size }
+task refit(lend mut f: Fleet) -> void { f.flag = ship(100, "refit") }
+
+task nested() -> void {
+    pilot outer = Shared::new(ship(3, "inner"))
+    pilot v = outer.borrow()
+    -- The view is a Shared<Ship>: lend it, clone it, borrow through it.
+    say hp_of(v)
+    pilot inner = v.clone()
+    pilot w = v.borrow()
+    say "{w.name} {w.hp}"
+    pilot deep = Shared::new(outer.clone())
+    pilot a = deep.borrow()
+    pilot b = a.borrow()
+    say hp_of(b)
+    say hp_of(lend inner)
+}
+
+task replace() -> void {
+    pilot slot = Shared::new(ship(4, "old"))
+    pilot seen = slot.clone()
+    check result slot.borrow_mut() {
+        ok(g) -> {
+            pilot old = g.clone()
+            g = ship(5, "new")
+            say hp_of(lend old) + hp_of(lend g)
+        }
+        err(e) -> say "busy"
+    }
+    pilot v = seen.borrow()
+    pilot down = v.downgrade()
+    check down.upgrade() {
+        got s -> say hp_of(lend s)
+        nobody -> say "gone"
+    }
+}
+
+task fleets() -> void {
+    pilot home = Shared::new(Fleet { flag: ship(7, "flag"), size: 2 })
+    check result home.borrow_mut() {
+        ok(g) -> {
+            g.grow(1)
+            say g.power()
+            refit(lend mut g)
+            say size_of_fleet(lend g)
+        }
+        err(e) -> say "busy"
+    }
+    pilot v = home.borrow()
+    say v.power()
+    say size_of_fleet(v)
+}
+
+-- A shared list grows through its guard and is walked through its view.
+task lists() -> void {
+    pilot log = Shared::new(["start" + "!"])
+    pilot writer = log.clone()
+    for each i in 1..3 {
+        check result writer.borrow_mut() {
+            ok(g) -> g.push("line " + word_from_int(i))
+            err(e) -> say "busy"
+        }
+    }
+    pilot v = log.borrow()
+    say v.length()
+    for each line in v { say line }
+    pilot ships = Shared::new([ship(8, "a"), ship(9, "b")])
+    pilot all = ships.borrow()
+    for each s in all { say hp_of(lend s) }
+    say hp_of(lend all[1])
+}
+
+task main() -> int {
+    nested()
+    replace()
+    fleets()
+    lists()
+    give back 0
+}

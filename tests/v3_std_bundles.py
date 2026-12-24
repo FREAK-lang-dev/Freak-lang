@@ -57,16 +57,17 @@ class Harness:
         self.env.update({"HANGAR_CONFIG_DIR": str(self.config), "FREAK_STD_STORE": "1",
                          "FREAK_STD_TRUSTED_KEY": public, "FREAK_PLAIN": "1"})
 
-    def run(self, *args: str, cwd: Path | None = None, extra: dict | None = None, timeout: int = 600):
+    def run(self, *args: str, cwd: Path | None = None, extra: dict | None = None, timeout: int = 600,
+            binary: Path | None = None):
         env = dict(self.env)
         if extra:
             env.update(extra)
-        result = subprocess.run([str(self.freak), *args], cwd=cwd or self.work, env=env,
+        result = subprocess.run([str(binary or self.freak), *args], cwd=cwd or self.work, env=env,
                                 capture_output=True, timeout=timeout)
         return result.returncode, plain(result.stdout + result.stderr)
 
     def hangar(self, *args: str, cwd: Path | None = None, extra: dict | None = None):
-        return self.run("hangar", *args, cwd=cwd, extra=extra)
+        return self.run(*args, cwd=cwd, extra=extra, binary=self.freak.with_name("hangar" + self.freak.suffix))
 
     def expect(self, label: str, outcome, code: int | None, *needles: str) -> str:
         status, text = outcome
@@ -181,6 +182,106 @@ def sign_probe(h: Harness, work: Path) -> None:
         print(f"PASS {label}")
 
 
+def check_verbose_selection(h: Harness, work: Path) -> None:
+    """A read-only version report survives damaged resolver inputs."""
+    payload = work / "version-payload"
+    runtime = payload / "runtime"
+    runtime.mkdir(parents=True)
+    for name in ("freak_abi", "freak_runtime_api"):
+        shutil.copy2(REPO / "freakc" / "runtime" / name, runtime / name)
+    shutil.copytree(REPO / "std", payload / "std")
+    project = work / "version-project"
+    project.mkdir()
+    (project / "hangar.toml").write_text('[package]\nname = "version-probe"\nversion = "0.1.0"\n',
+                                         encoding="utf-8")
+    extra = {"FREAK_HOME": str(payload), "FREAK_CLANG": str(work / "missing-clang")}
+    def report(label: str, *needles: str) -> str:
+        return h.expect(label, h.run("--version", "--verbose", cwd=project, extra=extra),
+                        0, "V3.5 internal formats:", "Hangar lock schema: 2", *needles)
+    healthy = report("verbose selected signed bundle", "Resolved stdlib bundle: 0.16.1 (selected)")
+    def incomplete(label: str) -> None:
+        text = report(label, "Resolved stdlib bundle: unavailable (metadata inspection incomplete)")
+        assert "Stdlib selection: fallback" not in text, text
+        assert "Resolved stdlib bundle: 0.16." not in text, text
+
+    store = h.config / "std" / "store" / "0.16.1"
+    for path in (h.config / "std" / "selected", store / "std.toml",
+                 store / ".verified", store / "std.toml.sig", runtime / "freak_runtime_api"):
+        saved = path.read_bytes()
+        path.unlink()
+        try:
+            path.mkdir()
+            incomplete(f"verbose directory {path.name}")
+            path.rmdir()
+            path.write_bytes(b"\xff")
+            report(f"verbose non-UTF-8 {path.name}", "Resolved stdlib bundle: 0.16.0 (bundled)",
+                   "Stdlib selection: fallback")
+        finally:
+            if path.is_dir():
+                path.rmdir()
+            path.write_bytes(saved)
+    pin = project / "std.lock"
+    pin.write_text('version = "0.16.1"\n', encoding="utf-8")
+    report("verbose valid pin", "Resolved stdlib bundle: 0.16.1 (pinned)")
+    if os.name != "nt":
+        marker = runtime / "freak_runtime_api"
+        target = runtime / "actual-runtime-api"
+        marker.rename(target)
+        marker.symlink_to(target.name)
+        try:
+            h.expect("ordinary resolver follows symlink runtime marker", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "pinned"')
+            incomplete("verbose pinned symlink runtime marker")
+            pin.unlink()
+            h.expect("ordinary selected resolver follows symlink runtime marker", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "selected"')
+            incomplete("verbose selected symlink runtime marker")
+        finally:
+            marker.unlink()
+            target.rename(marker)
+            pin.write_text('version = "0.16.1"\n', encoding="utf-8")
+    pin.unlink()
+    if os.name != "nt":
+        selected = h.config / "std" / "selected"
+        target = selected.with_name("actual-selected")
+        selected.rename(target)
+        selected.symlink_to(target.name)
+        try:
+            h.expect("ordinary resolver follows selected symlink", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '"active_version": "0.16.1"', '"active_source": "selected"')
+            incomplete("verbose selected symlink")
+        finally:
+            selected.unlink()
+            target.rename(selected)
+    if os.name != "nt":
+        target = project / "actual-std-pin"
+        target.write_text('version = "0.16.1"\n', encoding="utf-8")
+        pin.symlink_to(target.name)
+        try:
+            h.expect("ordinary resolver follows symlink pin", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '\"active_version\": \"0.16.1\"', '\"active_source\": \"pinned\"')
+            report("verbose symlink pin", "Resolved stdlib bundle: unavailable (metadata inspection incomplete)")
+            target.unlink()
+            report("verbose dangling symlink pin", "Resolved stdlib bundle: 0.16.1 (selected)")
+        finally:
+            pin.unlink()
+            target.unlink(missing_ok=True)
+    pin.mkdir()
+    try:
+        report("verbose directory pin", "Resolved stdlib bundle: unavailable (metadata inspection incomplete)")
+        pin.rmdir()
+        pin.write_bytes(b"\xff")
+        report("verbose non-UTF-8 pin", "Resolved stdlib bundle: unavailable; see freak doctor --json")
+    finally:
+        if pin.is_dir():
+            pin.rmdir()
+        elif pin.exists():
+            pin.unlink()
+    assert report("verbose selection restored", "Resolved stdlib bundle: 0.16.1 (selected)") == healthy
+    assert not (work / "missing-clang").exists()
+    assert sorted(p.name for p in project.iterdir()) == ["hangar.toml"]
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
@@ -226,6 +327,7 @@ def main() -> int:
         h.expect("install 0.16.1", h.hangar("std", "install", str(one)), 0, "std 0.16.1 installed and selected")
         h.expect("status shows 0.16.1", h.hangar("std", "status"), 0, "Active:   std 0.16.1", "(selected)")
         h.expect("same bundle reinstalls cleanly", h.hangar("std", "install", str(one)), 0, "installed and selected")
+        check_verbose_selection(h, work)
         h.expect("LLVM build uses 0.16.1", h.run("run", "p.fk"), 0, "std 0.16.1 (updated)", "marker=bundle-one")
         h.expect("C build uses 0.16.1", h.run("run", "p.fk", "--c"), 0, "marker=bundle-one")
         output = "selective.exe" if os.name == "nt" else "selective"

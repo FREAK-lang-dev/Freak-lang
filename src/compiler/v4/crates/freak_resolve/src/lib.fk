@@ -700,9 +700,11 @@ task v4_resolve_module_item_symbol(resolve_id: int, hir_id: int, module_id: int,
     give back 0 - 1
 }
 
--- An item another module may name: launched, or in a standard module.
+-- An item another module may name: launched, or in a standard module or a
+-- module of an alternative-3 unit (V3.5 has no launch; only modules of the
+-- same unit get here, dependents select through [exports]).
 task v4_resolve_module_item_public(hir_id: int, module_id: int, hir_item: int) -> bool {
-    if v4_module_origin(module_id) == v4_module_origin_std { give back true }
+    if v4_module_origin(module_id) == v4_module_origin_std or v4_module_is_v3_edition(module_id) { give back true }
     give back v4_hir_item_visibility(hir_id, hir_item) != ""
 }
 
@@ -1898,6 +1900,30 @@ task v4_resolve_scope_count() -> int {
     give back array_len(v4_resolve_scope_plain)
 }
 
+-- Every name this build gave a module scope, one `<module> <scoped name>`
+-- line each. Another module that declares the same name can change them, so
+-- incremental builds key a module's object on them.
+task v4_resolve_scoped_names() -> word {
+    pilot parts = array_new()
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_scope_count() {
+        pilot item_name: word = array_get(v4_resolve_item_scope_mangled, idx)
+        pilot item_module: word = array_get(v4_resolve_item_scope_module, idx)
+        array_push(parts, item_module + " " + item_name + "\n")
+        idx += 1
+    }
+    idx = 0
+    repeat until idx >= v4_resolve_scope_count() {
+        pilot task_name: word = array_get(v4_resolve_scope_mangled, idx)
+        pilot task_module: word = array_get(v4_resolve_scope_module, idx)
+        array_push(parts, task_module + " " + task_name + "\n")
+        idx += 1
+    }
+    pilot names = word_join(parts)
+    array_release(parts)
+    give back names
+}
+
 -- The scope prefix of a module's renamed tasks.
 task v4_resolve_scope_prefix(module_id: int) -> word {
     if v4_module_origin(module_id) == v4_module_origin_std { give back "std_" + v4_module_name(module_id) }
@@ -2100,7 +2126,7 @@ task v4_resolve_scope_collect(resolve_id: int, hir_id: int) -> void {
                 pilot visibility = v4_hir_item_visibility(hir_id, item_idx)
                 -- Package modules export through [exports] (V3.5), so only a
                 -- shared name scopes them, as for std.
-                pilot private_user: bool = v4_module_origin(module_id) == v4_module_origin_user and visibility == ""
+                pilot private_user: bool = v4_module_origin(module_id) == v4_module_origin_user and visibility == "" and not v4_module_is_v3_edition(module_id)
                 pilot asked: bool = other_names.contains("\n" + name + "@") or v4_resolve_item_tasks_forced.contains("\n" + v4_resolve_item_key(name, module_id) + "\n")
                 if private_user or asked or task_shared.contains("\n" + name + "\n") {
                     pilot scoped = v4_resolve_scope_prefix(module_id) + "::" + name
@@ -2108,7 +2134,7 @@ task v4_resolve_scope_collect(resolve_id: int, hir_id: int) -> void {
                         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, v4_hir_item_span(hir_id, item_idx), "item spells a module-scoped task name", "another item is already named '" + scoped + "', the name V4 gives this task of " + v4_module_display(module_id) + "; rename one of them"))
                     } else {
                         pilot public = "1"
-                        if v4_module_origin(module_id) == v4_module_origin_user and visibility == "" { public = "0" }
+                        if private_user { public = "0" }
                         array_push(v4_resolve_scope_plain, name)
                         array_push(v4_resolve_scope_mangled, scoped)
                         array_push(v4_resolve_scope_module, word_from_int(module_id))

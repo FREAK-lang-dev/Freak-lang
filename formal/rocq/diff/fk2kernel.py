@@ -30,12 +30,30 @@ What maps, and how:
   give back e         only as the last statement of a task (the kernel's
                       return expression); a task with no return type gives
                       back int 0
+  pilot r = lend x    a loan local (the kernel's letref); also lend mut,
+                      `pilot q = r` (copies a shared loan, moves a lend mut
+                      one) and `r = lend y` (setref). Using r: r.length(),
+                      r.clone(), r.f, r.f = e, say r, and passing r to a
+                      lend / lend mut parameter, all through the loan.
+                      Passing a lend mut loan local to a task moves it, as
+                      in Meiya: an (end r) follows the statement, so a
+                      name read later in that statement is refused.
+                      A loan ends at its last use (NLL): a liveness pass
+                      (nll below) puts an (end r) right after each point
+                      where r stops being live, inside if arms too, and
+                      after a loop for a loan the loop keeps alive.
+  shadowing           a binding that reuses a visible name gets a fresh
+                      kernel name (name$N); the kernel forbids shadowing.
+                      A loan local and a plain binding never share a kernel
+                      name within a task, so the liveness pass can tell
+                      them apart.
 
 Not translated (OutOfFragment): routes, when/check, maybe/result, lists,
 maps, arrays, tuples, closures, methods, impls, doctrines, generics,
-lifetimes, lend locals, returned loans, break/continue, early returns,
-shadowing, uninitialized locals, partial moves out of fields, and every
-std call except process::args_count. Those are later slices of the plan in
+lifetimes, loans of fields or elements, reborrows through a loan local,
+value uses of a loan local, returned loans, break/continue, early returns,
+uninitialized locals, partial moves out of fields, and every std call
+except process::args_count. Those are later slices of the plan in
 formal/rocq/README.md.
 """
 from __future__ import annotations
@@ -113,6 +131,50 @@ def interpolation_holes(raw: str) -> list[str] | None:
     return holes
 
 
+# A kernel name as it appears in an s-expression (translator names add `$`).
+KNAME = r"[A-Za-z_$][A-Za-z0-9_$.]*"
+VAR_RE = re.compile(rf"\(var ({KNAME})\)")
+STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+# Tokens after a name that make it part of a larger expression.
+CONTINUES = {".", "(", "[", "+", "-", "<", ">", "==", "<=", ">=", "!=", "*", "/", "%", "::"}
+
+
+def is_loan(ty: str) -> bool:
+    return ty.startswith("&")
+
+
+def loan_target(ty: str) -> str:
+    return ty.removeprefix("&mut ").removeprefix("&")
+
+
+def loan_mut(ty: str) -> bool:
+    return ty.startswith("&mut ")
+
+
+class Scope(dict):
+    """Source name -> FREAK type (`&T` / `&mut T` for a loan local), plus the
+    kernel name of each source name. A binding that reuses a visible name gets
+    a fresh kernel name, since the kernel forbids shadowing; `copy` keeps both
+    maps for a nested block, so the outer name comes back after it."""
+
+    def __init__(self, types=(), ren: dict[str, str] | None = None):
+        super().__init__(types)
+        self.ren = dict(ren or {})
+
+    def copy(self) -> "Scope":
+        return Scope(self, self.ren)
+
+    def __eq__(self, other):
+        if not isinstance(other, Scope):
+            return NotImplemented
+        return dict.__eq__(self, other) and self.ren == other.ren
+
+    __hash__ = None
+
+    def k(self, name: str) -> str:
+        return self.ren.get(name, name)
+
+
 def sexp_str(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -144,6 +206,9 @@ class Translator:
         self.sigs: dict[str, TaskSig] = {}
         self.synthetic: dict[str, str] = {}
         self.counter = 0
+        self.kinds: dict[str, str] = {}  # kernel name -> "loan" / "plain", per task
+        self.moved: list[str] = []       # lend mut loan locals the statement passed on
+        self.passed_on = False           # a call in this statement already moved one
 
     # ---- token helpers -------------------------------------------------
     def peek(self, k: int = 0) -> Tok:
@@ -181,6 +246,8 @@ class Translator:
         raise OutOfFragment(f"type {name}")
 
     def kernel_type(self, ty: str) -> str:
+        if is_loan(ty):
+            return f"(ref {'mut' if loan_mut(ty) else 'shared'} {self.kernel_type(loan_target(ty))})"
         if ty in KERNEL_TYPES:
             return KERNEL_TYPES[ty]
         if ty in self.shapes:
@@ -281,24 +348,32 @@ class Translator:
                 depth -= 1
 
     def parse_task_body(self, sig: TaskSig) -> str:
+        # A give back is parsed at task level, outside the per-statement
+        # reset, so start each task with no moves on record.
+        self.moved, self.passed_on = [], False
         for mode, pname, ty in sig.params:
             if ty == "void":
                 raise OutOfFragment("void parameter")
-        scope = {pname: ty for _, pname, ty in sig.params}
+        scope = Scope({pname: ty for _, pname, ty in sig.params})
         if len(scope) != len(sig.params):
             raise OutOfFragment("duplicate parameter names")
+        self.kinds = {pname: "plain" for _, pname, _ in sig.params}
         self.expect("{")
         stmts, ret = self.parse_block_body(scope, outermost=True, sig=sig)
         if ret is None:
             if sig.ret is not None:
                 raise OutOfFragment(f"task {sig.name} does not end in give back")
             ret = "(int 0)"
+        loans = {k for k, kind in self.kinds.items() if kind == "loan"}
+        if loans:
+            body, _ = nll(parse_sexp(stmts), loans, uses(parse_sexp(ret), loans))
+            stmts = render_sexp(body)
         params = " ".join(f"({m} {p} {self.kernel_type(t)})" for m, p, t in sig.params)
         ret_ty = self.kernel_type(sig.ret) if sig.ret else "int"
         return f"(task {sig.name} ({params}) {stmts} {ret} {ret_ty})"
 
     # ---- statements ----------------------------------------------------
-    def parse_block_body(self, scope: dict[str, str], outermost: bool = False,
+    def parse_block_body(self, scope: Scope, outermost: bool = False,
                          sig: TaskSig | None = None) -> tuple[str, str | None]:
         """Statements up to the closing brace. Returns (seq, give-back expr)."""
         stmts = []
@@ -319,20 +394,70 @@ class Translator:
                     raise OutOfFragment("give back type does not match the task")
                 ret = expr
                 continue
+            outer, self.moved = self.moved, []
+            outer_passed, self.passed_on = self.passed_on, False
             stmts.extend(self.parse_stmt(scope))
+            stmts.extend(f"(end {kname})" for kname in dict.fromkeys(self.moved))
+            self.moved, self.passed_on = outer, outer_passed
         self.expect("}")
         return "(seq " + " ".join(stmts) + ")" if stmts else "(skip)", ret
 
-    def nested_block(self, scope: dict[str, str]) -> str:
+    def nested_block(self, scope: Scope) -> str:
         self.expect("{")
-        body, _ = self.parse_block_body(dict(scope))
+        body, _ = self.parse_block_body(scope.copy())
         return body
 
     def fresh(self, stem: str) -> str:
         self.counter += 1
         return f"{GEN}{stem}{self.counter}"
 
-    def parse_stmt(self, scope: dict[str, str]) -> list[str]:
+    def bind(self, scope: Scope, name: str, ty: str) -> str:
+        """Declare a source name; returns its kernel name. The name is fresh
+        if it would shadow a visible binding, or if this task already used it
+        for the other kind of binding (loan local vs plain)."""
+        kind = "loan" if is_loan(ty) else "plain"
+        kname = name
+        if name in scope or self.kinds.get(name, kind) != kind:
+            self.counter += 1
+            kname = f"{name}{GEN}{self.counter}"
+        self.kinds[kname] = kind
+        scope[name] = ty
+        scope.ren[name] = kname
+        return kname
+
+    def loan_local(self, scope: Scope) -> str | None:
+        """The source name at the cursor if it is a bare loan local (not the
+        start of a larger expression)."""
+        tok = self.peek()
+        if tok.kind == "name" and is_loan(scope.get(tok.text, "")) \
+                and self.peek(1).text not in CONTINUES:
+            return tok.text
+        return None
+
+    def parse_loan(self, scope: Scope) -> tuple[str, str]:
+        """The right-hand side of a loan: `lend [mut] x` or a loan local.
+        Returns (kernel rexpr, FREAK loan type)."""
+        if self.at("lend"):
+            self.take()
+            mut = False
+            if self.at("mut"):
+                self.take()
+                mut = True
+            target = self.name()
+            if target not in scope or self.peek().text in CONTINUES:
+                raise OutOfFragment("lend of a non-local place")
+            tty = scope[target]
+            if is_loan(tty):
+                raise OutOfFragment("reborrow through a loan local")
+            kind = "lendmut" if mut else "lend"
+            return f"({kind} {scope.k(target)})", ("&mut " if mut else "&") + tty
+        source = self.loan_local(scope)
+        if source is None:
+            raise OutOfFragment("expected a loan")
+        self.take()
+        return f"(var {scope.k(source)})", scope[source]
+
+    def parse_stmt(self, scope: Scope) -> list[str]:
         tok = self.peek()
         if self.at("pilot") or (self.at("fixed") and self.at("pilot", 1)):
             mut = "mut"
@@ -350,24 +475,28 @@ class Translator:
             if not self.at("="):
                 raise OutOfFragment("uninitialized local")
             self.take()
+            if self.at("lend") or self.loan_local(scope):
+                if ann is not None:
+                    raise OutOfFragment("annotated loan local")
+                rexpr, lty = self.parse_loan(scope)
+                kname = self.bind(scope, name, lty)
+                return [f"(letref {mut} {kname} {rexpr})"]
             expr, ty = self.parse_expr(scope)
             if ann is not None and self.kernel_type(ann) != self.kernel_type(ty):
                 raise OutOfFragment("annotation does not match the initializer")
-            if name in scope:
-                raise OutOfFragment(f"shadowing of {name}")
-            scope[name] = ann or ty
-            return [f"(let {mut} {name} {expr})"]
+            kname = self.bind(scope, name, ann or ty)
+            return [f"(let {mut} {kname} {expr})"]
         if self.at("if"):
             return [self.parse_if(scope)]
         if self.at("while"):
             self.take()
-            cond, ty = self.parse_expr(scope)
+            cond, ty = self.condition(scope)
             if ty != "bool":
                 raise OutOfFragment("non-bool while condition")
             return [f"(while {cond} {self.nested_block(scope)})"]
         if self.at("repeat"):
             self.take()
-            count, ty = self.parse_expr(scope)
+            count, ty = self.condition(scope)
             if ty != "int":
                 raise OutOfFragment("repeat count is not an int")
             self.expect("times")
@@ -390,6 +519,17 @@ class Translator:
             op = self.take().text
             if name not in scope:
                 raise OutOfFragment(f"assignment to unknown {name}")
+            kname = scope.k(name)
+            if is_loan(scope[name]):
+                if op != "=":
+                    raise OutOfFragment(f"{op} on a loan local")
+                rexpr, lty = self.parse_loan(scope)
+                # Exact FREAK types: every shape is a `word` in the kernel.
+                if lty != scope[name]:
+                    raise OutOfFragment("rebinding a loan local to another type of loan")
+                return [f"(setref {kname} {rexpr})"]
+            if self.at("lend"):
+                raise OutOfFragment("assigning a loan to a plain local")
             expr, ty = self.parse_expr(scope)
             if self.kernel_type(ty) != self.kernel_type(scope[name]):
                 raise OutOfFragment("assignment type mismatch")
@@ -398,16 +538,16 @@ class Translator:
                     raise OutOfFragment(f"word {op}")
                 # As for word `+`: both sides are read, neither is moved.
                 right = self.read_arg(expr)
-                expr = f"(call {self.concat('(lend x)', right)} (lend {name}) {right})"
+                expr = f"(call {self.concat('(lend x)', right)} (lend {kname}) {right})"
             elif op == "+=":
                 if scope[name] != "int":
                     raise OutOfFragment(f"+= on {scope[name]}")
-                expr = f"(add (var {name}) {expr})"
+                expr = f"(add (var {kname}) {expr})"
             elif op == "-=":
                 if scope[name] != "int":
                     raise OutOfFragment(f"-= on {scope[name]}")
-                expr = f"(sub (var {name}) {expr})"
-            return [f"(assign {name} {expr})"]
+                expr = f"(sub (var {kname}) {expr})"
+            return [f"(assign {kname} {expr})"]
         if tok.kind == "name" and self.at(".", 1) and self.peek(2).kind == "name" \
                 and self.peek(3).text in ("=", "+=", "-="):
             name = self.name()
@@ -426,25 +566,35 @@ class Translator:
                     raise OutOfFragment("compound field assignment on non-int")
                 getter = self.getter(shape, field)
                 kop = "add" if op == "+=" else "sub"
-                expr = f"({kop} (call {getter} (lend {name})) {expr})"
+                expr = f"({kop} (call {getter} (lend {scope.k(name)})) {expr})"
             setter = self.setter(shape, field)
-            return [f"(expr (call {setter} (lendmut {name}) (val {expr})))"]
+            return [f"(expr (call {setter} (lendmut {scope.k(name)}) (val {expr})))"]
         expr, _ = self.parse_expr(scope)
         return [f"(expr {expr})"]
 
-    def parse_if(self, scope: dict[str, str]) -> str:
+    def condition(self, scope: Scope) -> tuple[str, str]:
+        """An if/while condition or repeat count. Passing a lend mut loan local
+        on there would move it before the block, where the (end r) after the
+        statement comes too late."""
+        before = len(self.moved)
+        cond = self.parse_expr(scope)
+        if len(self.moved) != before:
+            raise OutOfFragment("lend mut loan local passed on in a condition")
+        return cond
+
+    def parse_if(self, scope: Scope) -> str:
         self.expect("if")
-        cond, ty = self.parse_expr(scope)
+        cond, ty = self.condition(scope)
         if ty != "bool":
             raise OutOfFragment("non-bool if condition")
         then = self.nested_block(scope)
         other = "(skip)"
         if self.at("else"):
             self.take()
-            other = self.parse_if(dict(scope)) if self.at("if") else self.nested_block(scope)
+            other = self.parse_if(scope.copy()) if self.at("if") else self.nested_block(scope)
         return f"(if {cond} {then} {other})"
 
-    def parse_say(self, scope: dict[str, str]) -> list[str]:
+    def parse_say(self, scope: Scope) -> list[str]:
         tok = self.peek()
         if tok.kind == "string":
             self.take()
@@ -458,25 +608,32 @@ class Translator:
                     raise OutOfFragment("interpolation of a non-name")
                 reads.append(self.read_of(name, scope))
             return reads
+        source = self.loan_local(scope)
+        if source is not None:
+            self.take()
+            return [self.read_of(source, scope)]
         expr, ty = self.parse_expr(scope)
-        if ty == "word" and re.fullmatch(r"\(var ([A-Za-z_][A-Za-z0-9_]*)\)", expr):
+        if ty == "word" and VAR_RE.fullmatch(expr):
             return [f"(expr (len {expr[5:-1]}))"]
         if ty in ("int", "bool"):
             return [f"(expr {expr})"]
         raise OutOfFragment(f"say of a {ty} expression")
 
-    def read_of(self, name: str, scope: dict[str, str]) -> str:
+    def read_of(self, name: str, scope: Scope) -> str:
         if name not in scope:
             raise OutOfFragment(f"unknown name {name}")
         ty = scope[name]
-        if ty == "word":
-            return f"(expr (len {name}))"
+        kname = scope.k(name)
+        if ty in ("word", "&word", "&mut word"):
+            return f"(expr (len {kname}))"
         if ty in ("int", "bool"):
-            return f"(expr (var {name}))"
+            return f"(expr (var {kname}))"
+        if is_loan(ty) and loan_target(ty) in ("int", "bool"):
+            return f"(expr (deref {kname}))"
         raise OutOfFragment(f"say of a {ty} value")
 
     # ---- expressions ---------------------------------------------------
-    def parse_expr(self, scope: dict[str, str]) -> tuple[str, str]:
+    def parse_expr(self, scope: Scope) -> tuple[str, str]:
         left, lty = self.parse_sum(scope)
         tok = self.peek()
         if tok.kind == "op" and tok.text in ("<", ">", "==", "<=", ">=", "!="):
@@ -504,7 +661,7 @@ class Translator:
             raise OutOfFragment(f"operator {tok.text}")
         return left, lty
 
-    def parse_sum(self, scope: dict[str, str]) -> tuple[str, str]:
+    def parse_sum(self, scope: Scope) -> tuple[str, str]:
         left, lty = self.parse_unary(scope)
         while self.peek().kind == "op" and self.peek().text in ("+", "-"):
             op = self.take().text
@@ -520,7 +677,7 @@ class Translator:
             raise OutOfFragment(f"operator {self.peek().text}")
         return left, lty
 
-    def parse_unary(self, scope: dict[str, str]) -> tuple[str, str]:
+    def parse_unary(self, scope: Scope) -> tuple[str, str]:
         if self.at("-"):
             self.take()
             inner, ty = self.parse_unary(scope)
@@ -531,7 +688,7 @@ class Translator:
             raise OutOfFragment("not")
         return self.parse_postfix(scope)
 
-    def parse_postfix(self, scope: dict[str, str]) -> tuple[str, str]:
+    def parse_postfix(self, scope: Scope) -> tuple[str, str]:
         tok = self.take()
         if tok.kind == "number":
             digits = tok.text.replace('_', '').lstrip('0') or '0'
@@ -554,6 +711,11 @@ class Translator:
         name = tok.text
         if name in BOOL_WORDS:
             return f"(bool {BOOL_WORDS[name]})", "bool"
+        if self.passed_on:
+            # The moved loan only ends after the statement, so a name read
+            # after the moving call would see it still live: V4 has already
+            # moved it there. Literals are harmless.
+            raise OutOfFragment("name used after a call passed on a lend mut loan in the same statement")
         if name == "process" and self.at("::") and self.at("args_count", 1) \
                 and self.at("(", 2) and self.at(")", 3):
             self.i += 4
@@ -570,19 +732,22 @@ class Translator:
             raise OutOfFragment(f"unknown name {name}")
         if self.at("."):
             return self.parse_member(name, scope)
-        return f"(var {name})", scope[name]
+        if is_loan(scope[name]):
+            raise OutOfFragment("value use of a loan local")
+        return f"(var {scope.k(name)})", scope[name]
 
-    def parse_member(self, name: str, scope: dict[str, str]) -> tuple[str, str]:
+    def parse_member(self, name: str, scope: Scope) -> tuple[str, str]:
         self.expect(".")
         member = self.name()
-        ty = scope[name]
+        ty = loan_target(scope[name])
+        kname = scope.k(name)
         if self.at("("):
             self.take()
             self.expect(")")
             if member == "length" and ty == "word":
-                return f"(len {name})", "int"
+                return f"(len {kname})", "int"
             if member == "clone" and (ty == "word" or ty in self.shapes):
-                return f"(call {self.cloner(ty)} (lend {name}))", ty
+                return f"(call {self.cloner(ty)} (lend {kname}))", ty
             raise OutOfFragment(f"method {member}()")
         if self.at("("):
             raise OutOfFragment("method call")
@@ -592,17 +757,17 @@ class Translator:
             raise OutOfFragment("read of a Move field (partial move)")
         if self.at("."):
             raise OutOfFragment("nested field path")
-        return f"(call {self.getter(shape, member)} (lend {name}))", fty
+        return f"(call {self.getter(shape, member)} (lend {kname}))", fty
 
-    def shape_of(self, name: str, scope: dict[str, str]) -> Shape:
+    def shape_of(self, name: str, scope: Scope) -> Shape:
         if name not in scope:
             raise OutOfFragment(f"unknown name {name}")
-        ty = scope[name]
+        ty = loan_target(scope[name])
         if ty not in self.shapes:
             raise OutOfFragment(f"field access on {ty}")
         return self.shapes[ty]
 
-    def parse_shape_literal(self, shape: Shape, scope: dict[str, str]) -> tuple[str, str]:
+    def parse_shape_literal(self, shape: Shape, scope: Scope) -> tuple[str, str]:
         self.expect("{")
         given: dict[str, str] = {}
         order: list[str] = []
@@ -626,12 +791,13 @@ class Translator:
         args = " ".join(f"(val {given[f]})" for f in order)
         return f"(call {maker} {args})", shape.name
 
-    def parse_call(self, name: str, scope: dict[str, str]) -> tuple[str, str]:
+    def parse_call(self, name: str, scope: Scope) -> tuple[str, str]:
         if name not in self.sigs:
             raise OutOfFragment(f"call to unknown task {name}")
         sig = self.sigs[name]
         self.expect("(")
         args = []
+        passed: list[str] = []
         while not self.at(")"):
             if self.at("lend"):
                 self.take()
@@ -642,7 +808,21 @@ class Translator:
                 target = self.name()
                 if target not in scope or self.at(".") or self.at("["):
                     raise OutOfFragment("lend of a non-local place")
-                args.append((kind, target, scope[target]))
+                args.append((kind, scope.k(target), loan_target(scope[target])))
+            elif self.loan_local(scope) and len(args) < len(sig.params):
+                # A loan local passed to a lend parameter lends what it holds.
+                source = self.take().text
+                passed.append(source)
+                mode = sig.params[len(args)][0]
+                if mode == "val":
+                    raise OutOfFragment("loan local passed by value")
+                if loan_mut(scope[source]):
+                    # The kernel checks each call on its own, so a second
+                    # move in the same statement would slip past it.
+                    if scope.k(source) in self.moved:
+                        raise OutOfFragment("lend mut loan local passed on twice in one statement")
+                    self.moved.append(scope.k(source))
+                args.append((mode, scope.k(source), loan_target(scope[source])))
             else:
                 expr, ty = self.parse_expr(scope)
                 args.append(("val", expr, ty))
@@ -658,6 +838,8 @@ class Translator:
             if self.kernel_type(ty) != self.kernel_type(pty) or ty != pty:
                 raise OutOfFragment("argument type mismatch")
             out.append(f"({kind} {item})")
+        if any(loan_mut(scope[source]) for source in passed):
+            self.passed_on = True
         ret = sig.ret or "int"
         return f"(call {name}{' ' if out else ''}{' '.join(out)})", ret
 
@@ -689,7 +871,7 @@ class Translator:
     @staticmethod
     def read_arg(expr: str) -> str:
         """A word operand of +: a named word is only read, a temporary is passed."""
-        named = re.fullmatch(r"\(var ([A-Za-z_][A-Za-z0-9_]*)\)", expr)
+        named = VAR_RE.fullmatch(expr)
         return f"(lend {named.group(1)})" if named else f"(val {expr})"
 
     def concat(self, a: str, b: str) -> str:
@@ -705,6 +887,120 @@ class Translator:
         if name not in self.synthetic:
             self.synthetic[name] = f"(task {name} ((lend s word)) (skip) (word {sexp_str(ty)}) word)"
         return name
+
+
+# ---- loan lifetimes (NLL) ------------------------------------------------
+# The kernel keeps a loan local live until an (end r). V4 ends a loan at its
+# last use, so the translator inserts the ends from a backward liveness pass
+# over the translated task body.
+
+class Word(str):
+    """A word literal inside a parsed s-expression (never a name)."""
+
+
+def parse_sexp(text: str):
+    pos = 0
+
+    def item():
+        nonlocal pos
+        while text[pos].isspace():
+            pos += 1
+        if text[pos] == "(":
+            pos += 1
+            out = []
+            while True:
+                while text[pos].isspace():
+                    pos += 1
+                if text[pos] == ")":
+                    pos += 1
+                    return out
+                out.append(item())
+        if text[pos] == '"':
+            match = STRING_RE.match(text, pos)
+            pos = match.end()
+            return Word(match.group())
+        start = pos
+        while pos < len(text) and not text[pos].isspace() and text[pos] not in "()":
+            pos += 1
+        return text[start:pos]
+
+    return item()
+
+
+def render_sexp(node) -> str:
+    if isinstance(node, list):
+        return "(" + " ".join(render_sexp(n) for n in node) + ")"
+    return str(node)
+
+
+def uses(node, loans: set[str]) -> set[str]:
+    """Loan locals an expression (or argument, or loan) reads."""
+    if isinstance(node, Word):
+        return set()
+    if isinstance(node, str):
+        return {node} & loans
+    found: set[str] = set()
+    items = node[2:] if node and node[0] == "call" else node[1:]
+    for n in items:
+        found |= uses(n, loans)
+    return found
+
+
+def nll(stmt, loans: set[str], live_out: set[str]):
+    """(statement with ends inserted, loans live before it)."""
+    tag = stmt[0]
+    if tag == "seq":
+        live = live_out
+        out: list = []
+        for item in reversed(stmt[1:]):
+            new, live_in = nll(item, loans, live)
+            # An if or a nested seq ends its loans itself; a loop keeps the
+            # loans it reads live through every pass, so they end after it.
+            seen = set() if item[0] in ("if", "seq") else live_in | defined(item)
+            out = [new] + [["end", r] for r in sorted(seen - live)] + out
+            live = live_in
+        return ["seq"] + out, live
+    if tag == "if":
+        arm1, live1 = nll(stmt[2], loans, live_out)
+        arm2, live2 = nll(stmt[3], loans, live_out)
+        live_in = uses(stmt[1], loans) | live1 | live2
+        return ["if", stmt[1], prepend_ends(arm1, live_in - live1),
+                prepend_ends(arm2, live_in - live2)], live_in
+    if tag == "while":
+        head = uses(stmt[1], loans) | live_out
+        while True:
+            _, live_body = nll(stmt[2], loans, head)
+            grown = head | live_body
+            if grown == head:
+                break
+            head = grown
+        body, live_body = nll(stmt[2], loans, head)
+        # A loan live at the loop head that the body rebinds before reading
+        # is dead from the start of each pass.
+        return ["while", stmt[1], prepend_ends(body, head - live_body)], head
+    if tag in ("letref", "setref"):
+        name, rexpr = stmt[-2], stmt[-1]
+        return stmt, (live_out - {name}) | uses(rexpr, loans)
+    if tag == "store":
+        return stmt, live_out | {stmt[1]} & loans | uses(stmt[2], loans)
+    if tag in ("let", "assign", "expr"):
+        return stmt, live_out | uses(stmt[-1], loans)
+    return stmt, set(live_out)
+
+
+def defined(stmt) -> set[str]:
+    return {stmt[-2]} if stmt[0] in ("letref", "setref") else set()
+
+
+def prepend_ends(stmt, names: set[str]):
+    if not names:
+        return stmt
+    ends = [["end", r] for r in sorted(names)]
+    if stmt[0] == "seq":
+        return ["seq"] + ends + stmt[1:]
+    if stmt[0] == "skip":
+        return ["seq"] + ends
+    return ["seq"] + ends + [stmt]
 
 
 def translate(source: str) -> str:

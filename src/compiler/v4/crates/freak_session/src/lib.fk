@@ -211,6 +211,10 @@ pilot v4_module_origin_package = "package"
 pilot v4_module_packages = 0
 pilot v4_package_aliases = 0
 pilot v4_package_roots = 0
+-- Units whose manifest says `edition = "alternative-3"`, one per line
+-- between newlines: sources written for V3.5's module rules.
+pilot v4_module_v3_edition = "alternative-3"
+pilot v4_package_v3_units = "\n"
 -- One row per item a `use dep::{...}` selects through the package's
 -- [exports]: the import's offset, the public name, and the module row and
 -- symbol the export names.
@@ -260,6 +264,7 @@ task v4_module_reset() -> void {
     v4_module_export_symbols = array_new()
     v4_module_private_symbols = "\n"
     v4_module_prelude_pairs = "\n"
+    v4_package_v3_units = "\n"
     v4_module_namespace_imports = "\n"
     v4_module_ready = 1
 }
@@ -316,6 +321,18 @@ task v4_package_alias(package_id: int) -> word {
 task v4_package_root(package_id: int) -> word {
     if package_id < 0 or package_id >= v4_package_count() { give back "" }
     give back array_get(v4_package_roots, package_id)
+}
+
+task v4_package_set_v3_edition(package_id: int) -> void {
+    v4_package_v3_units = v4_package_v3_units + word_from_int(package_id) + "\n"
+}
+
+-- Is this a module of an `edition = "alternative-3"` unit? V3.5 has no
+-- `launch`, so inside such a unit every item is what launch(package) makes
+-- it; [exports] stays its border. Std modules belong to no unit.
+task v4_module_is_v3_edition(module_id: int) -> bool {
+    if v4_package_v3_units == "\n" or v4_module_origin(module_id) == v4_module_origin_std { give back false }
+    give back v4_package_v3_units.contains("\n" + word_from_int(v4_module_package(module_id)) + "\n")
 }
 
 task v4_package_find_root(root: word) -> int {
@@ -399,16 +416,17 @@ task v4_module_set_end(module_id: int, end_offset: int) -> void {
     array_set(v4_module_ends, module_id, word_from_int(end_offset))
 }
 
--- Std modules keep V3.5's root scope (TeRiRi 2026-12-12): in a joined
--- multi-module input, is this byte offset inside a std module's text? Root
--- pilots and root statements there build as in bootstrap mode, while the
--- entry and its own modules keep the file's root mode (bible 17.4 governs
--- the author's files).
-task v4_module_offset_is_std(offset: int) -> bool {
+-- Std modules keep V3.5's root scope (TeRiRi 2026-12-12), and so do the
+-- modules of a Hangar unit whose manifest says it is V3 source (edition
+-- "alternative-3"): in a joined multi-module input, is this byte offset
+-- inside such a module's text? Root pilots and root statements there build
+-- as in bootstrap mode, while the entry (whatever its project's edition)
+-- and every other module keep the build's root mode (bible 17.4).
+task v4_module_offset_is_v3_source(offset: int) -> bool {
     if not v4_module_build_active() { give back false }
     pilot idx = 1
     repeat until idx >= v4_module_count() {
-        if v4_module_origin(idx) == v4_module_origin_std and offset >= v4_module_start(idx) and offset < v4_module_end(idx) { give back true }
+        if offset >= v4_module_start(idx) and offset < v4_module_end(idx) { give back v4_module_origin(idx) == v4_module_origin_std or v4_module_is_v3_edition(idx) }
         idx += 1
     }
     give back false

@@ -11,13 +11,18 @@
 - Motion: --reduced-motion draws no scenes and nothing that blinks,
   --no-animation never moves the cursor, a flag beats FREAK_MOTION, and
   neither reaches the program that `freak run` starts.
+- The skull of a failed command comes after the whole error, rewrites only
+  its own rows and stays away without full motion.
+- The logo varies, and the stage loses its temper when a build drags on.
 """
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CURSOR_MOVE = re.compile(rb"\x1b\[\d*[AJK]|\x1b\[\?\d+[hl]")
@@ -33,6 +38,10 @@ def run(freak, repo, *args, env=None, timeout=600):
     merged.pop("FREAK_PLAIN", None)
     merged.pop("COLUMNS", None)
     merged.pop("FREAK_MOTION", None)
+    merged.pop("FREAK_WAIFU", None)
+    merged.pop("FREAK_LOGO", None)
+    merged.pop("NO_COLOR", None)
+    merged.pop("FREAK_NO_COLOR", None)
     # Windows without a modern terminal (CI has none) gets ASCII art, which has
     # no scenes. Ask for the same drawings everywhere.
     merged.pop("FREAK_ASCII", None)
@@ -131,6 +140,17 @@ def main() -> int:
         assert narrow.returncode == 0 and not CURSOR_MOVE.search(narrow.stdout) and b"Time:   " in narrow.stdout, narrow.stdout
         print("live view renders; FREAK_PLAIN and narrow COLUMNS fall back to plain: OK", flush=True)
 
+        # The header keeps the end of a long path and never cuts a letter in half.
+        wide = tmp_path / ("\u754c" * 24 + ".fk")
+        wide.write_text(hello.read_text(encoding="utf-8"), encoding="utf-8")
+        for pad in ("", "a", "ab"):
+            shifted = wide.with_name("\u754c" * 24 + pad + ".fk")
+            wide = wide.rename(shifted)
+            checked = run(freak, repo, "check", str(wide), env={"FREAK_LIVE": "1", "COLUMNS": "100"})
+            assert checked.returncode == 0, checked.stdout + checked.stderr
+            assert "\u754c" + pad + ".fk" in checked.stdout.decode("utf-8"), checked.stdout  # strict decode
+        print("long non-ASCII file names stay valid UTF-8: OK", flush=True)
+
         def live_build(*flags, **env):
             result = run(freak, repo, "build", str(hello), "-o", str(exe), *flags, env={"FREAK_LIVE": "1", **env})
             assert result.returncode == 0, result.stdout + result.stderr
@@ -153,6 +173,108 @@ def main() -> int:
         passed = run(freak, repo, "run", str(echo), "--no-animation", "--", "--no-animation")
         assert passed.returncode == 0 and b"\n2\n--no-animation\n" in passed.stdout.replace(b"\r", b""), passed.stdout
         print("reduced motion, no animation, precedence and pass-through: OK", flush=True)
+
+        captain = b"CAPTAIN TOMOSHI"
+        for shown in (live_build("--waifu"), live_build(FREAK_WAIFU="1")):
+            plain = STYLE.sub(b"", shown)
+            assert plain.index(b"BUILD SUCCESSFUL") < plain.index(captain), shown
+        assert captain not in STYLE.sub(b"", live_build())
+        assert captain not in STYLE.sub(b"", live_build("--no-waifu", FREAK_WAIFU="1"))
+        still = live_build("--waifu", "--no-animation")
+        assert captain in STYLE.sub(b"", still) and not CURSOR_MOVE.search(still), still
+        # She never reaches a pipe or the program that `freak run` starts.
+        piped = run(freak, repo, "build", str(hello), "--waifu", env={"FREAK_WAIFU": "1"})
+        assert piped.returncode == 0 and captain not in piped.stdout and HALF_BLOCK not in piped.stdout, piped.stdout
+        passed = run(freak, repo, "run", str(echo), "--waifu", "--", "--waifu")
+        assert passed.returncode == 0 and b"\n2\n--waifu\n" in passed.stdout.replace(b"\r", b""), passed.stdout
+        print("waifu mode is opt-in, after the result, and absent from pipes: OK", flush=True)
+
+        def live_failure(*flags):
+            result = run(freak, repo, "build", str(bad), *flags, env={"FREAK_LIVE": "1"})
+            text = STYLE.sub(b"", result.stdout)
+            assert result.returncode != 0 and b"BUILD FAILED" in text and b"Type checking" in text, result.stdout
+            return result.stdout
+
+        skull = live_failure()
+        report_end = skull.index(b"code generation skipped")
+        # 13 is CLI_SKULL_ROWS: it may only go back over the rows it drew.
+        assert set(re.findall(rb"\x1b\[(\d+)A", skull[report_end:])) == {b"13"}, skull
+        assert HALF_BLOCK not in skull[:report_end] and HALF_BLOCK in skull[report_end:], skull
+        assert HALF_BLOCK not in live_failure("--reduced-motion")
+        assert not CURSOR_MOVE.search(live_failure("--no-animation"))
+        with_captain = STYLE.sub(b"", live_failure("--waifu"))
+        assert with_captain.rindex(b"BUILD FAILED") < with_captain.index(captain), with_captain
+        print("a failure shows the skull under the full error, with full motion only: OK", flush=True)
+
+        # `freak` says where to start, `freak help` lists everything, and the board
+        # animation settles on exactly the text a pipe gets.
+        front, manual = run(freak, repo), run(freak, repo, "help")
+        assert front.returncode == 0 and b"freak help" in STYLE.sub(b"", front.stdout), front.stdout
+        assert manual.returncode == 0, manual.stdout
+        listed = STYLE.sub(b"", manual.stdout).decode("utf-8")
+        for command in ("build", "run", "check", "transpile", "test", "doc", "init", "hangar", "doctor", "upgrade", "version",
+                        "about", "flex", "lsp", "runtime", "audit-conformance", "foreshadow-audit", "v4", "bootstrap-v4"):
+            assert re.search(rf"^  {command}\b", listed, re.M), (command, listed)
+        assert max(map(len, listed.splitlines())) < 80, listed
+        assert "freak hangar" not in listed + front.stdout.decode("utf-8"), listed
+        live = run(freak, repo, "help", env={"FREAK_LIVE": "1"}).stdout
+        assert CURSOR_MOVE.search(live), live
+        settled = STYLE.sub(b"", live).decode("utf-8")
+        assert all(line in settled for line in listed.splitlines()), settled[-4000:]
+        lost = run(freak, repo, "no-such-command")
+        assert lost.returncode == 1 and b"Run 'freak help' for" in STYLE.sub(b"", lost.stdout), lost.stdout
+        print("front door and manual: OK", flush=True)
+
+        # The old `freak hangar` is `hangar` plus one line on stderr: same output,
+        # same exit code, every argument passed on, wherever a motion flag sits.
+        hangar = Path(freak).with_name("hangar" + Path(freak).suffix)
+        with tempfile.TemporaryDirectory(prefix="freak-old-hangar-") as empty:
+            for before, arguments, status in (((), (), 0), ((), ("help",), 0), ((), ("--version",), 0),
+                                              (("--no-animation",), ("version",), 1), ((), ("remove", "two words"), 1),
+                                              ((), ("no-such-command",), 1)):
+                short = run(hangar, Path(empty), *arguments)
+                old = run(freak, Path(empty), *before, "hangar", *arguments)
+                assert (old.returncode, old.stdout) == (short.returncode, short.stdout), (arguments, old, short)
+                assert short.returncode == status, (arguments, short)
+                notice = old.stderr.replace(b"\r\n", b"\n")
+                assert notice.count(b"\n") == 1 and b"now just 'hangar'" in notice, (arguments, old.stderr)
+                assert b"now just" not in short.stderr, short.stderr
+        print("freak hangar forwards to hangar and says so on stderr: OK", flush=True)
+
+        # 0 is the classic logo, 1..15 the gags (15 needs Captain Tomoshi, else the
+        # cat steps in), 18 the shop sign (2) upside down.
+        logos = {}
+        for number in (*range(16), 18):
+            shown = run(freak, repo, env={"FREAK_LIVE": "1", "FREAK_LOGO": str(number)})
+            assert shown.returncode == 0 and b"self-hosting compiler" in STYLE.sub(b"", shown.stdout), shown.stdout
+            logos[number] = shown.stdout[:shown.stdout.index(b"self-hosting")].split(b"\x1b[?2026h")[-2]  # the finished logo
+        without_tomoshi = logos.pop(15)
+        assert without_tomoshi == logos[1], "Tomoshi's logo without --waifu"
+        assert len(set(logos.values())) == 16, len(set(logos.values()))
+        assert b"WHO TOOK THE LOGO?" in STYLE.sub(b"", logos[6]), logos[6]
+        caught = run(freak, repo, env={"FREAK_LIVE": "1", "FREAK_LOGO": "15", "FREAK_WAIFU": "1"})
+        assert b"I caught it" in STYLE.sub(b"", caught.stdout), caught.stdout
+        piped = run(freak, repo, env={"FREAK_LOGO": "1"})
+        assert not CURSOR_MOVE.search(piped.stdout) and HALF_BLOCK not in piped.stdout, piped.stdout
+        print("logo variants: OK", flush=True)
+
+        if os.name == "posix":
+            # A linker that naps past CLI_TEMPER_ANNOYED (6 s).
+            slow = tmp_path / "slow-bin"
+            slow.mkdir()
+            real = shutil.which("clang")
+            assert real, "clang is not on PATH"
+            nap = slow / "clang"
+            nap.write_text(f'#!/bin/sh\ncase " $* " in *hello-bin*) sleep 7;; esac\nexec "{real}" "$@"\n', encoding="utf-8")
+            nap.chmod(0o755)
+            dragged = live_build(PATH=f"{slow}{os.pathsep}{os.environ['PATH']}", FREAK_CLANG="")
+            assert b"ANNOYED" in dragged, dragged
+            # An ordinary build must stay calm, unless this machine is so busy
+            # that it needs CLI_TEMPER_ANNOYED for one: then the badge is right.
+            started = time.monotonic()
+            quick = live_build()
+            assert b"ANNOYED" not in quick or time.monotonic() - started >= 6, quick
+            print("a slow build annoys the stage, a quick one does not: OK", flush=True)
     return 0
 
 

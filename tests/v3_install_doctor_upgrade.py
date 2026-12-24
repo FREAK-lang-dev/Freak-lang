@@ -210,6 +210,7 @@ def check_static_contracts(repo: Path) -> None:
             ".github/workflows/release.yml",
             ".github/workflows/release-build.yml",
             "packaging/collect_release_assets.sh",
+            "packaging/stamp_package_manifests.sh",
         )
     )
     ci_text = (repo / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -343,13 +344,13 @@ def check_static_contracts(repo: Path) -> None:
     assert 'read -r source destination || [[ -n "$source$destination" ]]' in release_text
     assert "freakc_v3_stage2" in ci_text
     assert "tests/v3_fixed_point.py" in ci_text
-    # Both publishing workflows build and checksum through the shared pieces.
-    for name in ("release.yml", "dev-release.yml"):
+    # Every release workflow builds and checksums through the shared pieces.
+    for name in ("release.yml", "release-prebuild.yml", "dev-release.yml"):
         caller = (repo / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert "uses: ./.github/workflows/release-build.yml" in caller, name
         assert "bash repo/packaging/collect_release_assets.sh artifacts" in caller, name
-    assert "artifacts/package-manager/freak.rb" in release_text
-    assert 'cp "$WINGET_DIR"/*.yaml artifacts/package-manager/winget/' in release_text
+    assert "$artifacts/package-manager/freak.rb" in release_text
+    assert 'cp "$WINGET_DIR"/*.yaml "$artifacts/package-manager/winget/"' in release_text
     assert "required WinGet manifest missing" in release_text
     assert "unresolved WinGet placeholder" in release_text
     assert "dist/freak/runtime/freak_runtime.o" not in release_text
@@ -1762,6 +1763,106 @@ def populate_repository_payload(
         shutil.copy2(repo / source, target)
 
 
+def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payload: Path) -> None:
+    # Version reporting is available even when native builds cannot run. Keep
+    # the fixture independent of the host's compiler and std store selection.
+    version_env = dict(env, NO_COLOR="1", FREAK_STD="bundled",
+                       FREAK_CLANG=str(cwd / "nonexistent-clang"))
+    marker = payload / "runtime" / "freak_runtime_api"
+    original = marker.read_bytes()
+    plain = run_cli(compiler, cwd, version_env, "--version")
+    assert plain.returncode == 0 and not plain.stderr, plain
+    assert len(plain.stdout.splitlines()) == 1, plain.stdout
+    for flag in ("-V", "version"):
+        alias = run_cli(compiler, cwd, version_env, flag)
+        assert alias.returncode == 0 and alias.stdout == plain.stdout, alias
+
+    def verbose(flag: str = "--version") -> str:
+        result = run_cli(compiler, cwd, version_env, flag, "--verbose")
+        assert result.returncode == 0 and not result.stderr, result
+        assert result.stdout.startswith(plain.stdout), result.stdout
+        return result.stdout
+
+    healthy = verbose()
+    assert "Runtime ABI: expected=freak-v3-abi-1 installed=freak-v3-abi-1 (match)" in healthy
+    assert "Runtime API: expected=freak-v3-runtime-api-11 installed=freak-v3-runtime-api-11 (match)" in healthy
+    assert "Bundled std API: expected=freak-v3-std-api-1 installed=freak-v3-std-api-1 (match)" in healthy
+    assert "Resolved stdlib bundle:" in healthy and "(override)" in healthy
+    assert "Run cache: freak-run-cache-v8" in healthy
+    assert "Run tool fingerprint: freak-run-tools-v1" in healthy
+    assert "Runtime object cache: freak-runtime-object-v1" in healthy
+    assert "Native link plan: freak-linkplan-v1" in healthy
+    assert "Hangar input tree: FREAK-source-input-tree-v2" in healthy
+    assert "Hangar Git source index: FREAK-git-source-index-v2" in healthy
+    assert "Stdlib manifest signing domain: freak-std-manifest-v1" in healthy
+    assert "Stdlib index signing domain: freak-std-index-v1" in healthy
+    assert "Hangar lock schema: 2" in healthy and "Hangar lock profile: source-only-v2" in healthy
+    for flag in ("-V", "version"):
+        assert verbose(flag) == healthy
+    # Global motion flags are filtered from argv before dispatch.
+    for alias in ("--version", "-V", "version"):
+        for args in (("--no-animation", alias, "--verbose"),
+                     (alias, "--no-animation", "--verbose"),
+                     (alias, "--verbose", "--motion=off")):
+            result = run_cli(compiler, cwd, version_env, *args)
+            assert result.returncode == 0 and result.stdout == healthy, (args, result)
+
+    try:
+        marker.write_text("freak-v3-runtime-api-10\n", encoding="utf-8")
+        assert "Runtime API: expected=freak-v3-runtime-api-11 installed=freak-v3-runtime-api-10 (mismatch)" in verbose()
+        marker.unlink()
+        assert "Runtime API: expected=freak-v3-runtime-api-11 installed=missing (mismatch)" in verbose()
+        marker.write_bytes(b"freak-v3-runtime-api-11\x1b[2J\n")
+        malformed = verbose()
+        assert "Runtime API: expected=freak-v3-runtime-api-11 installed=invalid-marker (mismatch)" in malformed
+        assert "\x1b" not in malformed
+    finally:
+        marker.write_bytes(original)
+    # Checked reads must keep reporting later contracts even when a selected
+    # marker is a directory rather than the expected regular file.
+    for path, label in ((marker, "Runtime API"),
+                        (payload / "runtime" / "freak_abi", "Runtime ABI"),
+                        (payload / "std" / "freak_abi", "Bundled std ABI")):
+        saved = path.read_bytes()
+        path.unlink()
+        path.mkdir()
+        try:
+            broken = verbose()
+            assert any(line.startswith(f"  {label}:") and
+                       "installed=unreadable (mismatch)" in line
+                       for line in broken.splitlines()), broken
+            assert "Hangar lock schema: 2" in broken, broken
+        finally:
+            path.rmdir()
+            path.write_bytes(saved)
+    manifest = payload / "std" / "std.toml"
+    saved_manifest = manifest.read_bytes()
+    try:
+        # A compiler-version fallback is not evidence of an installed bundle
+        # version, even when the file exists.
+        manifest.write_text('[std]\n[modules]\n', encoding="utf-8")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        # A parsed version alone is not a usable bundled manifest.
+        manifest.write_text('[std]\nversion = "0.16.0"\n[modules]\nmath = "always math.fk"\n', encoding="utf-8")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        manifest.write_text('[std]\nversion = "0.16.0"\nstd_api = "freak-v3-std-api-1"\nabi = "freak-v3-abi-1"\n[modules]\n', encoding="utf-8")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        manifest.unlink()
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        manifest.mkdir()
+        assert "Resolved stdlib bundle: unavailable (metadata inspection incomplete)" in verbose()
+        manifest.rmdir()
+        manifest.write_bytes(b"[std]\nversion = \"0.16.0\"\n\xff")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+    finally:
+        if manifest.is_dir():
+            manifest.rmdir()
+        manifest.write_bytes(saved_manifest)
+    assert verbose() == healthy
+    assert not (cwd / "nonexistent-clang").exists()
+    assert not list(cwd.iterdir()), "version reporting created project artifacts"
+
+
 def check_doctor(
     repo: Path, root: Path, compiler: Path, entries: list[tuple[str, str]]
 ) -> None:
@@ -1799,6 +1900,7 @@ def check_doctor(
     env["TMP"] = str(probe_temp)
     env["TMPDIR"] = str(probe_temp)
 
+    check_verbose_version(compiler, cwd, env, payload)
     healthy = run_cli(compiler, cwd, env, "doctor", "--json")
     assert healthy.returncode == 0, healthy.stdout + healthy.stderr
     assert healthy.stderr == "", healthy.stderr

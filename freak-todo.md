@@ -198,9 +198,9 @@
 *Basic dependency management for the Sortie toolchain*
 
 - [x] `hangar.toml` parsing (using `tomllib`)
-- [x] `freak hangar init` — project skeleton + hangar.toml
-- [x] `freak hangar install` — download deps to `hangar_cache/`
-- [x] `freak hangar add [package]` — add dep + update hangar.toml
+- [x] `hangar init` — project skeleton + hangar.toml
+- [x] `hangar install` — download deps to `hangar_cache/`
+- [x] `hangar add [package]` — add dep + update hangar.toml
 - [x] Basic registry: GitHub releases integration
 - [x] Resolve `use muvluv::{}` imports to downloaded files
 

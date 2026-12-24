@@ -1,0 +1,23 @@
+-- bible: 1.3
+-- expect: run
+-- stdout: 1
+-- stdout: 2
+-- stdout: 0
+-- stdout: true
+
+task kind(c: char) -> int {
+    when c {
+        'a' -> give back 1
+        'b' -> give back 2
+        _ -> give back 0
+    }
+}
+
+task main() -> int {
+    say kind('a')
+    say kind('b')
+    say kind('z')
+    pilot c: char = 'A'
+    say c == 'A'
+    give back 0
+}

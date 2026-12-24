@@ -40,21 +40,21 @@ Pipeline (full compiler):
 > (`freak audit-conformance`) skips V4-tagged contracts so v0.13.x stays
 > green even while V4 features land.
 
-### 0.2 Section status (v0.14.0 "Maverick")
+### 0.2 Section status (V3.5 0.16 and the V4 preview)
 
 | Section | Status | Summary |
 |---|---|---|
 | §1 Syntax | ⚠️ Partial | Core syntax works (variables, tasks, control flow, shapes, doctrines, closures, pipe, maybe/result, foreshadow/payoff, deus_ex_machina, isekai, eventually). V4 now carries variants/routes, payload pattern destructuring, named call args, primitive type carriers, fixed `[T;N]`, tuples, raw-pointer forms, explicit named lifetimes plus ordinary-task outlives bounds, first-pass `dyn Doctrine` type/object-safety/coercion/editor facts, and first-pass default/`copy`/`move`/`mut` closure capture semantics through resilient parse, HIR, TY, MIR, Meiya, editor, snapshot, LSP, and invalidation queries. Still expanding: `prob_when`, nested and generic closure typing, borrowed-return closure contracts, escaping closure environments, owned dyn values in carriers, maps and loops, and production backend depth for V4-only forms. |
 | §2 Advanced Type System | 🔜 V4 | `power<N>`, `prob[lo..hi]`, `causality<T>`, `mood`. None implemented. |
 | §3 Concurrency | ⚠️ Partial | Squadron primitives (`xm3`, `sortie`, `formation`, `briefing room`, `wingman`) are V4. V3.5 ships the `oni` std hook (§3.0): stackful green tasks on one thread, `oni::summon("task", arg)`, and `tcp::socket_*` / `time::sleep` / `http_server::next_request` that park inside an oni (a `socket_connect` hostname lookup still blocks). The scheduler, joins and channels live in the hyakki Hangar package. `std::thread::spawn` (escape hatch) is still planned. |
-| §4 Borrow Checker | ⚠️ Partial | Phase-1 BC ships behind `--strict-borrow`: mutability + single-owner moves + Copy/Move types. V4 now carries `lend` / `lend mut` parameter and expression contracts, explicit ordinary-task `'long: 'short` bounds with reflexive/transitive cycle-safe closure, controlled named/elided mode-compatible multi-source returned loans, bounded returned-source and provenance caches, body-derived provenance/source discovery through projection/scalar-holder/projected-reborrow/statically resolved call/reordered-argument/CFG-join paths with bounded deterministic loop-header/backedge fixed points, all-candidate final-use liveness (including elided multi-owner results), and task-local fixed-layout lend storage for tuples, fixed arrays, shapes, and route payloads with declaration-keyed child provenance, projection-assignment rebinding (including conservative dynamic-index overlap), field-sensitive liveness, mutable exclusivity, snapshot restore, and all-family invalidation. Generic-call, owner-generic, and `Shared<T>::new` checks recursively expose nominal shape/route lends before substitution; direct nominal impl and overloaded operator calls on lend-bearing owners fail closed, and classifier depth exhaustion has a distinct diagnostic. First-pass closure capture ownership (`CaptureBorrow`, `CaptureBorrowMut`, `CaptureCopy`, `CaptureMove`) with stored-closure loan liveness and OneShot consumption, queryable Meiya-owned loan/move facts, typed loan-holder projections, all-path partial-move repair proof, static/conditional drop markers, first-pass `Shared<T>`/`Weak<T>` surfaces (lowered natively as counted boxes with runtime borrow state, §4.4), and trust-me honor gating also exist. Declaration-order children use `freak-mir-snapshot-v7`; v4/v5/v6 are rejected, and restore re-resolves IDs in a fresh borrowck generation. Ordinary-task fixed-layout aggregate parameters and returns now preserve leaf provenance; non-ordinary aggregate task parameters and returns, dynamic and wrapper containers, lend-bearing aliases/doctrine/callback contracts, signature-derived lifetime solving beyond declared ordinary-task relations, general lexical region inference, `'static`, general arena reclamation, `Shared<T>` handles inside other types and generic instances, closure `Send`/`Sync`, `direct_order` inline assembly, `copy_nonoverlapping`, and lends of raw-pointer referents remain V4 (each is gated at its rank by the §16.4 honor matrix and refused by name). Unsupported method/dynamic/callback/extern/FFI returned-loan forwarding is rejected; closure syntax exists, but borrowed-return closure contracts and forwarding do not yet. No fixed-aggregate backend or runtime ABI is claimed. |
-| §6 Modules + Hangar | ⚠️ Partial | `use`, `hangar.toml`, basic Hangar commands work in V3.5 (V3.5 has no `launch`; its packages export through the manifest). Maverick (V4) builds multi-file programs: a module graph loads `use m::{a, b as c}`, `use m::*`, nested `a::b` paths and `use std::m` from their files, import cycles are allowed (§17.4), `launch` / `launch(universe)` / `launch(package)` parse, only launched items can be imported, and unlaunched tasks of a multi-file build get internal linkage. Every item has a module scope (names repeat across modules; task symbols are `<module>::<name>`), `use m` names a module whose items are `m::item`, and any item can be imported under another name. Hangar path dependencies and `hangar_modules/` installs load through `[exports]`, and `launch(package)` items stay inside their package. Still V4: `launch use` re-exports, Git/registry packages from Hangar's store, the §17.5 API exposure rules, `hangar search`. |
+| §4 Borrow Checker | ⚠️ Partial | Phase-1 BC ships behind `--strict-borrow`: mutability + single-owner moves + Copy/Move types. V4 now carries `lend` / `lend mut` parameter and expression contracts, explicit ordinary-task `'long: 'short` bounds with reflexive/transitive cycle-safe closure, controlled named/elided mode-compatible multi-source returned loans, bounded returned-source and provenance caches, body-derived provenance/source discovery through projection/scalar-holder/projected-reborrow/statically resolved call/reordered-argument/CFG-join paths with bounded deterministic loop-header/backedge fixed points, all-candidate final-use liveness (including elided multi-owner results), and task-local fixed-layout lend storage for tuples, fixed arrays, shapes, and route payloads with declaration-keyed child provenance, projection-assignment rebinding (including conservative dynamic-index overlap), field-sensitive liveness, mutable exclusivity, snapshot restore, and all-family invalidation. Generic-call, owner-generic, and `Shared<T>::new` checks recursively expose nominal shape/route lends before substitution; direct nominal impl and overloaded operator calls on lend-bearing owners fail closed, and classifier depth exhaustion has a distinct diagnostic. First-pass closure capture ownership (`CaptureBorrow`, `CaptureBorrowMut`, `CaptureCopy`, `CaptureMove`) with stored-closure loan liveness and OneShot consumption, queryable Meiya-owned loan/move facts, typed loan-holder projections, all-path partial-move repair proof, static/conditional drop markers, first-pass `Shared<T>`/`Weak<T>` surfaces (lowered natively as counted boxes with runtime borrow state, §4.4), and trust-me honor gating also exist. Declaration-order children use `freak-mir-snapshot-v7`; v4/v5/v6 are rejected, and restore re-resolves IDs in a fresh borrowck generation. Ordinary-task fixed-layout aggregate parameters and returns now preserve leaf provenance; non-ordinary aggregate task parameters and returns, dynamic and wrapper containers, lend-bearing aliases/doctrine/callback contracts, signature-derived lifetime solving beyond declared ordinary-task relations, general lexical region inference, `'static`, general arena reclamation, closure `Send`/`Sync`, `direct_order` inline assembly, `copy_nonoverlapping`, and lends of raw-pointer referents remain V4 (each is gated at its rank by the §16.4 honor matrix and refused by name). Unsupported method/dynamic/callback/extern/FFI returned-loan forwarding is rejected; closure syntax exists, but borrowed-return closure contracts and forwarding do not yet. No fixed-aggregate backend or runtime ABI is claimed. |
+| §6 Modules + Hangar | ⚠️ Partial | `use`, `hangar.toml`, basic Hangar commands work in V3.5 (V3.5 has no `launch`; its packages export through the manifest). Maverick (V4) builds multi-file programs: a module graph loads `use m::{a, b as c}`, `use m::*`, nested `a::b` paths and `use std::m` from their files, import cycles are allowed (§17.4), `launch` / `launch(universe)` / `launch(package)` parse, only launched items can be imported, and unlaunched tasks of a multi-file build get internal linkage. Every item has a module scope (names repeat across modules; task symbols are `<module>::<name>`), `use m` names a module whose items are `m::item`, and any item can be imported under another name. Hangar path, Git and registry dependencies load through `[exports]` from the graph V3.5's Hangar verifies (`hangar.lock`, `.freak/store/`), and `launch(package)` items stay inside their package. Still V4: `launch use` re-exports, the §17.5 API exposure rules, `hangar search`. |
 | §5 Anime Layer | ⚠️ Partial | `foreshadow`/`payoff`/`isekai`/`eventually`/`deus_ex_machina`/`training arc` parse and are recognized by the auditor; strict enforcement (caller-prefix on `@nakige`/`@experiment`, exhaustive routes, death-flag tiers, eventually on panic, isekai export validation) is V4. V3.5 runs `eventually` at scope exit, LIFO, since 0.16.1, and V4 lowers it the same way, plus `eventually if`. |
 | §7 Standard Library | ⚠️ Partial | Implemented: math, string, convert, algorithm, json, http, http_server (bounded V3.5 event-loop transport), oni (V3.5 green-task hook, §3.0), fs, process, time, bytes, math3d, version, zip; current V3.5 development also includes ordinary `std::test` assertion helpers, an OS-secure `std::random` scalar floor, a `std::crypto` hashing floor (SHA-256, HMAC-SHA-256, PBKDF2) and a `std::tls` TLS 1.2/1.3 client and server floor over TCP sockets (vendored mbedTLS 3.6 LTS, linked only into programs that use it). V3 ui is limited to the LLVM/Windows Win32-GDI floor and COCKPIT remains a Maverick source preview. Planned: thread, anime, narrative, richer test blocks, regex, crypto, ffi, panic. Maverick (V4) builds `std::math`, `std::math3d`, `std::convert`, `std::version` and `std::test` from std/ through `use std::m` with V3.5's exact output (also V3.5's `math::`, `time::`, `process::pid`/`exit`/`platform_name`/`env` and `fs::write`/`append`/`exists`/`delete` builtins), builds `std::json_document` and `std::http_server` natively too (every V3.5 `json_document::` and `http_server::` builtin is a closed intrinsic over the same runtime calls; HTTP request words replace bytes that are not UTF-8 with U+FFFD, and `next_request` blocks the process because `oni` is not native in V4 yet), and lowers the §7.4 `List<T>`, `Map<K,V>` and `Set<T>` core natively (literals, indexing, `push`/`set`/`get`/`remove`/`add`/`contains`/`length`); the rest of §7.4 is 🔜 V4. |
 | §8 Lexer | ⚠️ Partial | All v0.13.x keywords lex. V4 token streams now carry `'a` lifetimes and number suffixes (`42u`/`3.14f`/`42t`/`999b`); the `\|\|` xm3 separator and remaining production recovery depth are still V4. |
 | §9 Parser | ⚠️ Partial | Tolerant parsing (`ErrorNode`/`IncompleteNode`, recovery boundaries, IDE-grade incremental parsing) is V4. v1 (Python) parser fails on V3-superset syntax — V3 self-hosting compiler is the bible-conformant parser. |
 | §10 Type Checker | ⚠️ Partial | Most semantic checks listed (power arithmetic, prob ranges, foreshadow strict enforcement, classified redaction, full FFI safety) are V4. V4 now validates route exhaustiveness, first-pass `dyn Doctrine` object-safety/coercion contracts, and the basic `@layout(C)` / `packed` / `transparent` contracts; deeper layout and backend guarantees still expand. |
-| §11 Code Generation | ⚠️ Partial | Basic codegen works on both LLVM and C backends. Since 0.16.0 the V3.5 LLVM backend builds its module in process through LLVM's IRBuilder (LLVM 22.1.8, linked into release `freak`; Windows binds `runtime/LLVM-C.dll`) and hands clang an object to link; `--llvm-text`, `FREAK_IRBUILDER=off` and LTO builds use the textual `.ll`. V4 lowers `Shared<T>`/`Weak<T>` counted boxes with runtime borrow state (§4.4). LLVM emits LineTablesOnly DWARF (DISubprogram per function + per-instruction `!dbg`). Special codegen for `mood`/variants/dyn values in `maybe`/`result`, maps, closures and `for each` (V4 lowers `lend dyn D` fat pointers, vtables, and owned boxed `dyn D` values in locals, parameters, results, aggregates and `List<dyn D>`)/optimization pragmas/classified symbol stripping is V4; extern ABI lowering is partial in V4. JIT (OrcJIT) is V4. |
+| §11 Code Generation | ⚠️ Partial | Basic codegen works on both LLVM and C backends. Since 0.16.0 the V3.5 LLVM backend builds its module in process through LLVM's IRBuilder (LLVM 22.1.8, linked into release `freak`; Windows binds `runtime/LLVM-C.dll`) and hands clang an object to link; `--llvm-text`, `FREAK_IRBUILDER=off` and LTO builds use the textual `.ll`. V4 lowers `Shared<T>`/`Weak<T>` counted boxes with runtime borrow state (§4.4). LLVM emits LineTablesOnly DWARF (DISubprogram per function + per-instruction `!dbg`). Special codegen for `mood`/variants (V4 lowers `lend dyn D` fat pointers, vtables, owned boxed `dyn D` values in locals, parameters, results, aggregates, lists, `maybe`/`result`, maps, task values and closures, and `Shared<dyn D>`)/optimization pragmas/classified symbol stripping is V4; extern ABI lowering is partial in V4. JIT (OrcJIT) is V4. |
 | §12 Build Modes | 🔜 V4 | `slice_of_life`/`mecha`/`shonen_jump`/`final_form`/`alternative` modes are V4. v0.13.x has only LLVM `--opt=0..3` and `--c`/`--llvm` backend selection. |
 | §13 Compiler CLI | ⚠️ Partial | Implemented: `run`, `build`, `check`, `transpile`, `version`, `help`, `init`, `flex`, `doctor`, `hangar`, `audit-science`, `audit-trust`, `audit-miracles`, `foreshadow-audit`, `audit-conformance`, `doc` (V4 front end, §13.1); current V3.5 development also provides installed native `freak test` for ordinary programs declared in `[tests]`, and `-o`/`--output` for build/run. V4: `freak vibe`, the `test "name" { ... }` framework, `--voice=…`, `--clearance=…`, `--build-mode=…`. |
 | §14 Error Voices | 🔜 V4 | Voice routing (Meiya/Yuuko/Sagiri/Sumika/Kasumi/Takeru/Mana/Hayase/00-Unit per error class) is V4. v0.13.x uses generic phrasing; the borrow checker has signature anime lines (`"Shirogane. You gave this away."`) but they are not character-routed. |
@@ -79,8 +79,9 @@ This walks the implementation surface (lexer keywords, audit dispatch,
 stdlib presence, `--strict-borrow` flag, `deus_ex_machina` enforcement)
 and exits zero only when the v0.13.x scope is intact. V4-tagged
 contracts are intentionally skipped so this command stays green during
-V4 development; once a V4 feature lands, its row in §0.2 changes from
-🔜 to ⚠️/✅ and the audit grows a new check.
+V4 development. A contract the audit document marks `✅ V4` is not skipped:
+its row names the safety case, gate or file that proves it, and the command
+fails when that proof is missing.
 
 The companion document **freak-conformance-audit.md** at the repo root
 holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
@@ -90,18 +91,18 @@ holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
 
 ## SECTION 1: SYNTAX — COMPLETE REFERENCE
 
-**Status (v0.14.0): ⚠️ Partial.** Core syntax works; gaps tagged inline below.
+**Status: ⚠️ Partial.** Core syntax works; gaps tagged inline below.
 
-| Sub-section | v0.14.0 status |
+| Sub-section | Status |
 |---|---|
 | §1.1 Variables | ✅ Implemented (note: `pilot mut` is a silent synonym of mutable-by-default `pilot`) |
 | §1.2 Functions | ✅ Implemented — V4 also carries named call-site arguments through task, generic, instance-method, associated-method, editor, and diagnostic query slices, and lowers `{expr}` string interpolation (V3.5 0.16.1) natively, and closes blocks with `done` (`examples/done_blocks_native.fk`) |
 | §1.3 Primitive types | ⚠️ Partial — `num`/`int`/`word`/`bool`/`void` ship in production; V4 also carries `uint`/`tiny`/`char`/`big`/`float`/`float32`/`never`, `[T;N]`, tuple, and raw-pointer type forms through TY/MIR smokes, with scalar LLVM type plans for primitive carriers; full runtime/backend semantics still expand |
 | §1.4 Compound types (`maybe<T>`, `result<T,E>`) | ✅ Implemented |
 | §1.5 Shapes | ✅ Implemented — V4 also lowers concrete and doctrine-bound UFCS calls through MIR with receiver, argument, and editor diagnostics |
-| §1.6 Doctrines | ⚠️ Partial — `Add`/`Sub`/`Mul`/`Div`/`Neg`/`Eq` overloading ships, and V4 native code lowers `Ord` (`compare` to `Order`), `Index` and `IndexMut` (`a[i] = x`) on user shapes and routes with the receiver mode each impl declares; V4 also parses and enforces doctrine bounds plus multi-bound generics across TY/MIR/editor, carries bound static and UFCS calls with instantiated doctrine arguments, preserves body-generic identity over same-named global aliases, diagnoses overlapping bound methods, and provides first-pass `dyn Doctrine` type positions, object-safety diagnostics, coercion checks, MIR method dispatch facts, and editor facts; V4 native code lowers `lend` / `lend mut` `dyn D` parameters as fat pointers over sealed vtables in the layout below, and owned boxed `dyn D` values (locals, by-value parameters, results, aggregate slots, `List<dyn D>`, by-value `self` slots); dyn values in `maybe`/`result`, maps, `Shared<dyn D>`, closures and `for each` still expand |
+| §1.6 Doctrines | ⚠️ Partial — `Add`/`Sub`/`Mul`/`Div`/`Neg`/`Eq` overloading ships, and V4 native code lowers `Ord` (`compare` to `Order`), `Index` and `IndexMut` (`a[i] = x`) on user shapes and routes with the receiver mode each impl declares; V4 also parses and enforces doctrine bounds plus multi-bound generics across TY/MIR/editor, carries bound static and UFCS calls with instantiated doctrine arguments, preserves body-generic identity over same-named global aliases, diagnoses overlapping bound methods, and provides first-pass `dyn Doctrine` type positions, object-safety diagnostics, coercion checks, MIR method dispatch facts, and editor facts; V4 native code lowers `lend` / `lend mut` `dyn D` parameters as fat pointers over sealed vtables in the layout below, and owned boxed `dyn D` values (locals, by-value parameters, results, aggregate slots, `List<dyn D>` with lent `for each` items, `maybe`/`result` payloads, map values, task values, closures, by-value `self` slots) and `Shared<dyn D>`; `move` captures, generic doctrines and dyn loan results still expand |
 | §1.7 Control flow | ⚠️ Partial — V4 carries tuple, fixed-array, and route/variant payload pattern destructuring, canonical terminal conditional chains, condition-first training-session caps plus `with growth` mutation checks, and native `for each` over `List<T>` and fixed arrays `[T; N]` of copy or `word` elements (the loop lends the array, decision 3; other owned elements are refused by name; `examples/parity_blockers_native.fk`); `prob_when` and broader pattern ergonomics remain 🔜 V4 |
-| §1.8 Closures | ⚠️ Partial — V4 carries default/`copy`/`move`/`mut` capture environments through HIR/TY/MIR/Meiya/editor/snapshot/invalidation, and native builds lower non-escaping closures in ordinary tasks (stack environment plus code pointer), including nested closures, closures capturing closures and word parameters/results; closure results are inferred from the body (TY, analysis MIR, hover and native agree), closures in generic tasks run once per monomorphized instance, and a first effect summary allows `mut` writes to lend-free leaves of loan-bearing captures (natively too: aggregates hold loans stored where they are declared); escaping closures, word moves into environments, closures in impl methods, borrowed-return contracts, and `Send`/`Sync` remain 🔜 V4 |
+| §1.8 Closures | ⚠️ Partial — V4 carries default/`copy`/`move`/`mut` capture environments through HIR/TY/MIR/Meiya/editor/snapshot/invalidation, and native builds lower non-escaping closures in ordinary tasks (stack environment plus code pointer), including nested closures, closures capturing closures, word parameters/results, `move` environments that own words, lists, shapes, sums and boxes (released by the call or, when nobody calls, by the closure) and `mut` captures of owned values; closure results are inferred from the body (TY, analysis MIR, hover and native agree), closures in generic tasks run once per monomorphized instance, and a first effect summary allows `mut` writes to lend-free leaves of loan-bearing captures (natively too: aggregates hold loans stored where they are declared); escaping closures, closures in impl methods, borrowed-return contracts, and `Send`/`Sync` remain 🔜 V4 |
 | §1.9 Pipe operator `\|>` | ✅ Implemented |
 | §1.10 Error handling (`?`, `or else`, `check`) | ✅ Implemented |
 | §1.11 Generics | ⚠️ Partial — basic `<T>` plus doctrine and multi-bound generic constraints work in V4 query slices, including doctrine-bound instance, static, and UFCS method typing with generic doctrine-argument substitution before alias canonicalization and ambiguity diagnostics for overlapping methods. V4 native builds monomorphize generic tasks, generic shapes and routes, and methods of generic impls (one body and one layout per instance, deterministic symbols such as `ident<int>` and `Box<int>::get`, named depth/count/size caps); inferring type arguments from the binding or result, generic task values, and closures inside generic bodies still expand |
@@ -350,7 +351,7 @@ for each w in widgets {
 }
 ```
 
-V4 00-Unit status: the query stack now validates unknown doctrines, first-pass object-safety, concrete/generic coercion into `dyn Doctrine`, MIR method-call facts, and editor hover/definition/completion facts. V4 native code now lowers the first slice: `lend w: dyn D` and `lend mut w: dyn D` parameters are the fat pointer below, MIR Build seals one constant vtable per (concrete type, doctrine) pair, and a dyn call loads its method's slot and calls it with the data pointer as the `lend self` / `lend mut self` receiver. The vtable header is `type_id, size, align, drop, clone` in that order (`clone` is null, which is `nobody`), followed by one slot per doctrine method in declaration order. Owned dyn values are native too: an owned `dyn D` is the same fat pointer whose data points at a heap box it owns, made at each coercion point and released through the vtable's `drop` entry where the borrow checker's drop plan says; they live in locals, by-value parameters, results, shape, tuple, array and route payload slots and `List<dyn D>` elements. The language has no `Box`: an owned `dyn D` is itself the box. A by-value `self` method's slot moves the value out of the box and frees it. Still V4 work, refused by name: `for each` over `List<dyn D>` (items are copies, and `clone` is `nobody`), moving an element out of a `List<dyn D>`, dyn values in `maybe`/`result` carriers, maps and sets, `Shared<dyn D>`, and closures.
+V4 00-Unit status: the query stack now validates unknown doctrines, first-pass object-safety, concrete/generic coercion into `dyn Doctrine`, MIR method-call facts, and editor hover/definition/completion facts. V4 native code now lowers the first slice: `lend w: dyn D` and `lend mut w: dyn D` parameters are the fat pointer below, MIR Build seals one constant vtable per (concrete type, doctrine) pair, and a dyn call loads its method's slot and calls it with the data pointer as the `lend self` / `lend mut self` receiver. The vtable header is `type_id, size, align, drop, clone` in that order (`clone` is null, which is `nobody`), followed by one slot per doctrine method in declaration order. Owned dyn values are native too: an owned `dyn D` is the same fat pointer whose data points at a heap box it owns, made at each coercion point and released through the vtable's `drop` entry where the borrow checker's drop plan says; they live in locals, by-value parameters, results, shape, tuple, array and route payload slots, `List<dyn D>` elements, `maybe`/`result` payloads and `Map` values, and cross task values and closures. A `for each` item of a `List<dyn D>` is a loan of the element, because an erased value has no clone. The language has no `Box`: an owned `dyn D` is itself the box. A by-value `self` method's slot moves the value out of the box and frees it. Still V4 work, refused by name: sets of dyn values (they have no hash), `Map.get` of them (it answers a copy; lend `m[k]`), moving one out of a map entry or out of a list element that only holds it, lists of `maybe`/`result` values that carry one, and `move` captures.
 
 Object-safety rules for `dyn`:
 
@@ -557,9 +558,11 @@ pilot counter = mut |_| { count += 1 }
 > route: sret, then the environment, then the arguments). Nested closures
 > (the environment lives in the outer closure's frame), closures capturing
 > closures, word parameters and results, and closures in generic tasks
-> (lowered once per monomorphized instance) run natively. A closure that
-> would leave its frame and a word moved into an environment are refused by
-> name; this is not yet a full backend claim.
+> (lowered once per monomorphized instance) run natively. A `move`
+> closure owns the words, lists, shapes and boxes it takes: its one call hands
+> them to the body, and a closure nobody calls releases them. A closure that
+> would leave its frame is refused by name; this is not yet a full backend
+> claim.
 
 ### 1.9 Pipe Operator
 
@@ -838,6 +841,15 @@ valid after their source slot is replaced. Phase-1 `--strict-borrow` still
 enforces owned moves; runtime reference bookkeeping does not add source-level
 shared ownership or lifetime syntax.
 
+**V4 dynamic lists:** the same constructors and methods, with V4's ownership.
+`List::filled(value, n)` moves `value` into the first slot and clones it into
+the others, so its type must be `Copy` or cloneable; with `n` 0 it is dropped.
+A negative count or capacity panics. `List<T>::new()` names the element type in
+place; `List::new()` and `List::with_capacity(n)` take it from the destination
+and are refused without one. `with_capacity(n)` holds exactly `n` slots (V3.5
+starts at 8). `.clear()` drops the elements and keeps the storage. `.contains`
+and `.join` lend their arguments (`examples/v35_methods_native.fk`).
+
 V3 uses contiguous 64-bit numeric/bool slots and retains bounds checks in
 optimized builds. Owned words and nested concrete shapes are cleaned on
 replacement, pop, clear, and scope exit. Its current conservative boundaries are explicit:
@@ -919,7 +931,7 @@ pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
   `+`, `-` and `*`. Shift and rotate counts use their low six bits, like
   `<<` and `>>`, so `x.rotate_left(64) == x`. The receiver is evaluated
   before the argument. Status: V3.5 since 0.16.1 (both backends,
-  `tests/v3_v35_language.py`); 🔜 V4.
+  `tests/v3_v35_language.py`) and V4 (`examples/v35_methods_native.fk`).
 - Status: V3.5 since 0.16.1. V4 lowers the same surface natively
   (`src/compiler/v4/examples/bitwise_native.fk`); the one difference is
   the pipe's precedence above.
@@ -1272,7 +1284,7 @@ pilot all = tracker.report()
 
 ## SECTION 4: BORROW CHECKER — FULL RULES
 
-**Status (v0.14.0): ⚠️ Partial.** Phase-1 ships behind `--strict-borrow`;
+**Status: ⚠️ Partial.** Phase-1 ships behind `--strict-borrow`;
 the rest is V4.
 
 > **What ships in v0.13.x (Phase-1):**
@@ -1458,7 +1470,7 @@ the rest is V4.
 > higher and raw-pointer writes, including `.write(value)`, require `.pilot`
 > or higher; pointer arithmetic via `.offset(n)` and raw pointer retyping via
 > `.cast<U>()` require `.ace` or higher. Full region inference, non-ordinary aggregate task boundaries,
-> `Shared<T>` handles inside other types, `Send`/`Sync`,
+> `Send`/`Sync`,
 > `direct_order [arch] { asm }`, the full higher-rank operation matrix, and
 > fixed-aggregate backend lowering remain V4 work. This is a partial
 > signature-contract source-set and local fixed-layout non-lexical liveness
@@ -1630,11 +1642,14 @@ Compiler note (Meiya voice): "Shared command is still command. Name your owners,
 > ones; borrow is readers, or -1 for a writer. Clone, downgrade, upgrade,
 > views, guards and drops follow Meiya's drop plan, the payload drops once
 > when strong reaches zero, and the box is freed when weak reaches zero.
-> Still V4 and refused by name: `Shared` handles inside other types (shape
-> fields, list elements, nested `Shared<Shared<T>>`), inside generic
-> instances, `Shared<dyn D>`, `maybe`/`result` payloads in the box, loans of
-> `SharedMut` guards, whole reads of a view (read it through its fields), and
-> crossing sorties (`Send`/`Sync`).
+> Handles are also shape fields, tuple, array and route slots, list elements,
+> map values and payloads of other handles, in generic instances too, and
+> `Shared<dyn D>` shares the box of the concrete handle it was made from.
+> `Shared::new(v)` takes `T` from its destination, or else from `v`. A view or
+> guard used whole lends the payload, and `g = v` through a guard replaces it.
+> Still V4 and refused by name: `maybe`/`result` payloads in the box, lists of
+> `maybe`/`result` values that carry a handle, moves out of a map entry (clone
+> the handle), `move` captures, and crossing sorties (`Send`/`Sync`).
 
 ### 4.5 The trust-me Escape Hatch
 
@@ -1683,10 +1698,10 @@ direct_order [x86_64] (in: rax = value, out: rbx = result) {
 
 ## SECTION 5: ANIME LAYER — FULL SPECIFICATION
 
-**Status (v0.14.0): ⚠️ Partial.** Syntax parses across the whole section;
+**Status: ⚠️ Partial.** Syntax parses across the whole section;
 strict semantic enforcement is mostly V4.
 
-| Sub-section | v0.14.0 status |
+| Sub-section | Status |
 |---|---|
 | §5.1 Annotations (`@protagonist`, `@nakige`, `@experiment`, `@classified`, `@season_finale`, `@deprecated`, `@rival`, `@fixed_fate`, `@side_character`) | ⚠️ Partial — parsed; only `@deprecated` semantically enforced. V4 accepts the call prefixes (`knowing this will hurt,`, `sadly`, `for science,`) at the start of a call statement or when arm and runs the call; requiring them on `@nakige`/`@experiment` callers, death-flag tier analysis, classified redaction, season-finale uniqueness check are 🔜 V4. |
 | §5.2 Foreshadowing (`foreshadow` / `payoff` / `freak foreshadow-audit`) | ✅ Implemented — auditor reports unpaid debt and exits nonzero. V4 compiles `foreshadow pilot` and `payoff` (`src/compiler/v4/examples/foreshadow_native.fk`); V3.5 does not accept them. Strict compile-time error for unpaid foreshadow inside the type checker is 🔜 V4. |
@@ -1973,7 +1988,7 @@ eventually if mission_failed {
 
 ## SECTION 6: MODULE SYSTEM AND HANGAR
 
-**Status (v0.14.0): ⚠️ Partial.** `launch`, `use module::{names}`, and
+**Status: ⚠️ Partial.** `launch`, `use module::{names}`, and
 the core Hangar commands (`init`, `add`, `remove`, `install`, `version`,
 `install freak`) ship. **🔜 V4:** `launch(package)` package-private
 visibility, `use module::*` glob imports, and `hangar search` against a
@@ -1999,14 +2014,13 @@ are scoped per module the same way, so two modules may each have a `Ship`.
 items are `tactics::item`; any item can come in under another name with
 `as`. A local or parameter may not reuse a name its module binds to an item
 that needed a module scope. Hangar packages load from the entry's enclosing
-`hangar.toml`: its `[modules]` name project modules, path dependencies and
-packages installed under `hangar_modules/<name>/` are Hangar units, and a
-dependent selects items through the package's `[exports]`
+`hangar.toml`: its `[modules]` name project modules, its path, Git and
+registry dependencies are Hangar units, resolved and verified as V3.5 does
+(`hangar.lock` and Hangar's store), and a dependent selects items through the package's `[exports]`
 (`use geo_kit::{area}`), as in V3.5, or names the package (`use geo_kit`) and
 writes `geo_kit::area`; a `launch(package)` item is visible to every module of
-its own package and refused to dependents. Glob imports of packages,
-`launch use` re-exports, and Git or registry packages from Hangar's store are
-refused by name until later rows.
+its own package and refused to dependents. Glob imports of packages and
+`launch use` re-exports are refused by name until later rows.
 
 ### 6.1 Module System
 
@@ -2056,24 +2070,24 @@ drama_pause = true
 ### 6.3 Hangar CLI
 
 ```
-freak hangar init          -- create project
-freak hangar install       -- install all deps
-freak hangar add [unit]    -- add dependency
-freak hangar remove [unit] -- remove dependency
-freak hangar update        -- update all deps
-freak hangar launch        -- publish to registry
-freak hangar search [q]    -- search registry
-freak hangar status        -- show installed units + power levels
-freak hangar clean         -- clear cache
+hangar init                -- create project
+hangar install             -- install all deps
+hangar add [unit]          -- add dependency
+hangar remove [unit]       -- remove dependency
+hangar update              -- update all deps
+hangar launch              -- publish to registry
+hangar search [q]          -- search registry
+hangar status              -- show installed units + power levels
+hangar clean               -- clear cache
 ```
 
 ---
 
 ## SECTION 7: STD LIBRARY — COMPLETE REFERENCE
 
-**Status (v0.14.0): ⚠️ Partial.**
+**Status: ⚠️ Partial.**
 
-| Module | v0.14.0 status |
+| Module | Status |
 |---|---|
 | `std::math`, `std::math3d` | ✅ Implemented (pure FREAK) |
 | `std::string`, `std::convert`, `std::algorithm`, `std::version`, `std::zip` | ✅ Implemented (pure FREAK) |
@@ -2081,7 +2095,7 @@ freak hangar clean         -- clear cache
 | `std::http_server` | ✅ V3.5 bounded HTTP/1 transport (C/LLVM runtime): one event loop per worker process (epoll/kqueue/WSAPoll) serving many connections, keep-alive and pipelining, optional worker processes, streamed file responses (`http_send_file`); application-owned routing and JSON policy, one active request per worker, no TLS. See [deployment profile](docs/v35-http-floor.md). Maverick (V4) builds it natively with V3.5's output; there, header and path words replace bytes that are not UTF-8 with U+FFFD (the raw bytes stay available through `request_header_value_bytes` and `request_body`), and `next_request` blocks the whole process until `oni` is native in V4. |
 | `std::fs`, `std::time`, `std::bytes` | ✅ Implemented (C runtime) |
 | `std::process` | ⚠️ Partial in shipping V3; the normative `args() -> List<word>` surface requires the V4 list ABI |
-| `std::ui` | ⚠️ Partial in V3 — LLVM/Windows Win32-GDI window, indexed event, and raw drawing floor only; no owned event-list API, POSIX native backend, or executable C UI path. COCKPIT is a Maverick source preview, not a frozen-V3 package. |
+| `std::ui` | ⚠️ Partial in V3 — LLVM/Windows Win32-GDI window, indexed event, and raw drawing floor only; no owned event-list API, POSIX native backend, or executable C UI path. COCKPIT is a Maverick source preview, not a frozen-V3 package. Maverick (V4) builds the same floor and the COCKPIT package with V3.5's output; its window backend is Windows only too. |
 | `std::random` | ⚠️ Partial in V3.5 — OS-secure scalar floor (`random_secure_int`, `random_secure_bits63`, `random_secure_below`, `random_secure_range`, `random_secure_hex`); `rand`, `pick`, seeded `Rng` and the `SecureRng` shape are 🔜 V4 |
 | `std::crypto` | ⚠️ Partial in V3.5 — native `crypto_sha256`, `crypto_hmac_sha256` and `crypto_pbkdf2_sha256` over ByteBuffers; ciphers, signatures and constant-time comparison are 🔜 V4 |
 | `std::tls` | ⚠️ Partial in V3.5 — TLS 1.2/1.3 client and server sessions on connected TCP sockets (vendored mbedTLS 3.6.8 LTS): verify modes full/chain/none, system or PEM trust roots, ALPN, SNI, X25519 through upstream's verified Everest (HACL*) Curve25519, in-process session-ticket resumption (TLS 1.2, and TLS 1.3 in PSK-with-ECDHE mode only), blocking and non-blocking I/O, peer certificate for channel binding, and a C API for the `http_server` event loop; session resumption across processes, client certificates and OCSP are 🔜 V4 |
@@ -2104,6 +2118,10 @@ Doctrines: Displayable, Comparable, Equatable, Cloneable, Hashable,
 Functions: say, ask, panic
 Constants: num::PI, num::E, num::INF, num::NAN, num::OVER9000,
            int::MAX, int::MIN
+
+**Implemented:** the types, `say`, `ask` and `panic` on both compilers. `ask`
+gives back the line without its newline, and `""` at the end of input.
+**Planned:** every constant listed here (`num::PI` to `int::MIN`).
 
 ### 7.2 std::word
 
@@ -2138,6 +2156,16 @@ b.push("Mission: ")
 b.push(name)
 pilot result: word = b.build()
 ```
+
+**Implemented on V4:** `length`, `bytes`, `slice`, `contains`, `starts_with`,
+`ends_with`, `split`, `trim`, `to_upper`, `to_lower`, `replace`, `to_int` and
+`to_num`, plus `byte_length`, `substring`, `char_at`, `byte_at`, `code`,
+`checksum` and `repeated`. `to_num()` reads one whole decimal number: an
+optional sign, digits with an optional point and an optional exponent. Any
+other text, or a value too large for a `num`, is `nobody`. Std modules and
+bootstrap files keep V3.5's `to_num`, which gives back the `num`.
+**V3.5 only:** `parse_int` and `parse_num` below. **Planned:** `trim_start`, `trim_end`, `chars`, `bytes_raw` and
+the `WordBuilder` shape; use the `word_builder::` calls below.
 
 **V3 platform campaign implementation:** `pattern.repeated(count: int)` returns
 an owned word containing complete copies of the pattern's UTF-8 byte sequence.
@@ -2252,6 +2280,14 @@ pilot children: List<Shared<dyn Widget>> = []
 children.push(Shared::new(Button::new("Deploy")) as Shared<dyn Widget>)
 ```
 
+**Implemented on V4:** `List`: literals, `List::new`, `List::with_capacity`,
+`List::filled`, `push`, `pop`, `get`, `list[i]`, `length`, `capacity`,
+`reserve`, `clear`, `contains`, `join`; `Map`: `Map::new`, literals, `get`, `set`, `remove`,
+`map[key]`, `length`; `Set`: `Set::new`, `add`, `remove`, `contains`, `length`;
+lists of `dyn` and `Shared` values. **V3.5 only:** the
+shape-list extrema below; V3.5 has no `Map` or `Set`. **Planned:** every
+other method listed here, iteration over `Map` and `Set`, and `Lineup`.
+
 Collection rules:
 
 - Generic collections are invariant in `T`. `List<Button>` is not a `List<dyn Widget>`; push elements into a `List<dyn Widget>` or map explicitly.
@@ -2315,6 +2351,8 @@ if routes.length() > 0 {
 .count() / .sum() / .min() / .max()
 ```
 
+**Planned:** all of it. Neither compiler has iterator adapters; use `for each`.
+
 ### 7.6 std::io
 
 ```
@@ -2329,6 +2367,9 @@ stdout() / stderr()      -- raw Writer handles
 stdin()                  -- raw Reader
 ```
 
+**Implemented:** `say_err`, `io::write` and `io::write_err` on both compilers;
+`ask` on both compilers. **Planned:** `say_fmt`, `ask_secret` and the raw handles.
+
 ### 7.7 std::fs
 
 ```
@@ -2342,6 +2383,12 @@ fs::copy(from, to) / fs::move(from, to) / fs::delete(path)
 fs::exists(path) / fs::is_file(path) / fs::is_dir(path)
 dir::list(path) / dir::create(path) / dir::create_all(path) / dir::delete(path)
 ```
+
+**Implemented:** `fs::read`, `write`, `append`, `delete` and `exists` on both
+compilers. V4's `fs::read` gives back the `result` above; V3.5's gives back the
+word. The checked calls of `examples/std_fs_checked_native.fk` cover file kinds,
+directories and renames on both. **Planned:** `read_bytes`, `copy`, `move`,
+`is_file`, `is_dir` and `dir::*` under these names.
 
 ### 7.8 std::net
 
@@ -2384,6 +2431,10 @@ start.since(other)       -- Duration
 500.milliseconds / 2.seconds / 1.minute / 1.hour
 ```
 
+**Implemented:** `time::sleep(ms)` with an `int`, and the scalar clocks below,
+on both compilers. **Planned:** `now`, `unix`, `Instant`, `Duration` and the
+duration literals.
+
 **V3 scalar clock contract:** `time::now_ms() -> int` is Unix-epoch wall time;
 `time::monotonic_ns() -> int` is a separate monotonic nanosecond reading for
 elapsed measurements. Wall-clock values are not duration measurements. Invalid
@@ -2404,6 +2455,12 @@ math::to_rad(degrees) / math::to_deg(radians)
 math::simd::dot(a, b) / math::simd::map(arr, f)
 ```
 
+**Implemented:** `sqrt`, `pow`, `sin`, `cos`, `tan`, `floor` and `ceil` under
+`math::` on both compilers; `use std::math` adds the pure FREAK helpers of
+`std/math.fk` (`std_gcd`, `std_lcm` and others, as plain tasks).
+**Planned:** the inverse functions, logarithms, `exp`, degree conversion and
+`math::simd` under these names.
+
 ### 7.11 std::random
 
 ```
@@ -2416,6 +2473,8 @@ random::pick(list)              -- maybe<T>
 random::secure()                -- SecureRng (OS entropy)
 random::seed(n)                 -- seeded Rng (reproducible)
 ```
+
+**Planned:** every name listed here. The scalar floor below is what ships.
 
 > **Shipping V3.5 boundary:** `use std::random::{...}` provides the
 > OS-secure scalar floor: `random_secure_int() -> int` (64 bits),
@@ -2442,6 +2501,10 @@ process::args()                 -- List<word>
 -- Output shape: .stdout .stderr .exit_code .success
 -- Process shape: .pid .wait() .kill()
 ```
+
+**Implemented:** `pid`, `exit`, `set_env`, `env`, `arg`, `args_count` and the
+shell `exec` on both compilers. **Planned:** `run`, `spawn`, `env_var` and
+`args` with the shapes above.
 
 > **Shipping V3 boundary:** `process::args()` is rejected rather than exposing
 > the runtime's raw `argv` pointer as a fake list handle. Use
@@ -2509,7 +2572,7 @@ the native managed representation. Native list conversion, all unsigned-width
 endian APIs and borrowed views are not claimed by this implementation. The
 `maybe`/`result` and list-returning signatures above remain broader API targets.
 
-**Indexed access (V3.5 since 0.16.1; 🔜 V4):** `buf.byte_at(i)` gives back
+**Indexed access (V3.5 since 0.16.1, and V4):** `buf.byte_at(i)` gives back
 byte `i` (0-255) and `buf.set_byte(i, v)` overwrites it in place, for codecs
 and crypto that patch bytes without copying the buffer into a list. Neither
 moves the cursor or changes `length()`. A negative `i` or a `v` outside
@@ -2668,7 +2731,7 @@ Rules:
 
 ## SECTION 8: FULL LEXER SPECIFICATION
 
-**Status (v0.14.0): ⚠️ Partial.** All v0.13.x keywords lex correctly
+**Status: ⚠️ Partial.** All v0.13.x keywords lex correctly
 (verified by `freak audit-conformance`). V4 token streams now carry lifetime
 tokens (`'a`) and numeric suffixes (`42u`, `3.14f`, `42t`, `999b`).
 **🔜 V4:** the `\|\|` xm3 branch separator (currently lexed as logical OR)
@@ -2797,7 +2860,7 @@ such a declaration is rejected before either backend emits code.
 
 ## SECTION 9: FULL PARSER — AST NODES
 
-**Status (v0.14.0): ⚠️ Partial.** Core AST nodes (variables, tasks,
+**Status: ⚠️ Partial.** Core AST nodes (variables, tasks,
 shapes, doctrines, control flow, error handling, anime constructs that
 ship) are implemented. **🔜 V4:** tolerant parsing with `ErrorNode` /
 `IncompleteNode`, recovery boundaries, AST node-id stability across
@@ -3014,7 +3077,7 @@ class DirectOrder:           # direct_order [arch] (bindings) { asm }
 
 ## SECTION 10: TYPE CHECKER — FULL RULES
 
-**Status (v0.14.0): ⚠️ Partial.** Basic type inference and shape/
+**Status: ⚠️ Partial.** Basic type inference and shape/
 function/maybe/result checking ship. **🔜 V4 — most of the rules
 listed below:** `power<N>` arithmetic, `prob[lo..hi]` range tracking,
 `causality<T>` write broadcasts, mood compound verification, route
@@ -3069,7 +3132,7 @@ on §1.14), and root-`fixed pilot` cycle detection. The
 
 ## SECTION 11: CODE GENERATION NOTES (Full Compiler)
 
-**Status (v0.14.0): ⚠️ Partial.** LLVM IR and C backends both ship. LLVM
+**Status: ⚠️ Partial.** LLVM IR and C backends both ship. LLVM
 handles core control flow, shapes/impl, arrays, strings, and the
 fs/process/math/UI/TCP/JSON/HTTP surface. The C portability backend covers
 the scalar, control-flow, word, array, and native-call paths, but packaged
@@ -3133,15 +3196,15 @@ alternative     -- special mode. enables ALL anime features. full causality.
 
 ## SECTION 13: COMPILER CLI — FULL COMMANDS
 
-**Status (v0.14.0): ⚠️ Partial.**
+**Status: ⚠️ Partial.**
 
-| Subcommand / flag | v0.14.0 status |
+| Subcommand / flag | Status |
 |---|---|
 | `freak run`, `freak build`, `freak check`, `freak transpile` | ✅ Implemented — `run` caches only with fingerprints over source, loaded stdlib, resolved compiler/toolchain identity, backend flags, runtime inputs, and the output artifact, then revalidates immediately before launch. Concurrent writers to the same output are not serialized. |
-| `freak version`, `freak help`, `freak init`, `freak flex` | ✅ Implemented |
+| `freak` (main screen), `freak help` (every command), `freak version`, `freak init`, `freak flex` | ✅ Implemented |
 | `freak doctor`, `freak doctor --fix`, `freak doctor --json` | ✅ Implemented — validates standard C headers plus native link/execution (not only `clang --version`), optional LLD, the complete runtime/UI + 11-module stdlib payload, and a full FREAK compile-link-execute probe; required failures return nonzero. `--fix` repairs the distribution as one staged unit. |
 | `freak upgrade` | ✅ Implemented — current clients delegate to the tagged staged installer, with recoverable POSIX transaction state and a durable, hash-verified deferred Windows binary transaction. Immutable v0.14.0 POSIX clients require a standalone-binary hop followed by a second upgrade; immutable Windows clients must bootstrap once through `install.ps1`. |
-| `freak hangar <cmd>` and standalone `hangar` binary | ✅ Implemented |
+| `hangar <cmd>` (its own command; the old `freak hangar <cmd>` runs it too, with a note on stderr) | ✅ Implemented |
 | `freak audit-science`, `freak audit-trust`, `freak audit-miracles`, `freak foreshadow-audit` | ✅ Implemented (native CLI shells out to Python; native FREAK port is V4) |
 | `freak audit-conformance` | ✅ Implemented (verifies §0.2 status table against the code) |
 | `--llvm`, `--c`, `--opt=0..3`, `--target=TRIPLE`, `--strict-borrow` | ✅ Implemented |
@@ -3162,13 +3225,15 @@ Build/run also accept checked `-o`/`--output` destinations. Richer test blocks a
 annotations remain V4 work.
 
 ```
+freak                         -- main screen: today's logo and where to start
+freak help                    -- every command and flag
 freak run file.fk             -- compile and run
 freak build file.fk           -- compile to binary
 freak check file.fk           -- type check + borrow check only
 freak test                    -- native project programs declared in [tests]
 freak vibe file.fk            -- Opus vibe analysis
 
-freak hangar [command]        -- package manager (see Section 6.3)
+hangar [command]              -- package manager (see Section 6.3)
 
 freak audit-science           -- list all 'for science' calls
 freak audit-trust             -- list all trust-me blocks with honor levels
@@ -3337,7 +3402,7 @@ the compiler facts and selector components.
 
 ## SECTION 15: COMPLETE SYNTAX CHEATSHEET
 
-**Status (v0.14.0): ⚠️ Partial.** This cheatsheet reflects the *full*
+**Status: ⚠️ Partial.** This cheatsheet reflects the *full*
 language. Cross-reference §0.2 for what currently ships vs. 🔜 V4.
 
 ```

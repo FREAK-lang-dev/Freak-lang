@@ -1,0 +1,14 @@
+-- A holder that lends a part of itself cannot move.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+shape Ship { hp: int }
+shape Me { r: lend Ship, own: Ship }
+task eat(m: Me) -> int { give back m.r.hp }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut p = Me { r: lend a, own: Ship { hp: 2 } }
+    p.r = lend p.own
+    give back eat(p)
+}

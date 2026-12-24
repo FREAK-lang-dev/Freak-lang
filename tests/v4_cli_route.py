@@ -4,7 +4,8 @@
 Runs an installed `freak` whose V4 bundle (v4/freak-v4 and its engine) is
 found through FREAK_HOME, the way release archives lay it out. Checks that
 -o, --opt=N, --target=TRIPLE, --emit-llvm, -g and --bootstrap-root reach V4,
-that a hangar.toml project builds its declared entry and `freak test --v4`
+that a hangar.toml project builds its declared entry with its packages
+(tests/v4_package_route.py) and `freak test --v4`
 builds and runs each test with V4,
 that V4 diagnostics render as path:line:col with the source line and carets
 (exact text), that strict root scope stays the default (bible 17.4), and
@@ -26,6 +27,8 @@ import shutil
 import stat
 import subprocess
 import sys
+
+import v4_package_route
 
 # The four native freak_target triples (src/compiler/v4/crates/freak_target).
 # Literal on purpose: the test pins the CLI contract, not the crate's list.
@@ -128,7 +131,10 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     wrapper.write_text(
         f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\n'
         'if [ "$1" != "--version" ]; then printf "%s\\n" "V4_CLANG_STDERR" >&2; fi\n'
-        f'exec "{clang}" "$@"\n',
+        # One Clang rarely has every sysroot: the Windows target may have its own.
+        + (f'for argument in "$@"; do [ "$argument" != "--target={WINDOWS_TRIPLE}" ] || exec "{windows_clang(clang)}" "$@"; done\n'
+           if windows_clang(clang) != clang else "")
+        + f'exec "{clang}" "$@"\n',
         encoding="utf-8",
     )
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
@@ -334,24 +340,13 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     (project / "custom.toml").rename(project / "hangar.toml")
     checks.append("freak test --v4 child builds verify the prepared graph snapshot (also for a custom-named manifest)")
 
-    # Package dependencies are not loaded by V4 builds yet: refused by name.
-    (project / "hangar.toml").write_text(PROJECT_MANIFEST + '\n[dependencies]\nmuvluv = { path = "../muvluv" }\n', encoding="utf-8")
-    result = project_freak("build", "--v4", expect=1)
-    assert "declares 1 package dependencies; Hangar packages are not loaded by V4 builds yet" in text(result.stdout), text(result.stdout)
-    # freak test --v4 refuses before graph preparation: the dependency does
-    # not even exist, and neither hangar.lock nor .freak/ change.
-    def package_state() -> list[tuple[str, bytes]]:
-        paths = [project / "hangar.lock", *sorted((project / ".freak").rglob("*"))]
-        return [(str(path), path.read_bytes() if path.is_file() else b"") for path in paths if path.exists()]
-    before = package_state()
-    result = project_freak("test", "--v4", expect=1)
-    assert "Test error: this project declares package dependencies; Hangar packages are not loaded by V4 builds yet" in text(result.stdout), text(result.stdout)
-    assert package_state() == before, (before, package_state())
-    (project / "hangar.toml").write_text(PROJECT_MANIFEST, encoding="utf-8")
-    checks.append("projects with package dependencies are refused by name")
+    # Hangar packages: Git, registry and path dependencies, hangar.lock and
+    # store verification, and the declared-source rule (v4_package_route.py).
+    checks += v4_package_route.verify(cli, {**env, "FREAK_CLANG": clang}, work / "packages")
 
     # Named refusals: nothing V3-only is silently ignored on the V4 route.
     refusals = (
+        (("build", "ok.fk", "--v4", "--locked"), "requested graph mode requires an enclosing or explicit package manifest"),
         (("build", "ok.fk", "--v4", "--strict-borrow"), "--strict-borrow is not available with --v4 yet"),
         (("build", "ok.fk", "--v4", "--c"), "--c is not available with --v4 yet"),
         (("build", "ok.fk", "--v4", "--emit-llvm", "--opt=2"), "--emit-llvm writes the unoptimized V4 module"),
@@ -395,6 +390,16 @@ def binary_matches(triple: str, data: bytes) -> bool:
 # cross_links must link and run each of them.
 REQUIRED_CROSS_ENV = "FREAK_V4_REQUIRED_CROSS_TARGETS"
 
+# An LLVM-MinGW Clang, whose sysroot has the UCRT the runtime needs (Debian's
+# MinGW has msvcrt). A user selects it the same way, with FREAK_CLANG. When it
+# is set the Windows link is required too; running it is the Windows lane's.
+WINDOWS_TRIPLE = "x86_64-w64-windows-gnu"
+WINDOWS_CLANG_ENV = "FREAK_V4_WINDOWS_CROSS_CLANG"
+
+
+def windows_clang(clang: str) -> str:
+    return os.environ.get(WINDOWS_CLANG_ENV) or clang
+
 LINUX_EMULATORS = {
     "aarch64-unknown-linux-gnu": ("qemu-aarch64", "/usr/aarch64-linux-gnu"),
     "x86_64-unknown-linux-gnu": ("qemu-x86_64", "/usr/x86_64-linux-gnu"),
@@ -420,9 +425,10 @@ def cross_links(freak, links, work: Path, clang: str, runtime: Path) -> str:
     for triple in NATIVE_TRIPLES:
         suffix = ".exe" if triple.endswith("-windows-gnu") else ""
         output = work / f"cross-{triple}{suffix}"
-        available = subprocess.run([clang, f"--target={triple}", "-w", "-fsyntax-only", "-I", str(runtime), *runtime_sources],
+        cc = windows_clang(clang) if triple == WINDOWS_TRIPLE else clang
+        available = subprocess.run([cc, f"--target={triple}", "-w", "-fsyntax-only", "-I", str(runtime), *runtime_sources],
                                    capture_output=True, timeout=300).returncode == 0
-        available = available and subprocess.run([clang, f"--target={triple}", "-w", str(probe), "-o", str(work / f"probe-{triple}{suffix}")],
+        available = available and subprocess.run([cc, f"--target={triple}", "-w", str(probe), "-o", str(work / f"probe-{triple}{suffix}")],
                                                   capture_output=True, timeout=120).returncode == 0
         if not available:
             result = freak("build", "ok.fk", "--v4", f"--target={triple}", "-o", output.name, expect=1)
@@ -463,6 +469,8 @@ def cross_links(freak, links, work: Path, clang: str, runtime: Path) -> str:
     for triple in filter(None, os.environ.get(REQUIRED_CROSS_ENV, "").split(",")):
         assert triple in NATIVE_TRIPLES, (REQUIRED_CROSS_ENV, triple)
         assert triple in linked and triple in executed, (REQUIRED_CROSS_ENV, triple, linked, executed)
+    if os.environ.get(WINDOWS_CLANG_ENV):
+        assert WINDOWS_TRIPLE in linked, (WINDOWS_CLANG_ENV, linked)
     return (f"--target native links: linked {', '.join(linked)}; ran {', '.join(executed)}"
             + (f"; no toolchain (named Clang failure) for {', '.join(missing)}" if missing else ""))
 

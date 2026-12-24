@@ -162,7 +162,7 @@ def v4_bundle_files(repo: Path) -> list[str]:
         if not line or line.startswith("#"):
             continue
         role, separator, relative = line.partition(" ")
-        assert separator and role in ("source", "header", "asset", "marker", "tls_source", "tls_file"), raw_line
+        assert separator and role in ("source", "header", "asset", "marker", "tls_source", "tls_file", "ui_source", "ui_file"), raw_line
         parts = relative.split("/")
         assert all(part not in ("", ".", "..") for part in parts), raw_line
         names.append(f"v4/runtime/{relative}")
@@ -249,6 +249,20 @@ def compile_windows_runtime_objects(repo: Path, destination: Path, env: dict[str
             str(output),
         ]
         require_ok(run(command, repo, env), f"compile {output.name}")
+
+
+def prebuilt_runtime_files() -> list[str]:
+    """Names every packaged runtime object of this host's release archive."""
+    units = ["llvm", "common", "tls", "tls_core", "tls_extra"]
+    machine = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+    if sys.platform == "win32":
+        units += ["llvm_ui", "ui"]
+        targets = [f"{machine}-w64-windows-gnu", f"{machine}-pc-windows-msvc"]
+    elif sys.platform == "darwin":
+        targets = [f"{machine}-apple-darwin"]
+    else:
+        targets = [f"{machine}-unknown-linux-gnu"]
+    return ["prebuilt.manifest", *(f"{target}/{unit}.o" for target in targets for unit in units)]
 
 
 def create_release_archive(
@@ -527,6 +541,10 @@ def assert_archive_contract(
     if expect_v4:
         expected.update(f"freak/{name}" for name in v4_bundle_files(repo))
     files, directories = archive_files(archive)
+    # 0.16.2: release archives carry the C runtime compiled ahead of time
+    # (tools/prebuilt_runtime.py). A PR-built, unstamped CLI has no use for it.
+    if release or "freak/runtime/prebuilt/prebuilt.manifest" in files:
+        expected.update(f"freak/runtime/prebuilt/{name}" for name in prebuilt_runtime_files())
     if sys.platform.startswith("linux") and archive.suffix == ".gz":
         with tarfile.open(archive, "r:gz") as source:
             hangar = source.getmember("freak/bin/hangar")
@@ -738,10 +756,15 @@ def assert_exact_installed_discovery(
     hello.write_text(
         'task main() { say "FINAL_RELEASE_INSTALLED_OK" }\n', encoding="utf-8"
     )
-    built = run([str(freak), "build", str(hello)], hostile, env, timeout=300)
+    trace_env = {**env, "FREAK_RUNTIME_CACHE_TRACE": "1"}
+    built = run([str(freak), "build", str(hello)], hostile, trace_env, timeout=300)
     require_ok(built, "installed compiler build")
-    if sys.platform == "win32":
-        assert "Linking packaged Windows runtime objects" in built.stdout
+    # A release archive ships hash-checked objects for every platform, and they
+    # go before the older Windows bundle that PR-built archives still link.
+    if (install_home / "runtime/prebuilt/prebuilt.manifest").is_file():
+        assert "FREAK_RUNTIME_CACHE prebuilt runtime " in built.stdout, built.stdout
+    elif sys.platform == "win32":
+        assert "Linking packaged Windows runtime objects" in built.stdout, built.stdout
     binary = hello.with_suffix(".exe" if sys.platform == "win32" else "")
     executed = run([str(binary)], hostile, env)
     require_ok(executed, "installed compiler executable")

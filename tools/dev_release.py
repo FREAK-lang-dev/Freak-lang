@@ -60,7 +60,7 @@ PROMOTION_PATHS = (
 )
 # Compiled sources that carry the version and codename: only those lines.
 PROMOTION_LINES = {
-    "src/compiler/v3/globals.fk": re.compile(r'^pilot (FREAK_VERSION|FREAKC_CODENAME) = "[^"]*"$'),
+    "src/compiler/v3/globals.fk": re.compile(r'^pilot (FREAK_VERSION|FREAK_BUILD_VERSION|FREAKC_CODENAME) = "[^"]*"$'),
     "src/cli/version.fk": re.compile(r'^pilot CLI_CODENAME = "[^"]*"$'),
 }
 
@@ -157,7 +157,7 @@ def list_releases() -> list[dict]:
             return found
 
 
-def make_plan(manual: bool) -> Plan:
+def make_plan(manual: bool, dry_run: bool = False) -> Plan:
     releases = list_releases()
     if not manual:
         require_due(releases, dt.datetime.now(dt.timezone.utc))
@@ -170,7 +170,8 @@ def make_plan(manual: bool) -> Plan:
         raise Skip(f"nightly commit {commit[:8]} predates dev releases")
     # The workflow token may not create a tag on a commit whose workflow files
     # differ from the default branch's, so do not build what can't be tagged.
-    if _run("git", "diff", "--name-only", commit, "HEAD", "--", ".github/workflows").strip():
+    # A dry run creates no tag.
+    if not dry_run and _run("git", "diff", "--name-only", commit, "HEAD", "--", ".github/workflows").strip():
         raise Skip("workflow files changed on main since the nightly; the next nightly can be published")
     previous = published(releases)[0]["tag_name"]
     changed = _run("git", "diff", "--no-renames", "--name-only", f"refs/tags/{previous}", commit).splitlines()
@@ -185,7 +186,7 @@ def make_plan(manual: bool) -> Plan:
 
 def cmd_plan(args) -> int:
     try:
-        plan = make_plan(args.manual)
+        plan = make_plan(args.manual, args.dry_run)
     except Skip as reason:
         outputs = {"build": "false"}
         summary = f"No dev release: {reason}."
@@ -282,6 +283,7 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan")
     plan.add_argument("--manual", action="store_true", help="ignore the three-day interval")
+    plan.add_argument("--dry-run", action="store_true", help="nothing will be tagged, so allow changed workflow files")
     plan.set_defaults(run=cmd_plan)
     notes = commands.add_parser("notes")
     notes.add_argument("--version", required=True)

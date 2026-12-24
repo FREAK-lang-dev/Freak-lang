@@ -61,6 +61,16 @@ task cli_template_payload_root() -> word {
     give back cli_template_parent(runtime)
 }
 
+-- The payload itself may sit behind a package manager's link; everything
+-- under it, the template's own directory included, may not be one.
+task cli_template_source(payload: word, template_name: word) -> int {
+    pilot resolved = fs::canonical_path(payload)
+    if not fs::result_ok(resolved) { give back resolved }
+    pilot source = fs::open_dir_ticket(fs::result_word(resolved) + "/templates/v35/" + template_name)
+    fs::result_release(resolved)
+    give back source
+}
+
 task cli_template_checked(fs_ticket: int, operation: word) -> bool {
     pilot mut complete = fs::result_ok(fs_ticket)
     if not complete { cli_template_fail(operation + ": " + fs::result_error(fs_ticket)) }
@@ -148,7 +158,7 @@ task cli_create_template(template_name: word, destination: word) -> bool {
     }
     pilot payload = cli_template_payload_root()
     if payload == "" { cli_template_fail("selected compiler payload has no canonical templates") give back false }
-    pilot source = fs::open_dir_ticket(payload + "/templates/v35/" + template_name)
+    pilot source = cli_template_source(payload + "", template_name + "")
     pilot mut complete = false
     if fs::result_ok(source) {
         pilot parent_name = cli_template_parent(destination)

@@ -209,12 +209,14 @@ task cli_bootstrap_runtime(content: word) -> bool {
             if split == line.length() { give back cli_bootstrap_fail("runtime inventory requires role and relative path") }
             pilot role = line.substring(0, split)
             pilot path = line.substring(split + 1, line.length() - split - 1)
-            if role != "source" and role != "header" and role != "asset" and role != "marker" and role != "tls_source" and role != "tls_file" { give back cli_bootstrap_fail("unsupported native runtime role: " + role) }
+            if role != "source" and role != "header" and role != "asset" and role != "marker" and role != "tls_source" and role != "tls_file" and role != "ui_source" and role != "ui_file" { give back cli_bootstrap_fail("unsupported native runtime role: " + role) }
             if not cli_bootstrap_add_path(cli_bootstrap_runtime_paths, path) { give back false }
             array_push(cli_bootstrap_runtime_roles, role)
             if role == "source" or role == "tls_source" {
                 if not path.ends_with(".c") or path.contains("/") { give back cli_bootstrap_fail("native runtime source must name a top-level C source") }
             }
+            -- std::ui's rows name V3.5's own backend where it lives, below ui/.
+            if role == "ui_source" and not path.ends_with(".c") { give back cli_bootstrap_fail("native UI runtime source must name a C source") }
             if role == "source" { source_count += 1 }
             if role == "marker" {
                 if path != "freak_abi" and path != "freak_runtime_api" { give back cli_bootstrap_fail("unsupported native runtime marker: " + path) }
@@ -419,6 +421,10 @@ pilot mut cli_bootstrap_runtime_sources = ""
 -- copies and links them only for a module that declares a freak_tls_* symbol.
 pilot mut cli_bootstrap_runtime_tls_inventory = ""
 pilot mut cli_bootstrap_runtime_tls_sources = ""
+-- std::ui rows (ui_source/ui_file): the same, linked only into a Windows
+-- program whose module declares a freak_v4_ui_* symbol.
+pilot mut cli_bootstrap_runtime_ui_inventory = ""
+pilot mut cli_bootstrap_runtime_ui_sources = ""
 -- Packaged runtime objects (release checklist tier 8): each runtime source
 -- compiled once for the host target at the V3 default build level, so a
 -- default `freak build --v4` links objects instead of compiling C. The
@@ -426,6 +432,13 @@ pilot mut cli_bootstrap_runtime_tls_sources = ""
 -- --size-sections); every other profile still compiles the sources.
 pilot CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT = "2"
 pilot mut cli_bootstrap_runtime_objects = ""
+-- The V4 engine and launcher are built once and run on every V4 build. At -O0
+-- the engine takes about three times the -O1 engine's time per program
+-- (benchmarks/v4/perf_lab.md); -O2 costs a longer bootstrap for little more.
+-- The engine is one large C file: about 90 s at -O1 on a cloud host, so the
+-- limit leaves room for a slow CI runner.
+pilot CLI_BOOTSTRAP_ENGINE_OPT = "1"
+pilot CLI_BOOTSTRAP_ENGINE_COMPILE_MS = 600000
 pilot mut cli_bootstrap_git_verified = false
 pilot mut cli_bootstrap_clang_host_triple = ""
 
@@ -522,6 +535,8 @@ task cli_bootstrap_input_arrays() -> void {
     cli_bootstrap_runtime_sources = ""
     cli_bootstrap_runtime_tls_inventory = ""
     cli_bootstrap_runtime_tls_sources = ""
+    cli_bootstrap_runtime_ui_inventory = ""
+    cli_bootstrap_runtime_ui_sources = ""
     cli_bootstrap_runtime_objects = ""
     cli_bootstrap_git_verified = false
 }
@@ -556,6 +571,8 @@ task cli_bootstrap_release() -> void {
     cli_bootstrap_runtime_sources = ""
     cli_bootstrap_runtime_tls_inventory = ""
     cli_bootstrap_runtime_tls_sources = ""
+    cli_bootstrap_runtime_ui_inventory = ""
+    cli_bootstrap_runtime_ui_sources = ""
     cli_bootstrap_runtime_objects = ""
     cli_bootstrap_clang_host_triple = ""
     cli_bootstrap_git_verified = false
@@ -605,6 +622,11 @@ task cli_bootstrap_git_candidate(directory: word) -> word {
     pilot mut executable = ""
     if fs::result_ok(resolved) and cli_output_path_absolute(fs::result_word(resolved)) {
         executable = fs::result_word(resolved)
+        -- Git finds its system configuration beside its own executable and
+        -- cannot when that path starts with \\?\: every query then exits 128.
+        -- Longer paths (260 is Win32 MAX_PATH) start only in that form.
+        pilot plain = cli_lp_strip_verbatim(executable)
+        if plain.byte_length() < 260 { executable = plain }
     }
     fs::result_release(resolved)
     give back executable
@@ -613,7 +635,7 @@ task cli_bootstrap_git_candidate(directory: word) -> word {
 task cli_bootstrap_git_executable() -> word {
     if not freak_process_platform_is_windows() { give back "git" }
     -- CreateProcessW receives an explicit application name and does not search PATH.
-    -- Select a native executable without a shell, retaining its canonical prefix.
+    -- Select a native executable without a shell.
     pilot path = process::env("PATH")
     -- char_at and substring use byte offsets; word.length counts UTF-8 characters.
     pilot bytes: ByteBuffer = ByteBuffer::with_capacity(path.length())
@@ -763,11 +785,14 @@ task cli_bootstrap_snapshot_runtime(runtime: int, owned: int) -> bool {
         array_push(cli_bootstrap_runtime_hashes, hash)
         if role == "tls_source" or role == "tls_file" {
             cli_bootstrap_runtime_tls_inventory = cli_bootstrap_runtime_tls_inventory + hash + " " + relative + "\n"
+        } else if role == "ui_source" or role == "ui_file" {
+            cli_bootstrap_runtime_ui_inventory = cli_bootstrap_runtime_ui_inventory + hash + " " + relative + "\n"
         } else {
             cli_bootstrap_runtime_inventory = cli_bootstrap_runtime_inventory + hash + " " + relative + "\n"
         }
         if role == "source" { cli_bootstrap_runtime_sources = cli_bootstrap_runtime_sources + relative + "\n" }
         if role == "tls_source" { cli_bootstrap_runtime_tls_sources = cli_bootstrap_runtime_tls_sources + relative + "\n" }
+        if role == "ui_source" { cli_bootstrap_runtime_ui_sources = cli_bootstrap_runtime_ui_sources + relative + "\n" }
         index += 1
     }
     if cli_bootstrap_error != "" { give back false }
@@ -775,9 +800,21 @@ task cli_bootstrap_snapshot_runtime(runtime: int, owned: int) -> bool {
     give back cli_bootstrap_error == ""
 }
 
-task cli_bootstrap_engine_appendix() -> word {
+-- Generate a read-only report from the exact admitted V4 engine's globals.
+-- These are variable references, deliberately not copies of schema values.
+task cli_bootstrap_version_contracts_appendix() -> word {
+    give back "\ntask v35_native_preview_version_contracts() -> void \{\n    say \"V4 snapshot and wire formats:\"\n    say \"  Lexer snapshot: \" + v4_lex_snapshot_format\n    say \"  Parser snapshot: \" + v4_parse_snapshot_format\n    say \"  Expansion snapshot: \" + v4_expand_snapshot_format\n    say \"  HIR snapshot: \" + v4_hir_snapshot_format\n    say \"  Resolve snapshot: \" + v4_resolve_snapshot_format\n    say \"  Type snapshot: \" + v4_ty_snapshot_format\n    say \"  MIR snapshot: \" + v4_mir_snapshot_format\n    say \"  Borrowck snapshot: \" + v4_borrowck_snapshot_format\n    say \"  Borrowck legacy reader: \" + v4_borrowck_snapshot_legacy_format\n    say \"  Query snapshot: \" + v4_query_snapshot_format\n    say \"  Macro API wire: \" + v4_macro_api_wire_format\n    say \"  Target wire: \" + v4_target_wire_format\n    say \"  Diagnostics snapshot: \" + v4_diagnostics_snapshot_format\n    say \"  Semantic snapshot: \" + v4_semantic_snapshot_format\n    say \"  Hover snapshot: \" + v4_hover_snapshot_format\n    say \"  Definition snapshot: \" + v4_definition_snapshot_format\n    say \"  Document symbols snapshot: \" + v4_document_symbols_snapshot_format\n    say \"  Completion snapshot: \" + v4_completion_snapshot_format\n    say \"  00-Unit snapshot: \" + v4_unit_snapshot_format\n    say \"  00-Unit manifest: \" + v4_unit_snapshot_manifest_format\n    say \"  00-Unit diff: \" + v4_unit_snapshot_diff_format\n    say \"  00-Unit diff input: \" + v4_unit_snapshot_diff_input_format\n    say \"  00-Unit health: \" + v4_unit_snapshot_health_format\n\}\n"
+}
+
+task cli_bootstrap_engine_appendix(version_contracts: bool) -> word {
     pilot identity = "FREAK-V4-NATIVE-1 " + cli_bootstrap_source_commit + " " + cli_bootstrap_input_sha256
-    give back "\ntask v35_native_preview_entry() -> void \{\n    if process::args_count() == 2 and process::arg(1) == \"--identity\" \{ say " + cli_bootstrap_freak_quote(identity) + " give back \}\n    if process::args_count() == 2 and process::arg(1) == \"--query-probe\" \{\n        v4_query_store(\"bootstrap:probe\", \"input\", \"value\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"value\" \{ process::exit(1) \}\n        v4_query_mark_dirty_key(\"bootstrap:probe\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"\" \{ process::exit(1) \}\n        say \"FREAK-V4-QUERY-OK\"\n        give back\n    \}\n    v4_build_llvm_run()\n\}\ntask main() -> void \{ v35_native_preview_entry() \}\n"
+    pilot mut report_mode = ""
+    pilot mut report_source = ""
+    if version_contracts {
+        report_mode = "    if process::args_count() == 2 and process::arg(1) == \"--version-contracts\" \{ v35_native_preview_version_contracts() give back \}\n"
+        report_source = cli_bootstrap_version_contracts_appendix()
+    }
+    give back report_source + "\ntask v35_native_preview_entry() -> void \{\n    if process::args_count() == 2 and process::arg(1) == \"--identity\" \{ say " + cli_bootstrap_freak_quote(identity) + " give back \}\n" + report_mode + "    if process::args_count() == 2 and process::arg(1) == \"--query-probe\" \{\n        v4_query_store(\"bootstrap:probe\", \"input\", \"value\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"value\" \{ process::exit(1) \}\n        v4_query_mark_dirty_key(\"bootstrap:probe\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"\" \{ process::exit(1) \}\n        say \"FREAK-V4-QUERY-OK\"\n        give back\n    \}\n    v4_build_llvm_run()\n\}\ntask main() -> void \{ v35_native_preview_entry() \}\n"
 }
 
 task cli_bootstrap_prepare_stage(owned: int, source_root: word, action: word, nonce: word, launcher: word, protocol: word, appendix: word) -> bool {
@@ -847,7 +884,7 @@ task cli_bootstrap_clang_path(path: word) -> word {
 
 task cli_bootstrap_compile(clang: word, stage_root: word, name: word, target: word, llvm: bool) -> bool {
     pilot command = process::command_new(clang)
-    process::command_arg(command, "-O0")
+    process::command_arg(command, "-O" + CLI_BOOTSTRAP_ENGINE_OPT)
     if not llvm {
         -- These constructs are intentional in the generated C backend.
         process::command_arg(command, "-Wno-parentheses-equality")
@@ -872,7 +909,7 @@ task cli_bootstrap_compile(clang: word, stage_root: word, name: word, target: wo
     pilot mut artifact = name
     if freak_process_platform_is_windows() { artifact = artifact + ".exe" }
     process::command_arg(command, cli_bootstrap_clang_path(cli_host_path_join(stage_root, artifact)))
-    cli_bootstrap_capture(command, 120000, 1048576, "native Clang compile/link " + name)
+    cli_bootstrap_capture(command, CLI_BOOTSTRAP_ENGINE_COMPILE_MS, 1048576, "native Clang compile/link " + name)
     if cli_bootstrap_error != "" { give back false }
     if not cli_build_regular_output(cli_host_path_join(stage_root, artifact)) { give back cli_bootstrap_fail("Clang did not produce a complete ordinary native artifact: " + artifact) }
     give back true
@@ -1061,9 +1098,9 @@ task cli_bootstrap_destination(source_root: word, output: word) -> word {
 }
 
 -- Every hashed runtime file the bundle ships: the admitted inventory (with
--- packaged objects) followed by the std::tls rows.
+-- packaged objects) followed by the std::tls and std::ui rows.
 task cli_bootstrap_runtime_shipped() -> word {
-    give back cli_bootstrap_runtime_inventory + cli_bootstrap_runtime_tls_inventory
+    give back cli_bootstrap_runtime_inventory + cli_bootstrap_runtime_tls_inventory + cli_bootstrap_runtime_ui_inventory
 }
 
 task cli_bootstrap_preview_source(template: word, builder_hash: word, engine_hash: word, target: word, locked: bool) -> word {
@@ -1071,7 +1108,7 @@ task cli_bootstrap_preview_source(template: word, builder_hash: word, engine_has
     if locked { lock_mode = "byte-verified" }
     pilot generated = template.replace("@@SOURCE_COMMIT@@", cli_bootstrap_source_commit).replace("@@SOURCE_INPUT_SHA256@@", cli_bootstrap_input_sha256).replace("@@LOCKED_SOURCE@@", lock_mode).replace("@@BUILDER_SHA256@@", builder_hash).replace("@@BUILDER_ID@@", FREAK_V35_BUILD_ID).replace("@@HOST_TARGET@@", target).replace("@@ENGINE_SHA256@@", engine_hash)
     -- Replace the complete quoted placeholder with a quoted, escaped inventory.
-    give back generated.replace("\"@@RUNTIME_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_inventory)).replace("\"@@RUNTIME_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_sources)).replace("\"@@RUNTIME_OBJECTS@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_objects)).replace("\"@@RUNTIME_TLS_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_tls_inventory)).replace("\"@@RUNTIME_TLS_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_tls_sources))
+    give back generated.replace("\"@@RUNTIME_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_inventory)).replace("\"@@RUNTIME_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_sources)).replace("\"@@RUNTIME_OBJECTS@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_objects)).replace("\"@@RUNTIME_TLS_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_tls_inventory)).replace("\"@@RUNTIME_TLS_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_tls_sources)).replace("\"@@RUNTIME_UI_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_ui_inventory)).replace("\"@@RUNTIME_UI_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_ui_sources))
 }
 
 task cli_bootstrap_report(owned: int, builder: word, builder_hash: word, engine_hash: word, launcher_hash: word, target: word, clang: word, clang_version: word, locked: bool) -> bool {
@@ -1163,7 +1200,11 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     cli_bootstrap_snapshot_runtime(runtime, owned)
     fs::result_release(runtime)
     pilot nonce = cli_bootstrap_hash_text(stage_root + builder_hash + cli_bootstrap_input_sha256 + word_from_int(time::monotonic_ns()))
-    if cli_bootstrap_error == "" { cli_bootstrap_prepare_stage(owned, source_path, "engine", nonce, "", "", cli_bootstrap_engine_appendix()) }
+    -- The selected launcher template is already hash-verified. Older frozen
+    -- metadata has no report request and keeps the original engine appendix
+    -- without introducing requirements for additional snapshot symbols.
+    pilot version_contracts = launcher_template.contains("--version-contracts")
+    if cli_bootstrap_error == "" { cli_bootstrap_prepare_stage(owned, source_path, "engine", nonce, "", "", cli_bootstrap_engine_appendix(version_contracts)) }
     if cli_bootstrap_error == "" { cli_bootstrap_run_stage(builder, stage_root, nonce, "engine") }
     if cli_bootstrap_error == "" { cli_bootstrap_compile(clang, stage_root, "freak-v4-engine", target, false) }
     pilot mut engine = cli_host_path_join(stage_root, "freak-v4-engine")
@@ -1190,11 +1231,26 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     if cli_bootstrap_error == "" { cli_bootstrap_compile(clang, stage_root, "freak-v4", target, false) }
     pilot mut launcher = cli_host_path_join(stage_root, "freak-v4")
     if freak_process_platform_is_windows() { launcher = launcher + ".exe" }
+    -- Version queries only report metadata, not build output; these bounds
+    -- allow the entire report without an unbounded child or capture buffer.
+    pilot preview_version_timeout_ms = 10000
+    pilot preview_version_max_bytes = 65536
     if cli_bootstrap_error == "" {
         pilot preview_command = process::command_new(launcher)
         process::command_arg(preview_command, "--version")
-        pilot version = cli_bootstrap_capture(preview_command, 10000, 65536, "native preview identity probe")
+        pilot version = cli_bootstrap_capture(preview_command, preview_version_timeout_ms, preview_version_max_bytes, "native preview identity probe")
         if not version.contains(builder_hash) or not version.contains(cli_bootstrap_source_commit) or not version.contains(cli_bootstrap_input_sha256) { cli_bootstrap_fail("installed preview does not report its actual builder/source provenance") }
+    }
+    -- Verify the advertised operation through the admitted launcher before
+    -- publishing. Old templates intentionally have no verbose contract.
+    if cli_bootstrap_error == "" and version_contracts {
+        pilot verbose_command = process::command_new(launcher)
+        process::command_arg(verbose_command, "--version")
+        process::command_arg(verbose_command, "--verbose")
+        -- The probe is read-only and has the same 10-second/64-KiB bounds
+        -- as the plain provenance probe immediately above.
+        pilot verbose = cli_bootstrap_capture(verbose_command, preview_version_timeout_ms, preview_version_max_bytes, "native preview version contracts probe")
+        if not verbose.contains("V4 snapshot and wire formats:") or not verbose.contains(builder_hash) or not verbose.contains(cli_bootstrap_source_commit) or not verbose.contains(cli_bootstrap_input_sha256) { cli_bootstrap_fail("installed preview did not report its actual version contracts") }
     }
     if cli_bootstrap_error == "" {
         pilot check_command = process::command_new(launcher)

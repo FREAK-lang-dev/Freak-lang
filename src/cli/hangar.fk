@@ -10,12 +10,10 @@
 pilot HANGAR_RELEASE_API_LATEST = "https://api.github.com/repos/FREAK-lang-dev/Freak-lang/releases/latest"
 pilot HANGAR_RELEASE_LATEST = "https://github.com/FREAK-lang-dev/Freak-lang/releases/latest"
 
--- Arg offset for standalone mode: when invoked as "hangar <cmd>",
--- args are shifted by 1 compared to "freak hangar <cmd>".
-pilot hangar_arg_offset = 0
-
+-- Hangar counts its arguments from 2 (the subcommand), a habit from when it was
+-- a subcommand of freak itself.
 task hangar_arg(idx: int) -> word {
-    give back cli_arg(idx - hangar_arg_offset)
+    give back cli_arg(idx - 1)
 }
 
 -- Legacy commands cannot interpret or rewrite graph locks. Admission happens

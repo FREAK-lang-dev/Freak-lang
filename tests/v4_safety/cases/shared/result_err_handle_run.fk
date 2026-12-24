@@ -1,0 +1,24 @@
+-- A result drops the handle of err as well as the one of ok.
+-- bible: 4.4
+-- expect: run
+-- stdout: 3
+
+use std::mem::Shared
+shape Ship { hp: int, name: word }
+
+task make(hp: int) -> result<int, Shared<Ship>> {
+    if hp < 0 { give back ok(hp) }
+    give back err(Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }))
+}
+task main() -> int {
+    pilot unopened = make(1)
+    make(2)
+    check result make(3) {
+        ok(n) -> say "ok"
+        err(ship) -> {
+            pilot view = ship.borrow()
+            say view.hp
+        }
+    }
+    give back 0
+}

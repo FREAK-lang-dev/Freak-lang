@@ -40,20 +40,18 @@ static void probe_untrack(void *pointer) {
     assert(index < probe_raw_count);
     probe_raw[index] = probe_raw[--probe_raw_count];
 }
-static void *probe_word_malloc(size_t size) {
-    if (probe_error_copy && (probe_fault & P_ERROR_COPY)) return NULL;
-    return malloc(size);
+/* New words get their record and storage from one runtime call. */
+static freak_llvm_owned_word *probe_word_alloc(size_t length, bool *untracked) {
+    if (probe_error_copy && (probe_fault & (P_ERROR_COPY | P_ERROR_TRACK))) {
+        *untracked = (probe_fault & P_ERROR_TRACK) != 0;
+        return NULL;
+    }
+    return freak_llvm_word_record_alloc(length, untracked);
 }
-static int64_t probe_word_adopt(int64_t value, size_t length) {
-    if (probe_error_copy && (probe_fault & P_ERROR_TRACK)) return 0;
-    return freak_llvm_word_try_adopt_sized(value, length);
-}
-#define malloc probe_word_malloc
-#define freak_llvm_word_try_adopt_sized probe_word_adopt
+#define freak_llvm_word_record_alloc probe_word_alloc
 #define abort probe_word_abort
 #include "freak_v4_word_runtime.c"
-#undef malloc
-#undef freak_llvm_word_try_adopt_sized
+#undef freak_llvm_word_record_alloc
 #undef abort
 
 static void *probe_malloc(size_t size) {

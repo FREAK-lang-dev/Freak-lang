@@ -1,0 +1,21 @@
+-- A task type without parameter names (`task(int) -> int`) takes any task of
+-- that shape, whatever its own parameter is called, also through generics.
+task inc(x: int) -> int { give back x + 1 }
+task half(whole: num) -> num { give back whole / 2.0 }
+task sum(a: int, b: int) -> int { give back a + b }
+
+task apply(step: task(int) -> int, value: int) -> int { give back step(value) }
+task join(step: task(int, int) -> int) -> int { give back step(20, 22) }
+task twice<T>(step: task(T) -> T, value: T) -> T { give back step(step(value)) }
+task pick() -> task(int) -> int { give back inc }
+
+task main() -> int {
+    say apply(inc, 10)
+    pilot f: task(int) -> int = inc
+    say f(4)
+    say pick()(6)
+    say join(sum)
+    say twice(inc, 3)
+    say twice(half, 9.0)
+    give back 0
+}

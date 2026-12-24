@@ -1,0 +1,28 @@
+-- The second pass would erase a handle that already moved.
+-- bible: 1.6, 4.4
+-- expect: reject borrowck
+-- error: Meiya refuses a move that a loop repeats
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task keep(u: Shared<dyn Unit>) -> void { say "kept" }
+task main() -> int {
+    pilot t = Shared::new(tank(3))
+    repeat 2 times { keep(t) }
+    give back 0
+}

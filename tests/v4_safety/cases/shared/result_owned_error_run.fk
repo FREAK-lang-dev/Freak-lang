@@ -1,0 +1,31 @@
+-- A handle in ok beside an aggregate error that owns a word: whichever case
+-- the result holds is the one it drops.
+-- bible: 4.4
+-- expect: run
+-- stdout: 4
+-- stdout: lost -1
+
+use std::mem::Shared
+shape Ship { hp: int }
+shape Fault { why: word }
+
+task make(hp: int) -> result<Shared<Ship>, Fault> {
+    if hp < 0 { give back err(Fault { why: "lost " + word_from_int(hp) }) }
+    give back ok(Shared::new(Ship { hp: hp }))
+}
+task show(r: result<Shared<Ship>, Fault>) -> void {
+    check result r {
+        ok(ship) -> {
+            pilot view = ship.borrow()
+            say view.hp
+        }
+        err(fault) -> say fault.why
+    }
+}
+task main() -> int {
+    pilot unopened = make(0 - 9)
+    make(5)
+    show(make(4))
+    show(make(0 - 1))
+    give back 0
+}

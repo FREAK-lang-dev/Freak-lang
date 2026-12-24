@@ -433,6 +433,13 @@ def check_windows_forwarder(clang: Path, wrapper: Path, wrapper_source: Path,
     print("windows/forwarder: " + json.dumps(report, ensure_ascii=True), flush=True)
 
 
+# One run can end before the rival lands a write between the proof and the
+# launch check; that run is correct, so the test tries again. On a loaded
+# Windows runner about half the runs miss (measured 2026-12-23: 20 of 40), so
+# this must stay long enough for dozens of runs of a second or two.
+SHARED_OUTPUT_RACE_SECONDS = 60
+
+
 def check_shared_output(freak: Path, root: Path, env: dict[str, str]) -> None:
     """A run whose output another build replaces refuses, names it, and shows -o."""
     import threading
@@ -443,7 +450,10 @@ def check_shared_output(freak: Path, root: Path, env: dict[str, str]) -> None:
     source = folder / "care.fk"
     source.write_text('task main() {\n    say "care"\n}\n', encoding="utf-8")
     proof = folder / ("care.exe.freak-run-cache" if os.name == "nt" else "care.freak-run-cache")
-    for attempt in range(3):
+    attempts = 0
+    deadline = time.monotonic() + SHARED_OUTPUT_RACE_SECONDS
+    while time.monotonic() < deadline:
+        attempts += 1
         stop = threading.Event()
 
         def rival() -> None:
@@ -473,9 +483,9 @@ def check_shared_output(freak: Path, root: Path, env: dict[str, str]) -> None:
         assert "\ncare\n" not in result.stdout, output
         isolated = run([str(freak), "run", "care.fk", "--c", "--opt=0", "-o", "care-c.exe" if os.name == "nt" else "care-c"], folder, env)
         assert isolated.returncode == 0 and "care" in isolated.stdout, isolated.stdout + isolated.stderr
-        print("run/shared-output: conflict names the output and -o isolates it OK", flush=True)
+        print(f"run/shared-output: conflict names the output and -o isolates it OK (run {attempts})", flush=True)
         return
-    raise AssertionError("the rival writer never replaced the run proof in 3 attempts")
+    raise AssertionError(f"the rival writer never replaced the run proof in {attempts} runs; last run:\n" + output)
 
 
 def check_toolchain(freak: Path, root: Path, env: dict[str, str]) -> None:

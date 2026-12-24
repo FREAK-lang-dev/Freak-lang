@@ -34,17 +34,23 @@ pilot CLI_FX_OFF = 0
 pilot cli_fx_motion = 2
 pilot cli_fx_flag_error = ""
 -- Indexes of motion flags in argv, "|3|7|": cli_arg() skips them, so command
--- parsers never see one.
+-- parsers never see one. `freak hangar` hides its first word the same way.
 pilot cli_fx_skipped = "|"
 pilot cli_fx_skipped_count = 0
 
 -- 30 frames a second: smooth for terminal cells, half of a 60 Hz refresh.
 pilot CLI_FX_FRAME_MS = 33
+-- Scenes start this far in, past their empty first moments.
+pilot CLI_FX_LEAD_MS = 4000
 pilot CLI_FX_COST_FACTOR = 100
 -- Pause between boxed rows on help-like screens: 50 rows take 0.4 s.
 pilot CLI_FX_ROW_MS = 8
 -- Stage size in cells. 74 + the 2-column indent fits the 80-column minimum.
 pilot CLI_FX_WIDTH = 74
+-- Pixels a scene may use, and its middle. Narrower while Captain Tomoshi is on
+-- stage; set by cli_fx_canvas.
+pilot cli_fx_wide = 74
+pilot cli_fx_mid = 37
 -- Nine rows keep header, six phase rows and stage inside 24 lines.
 pilot CLI_FX_ROWS = 9
 
@@ -64,6 +70,17 @@ task cli_fx_mode_value(text: word) -> int {
     give back -1
 }
 
+-- One to five decimal digits (is_numeric looks at a single character).
+task cli_fx_decimal(text: word) -> bool {
+    if text == "" or text.length() > 5 { give back false }
+    pilot i = 0
+    repeat until i >= text.length() {
+        if not is_numeric(text.char_at(i)) { give back false }
+        i += 1
+    }
+    give back true
+}
+
 -- -2 when `flag` is not a motion flag, -1 when it is a malformed one.
 task cli_fx_flag_mode(flag: word) -> int {
     if flag == "--reduced-motion" { give back CLI_FX_REDUCED }
@@ -73,7 +90,17 @@ task cli_fx_flag_mode(flag: word) -> int {
     give back -2
 }
 
+-- --waifu / --no-waifu (see waifu.fk) are hidden from command parsers like
+-- the motion flags: 1 on, 0 off, -1 not a waifu flag.
+task cli_fx_waifu_flag(flag: word) -> int {
+    if flag == "--waifu" { give back 1 }
+    if flag == "--no-waifu" { give back 0 }
+    give back -1
+}
+
 task cli_fx_configure() -> void {
+    pilot company = process::env("FREAK_WAIFU")
+    cli_waifu_on = company == "1" or company == "on"
     cli_fx_motion = CLI_FX_FULL
     pilot wanted = cli_fx_mode_value(process::env("FREAK_MOTION"))
     if wanted >= 0 { cli_fx_motion = wanted }
@@ -84,8 +111,10 @@ task cli_fx_configure() -> void {
         -- Everything after -- belongs to the program `freak run` starts.
         if flag == "--" { break }
         pilot mode = cli_fx_flag_mode(flag)
-        if mode != -2 {
-            if mode == -1 { cli_fx_flag_error = "--motion must be --motion=1000, --motion=full, --motion=reduced or --motion=off" }
+        pilot waifu = cli_fx_waifu_flag(flag)
+        if mode != -2 or waifu != -1 {
+            if waifu != -1 { cli_waifu_on = waifu == 1 }
+            else if mode == -1 { cli_fx_flag_error = "--motion must be --motion=1000, --motion=full, --motion=reduced or --motion=off" }
             else { cli_fx_motion = mode }
             cli_fx_skipped = cli_fx_skipped + word_from_int(index) + "|"
             cli_fx_skipped_count += 1
@@ -94,7 +123,16 @@ task cli_fx_configure() -> void {
     }
 }
 
--- argv without the motion flags.
+-- Hides the first word after the program name: `freak hangar add x` then reads
+-- exactly like `hangar add x`.
+task cli_arg_hide_command() -> void {
+    pilot real = 1
+    repeat until not cli_fx_skipped.contains("|" + word_from_int(real) + "|") { real += 1 }
+    cli_fx_skipped = cli_fx_skipped + word_from_int(real) + "|"
+    cli_fx_skipped_count += 1
+}
+
+-- argv without the motion and waifu flags.
 task cli_args_count() -> int {
     give back process::args_count() - cli_fx_skipped_count
 }
@@ -124,6 +162,7 @@ pilot CLI_FX_HULL = 113      -- light, mid, dark, cockpit, red, gold, green, sha
 pilot CLI_FX_RAINBOW = 121   -- 32 entries, cyclic
 pilot CLI_FX_DIM = 153       -- 32 entries, the neon ring at a third of its light
 pilot CLI_FX_SUN = 185       -- 16 entries, gold to violet, dimmed
+pilot CLI_FX_BONE = 201      -- 16 entries, shadow to bone white
 pilot cli_fx_fg = ""
 pilot cli_fx_bg = ""
 pilot cli_fx_stride = 0
@@ -193,12 +232,23 @@ task cli_fx_palette_ready() -> void {
     cli_fx_ramp("255080100255170060245240090090240140070190255170110255", 32, true, 100)
     cli_fx_ramp(neon, 32, true, 34)
     cli_fx_ramp("255205090255080150150050200", 16, false, 72)
+    cli_fx_ramp("026018034128116118255244214", 16, false, 100)
+    if cli_waifu_on { cli_waifu_palette() }
 }
 
 task cli_fx_ink(index: int) -> word {
     if C_RESET == "" { give back "" }
     cli_fx_palette_ready()
     give back cli_fx_fg.substring(index * cli_fx_stride, cli_fx_stride)
+}
+
+-- One character cell from two pixels; index 0 shows the terminal background.
+-- For small pictures: cli_fx_canvas sends only the colours that change.
+task cli_fx_cell(upper: int, lower: int) -> word {
+    if upper == 0 and lower == 0 { give back " " }
+    if upper == 0 { give back cli_fx_ink(lower) + "\xe2\x96\x84" + C_RESET }
+    if lower == 0 { give back cli_fx_ink(upper) + "\xe2\x96\x80" + C_RESET }
+    give back cli_fx_ink(upper) + cli_fx_bg.substring(lower * cli_fx_stride, cli_fx_stride) + "\xe2\x96\x80" + C_RESET
 }
 
 -- ── Shader maths (integers only) ─────────────────────
@@ -284,12 +334,12 @@ task cli_fx_horizon(x: int, y: int, t: int) -> int {
     if y >= 12 {
         pilot below = y - 10
         pilot rung = (t / 28 + 1200000 - 160 / below) % 14
-        pilot rail = ((x - 37) * 9 / below + 7200) % 9
+        pilot rail = ((x - cli_fx_mid) * 9 / below + 7200) % 9
         if rung < 3 { give back CLI_FX_NEON + (x / 3 + y * 5 + t / 60) % 64 }
         if rail == 0 { give back CLI_FX_NEON + (54 + y * 2) % 64 }
         give back CLI_FX_HULL + 7
     }
-    pilot dx = x - 37
+    pilot dx = x - cli_fx_mid
     pilot dy = y - 10
     if dx * dx + dy * dy <= 98 {
         -- Dark slats slide down the lower half of the sun.
@@ -301,7 +351,7 @@ task cli_fx_horizon(x: int, y: int, t: int) -> int {
 
 -- The Afterburner: a ship that flies further as phases finish.
 task cli_fx_scene_burner(x: int, y: int, t: int, progress: int) -> int {
-    pilot x0 = 16 + progress * (CLI_FX_WIDTH - 17 - CLI_FX_SHIP_W) / 100 + cli_fx_wave(t / 14) / 64
+    pilot x0 = 16 + progress * (cli_fx_wide - 17 - CLI_FX_SHIP_W) / 100 + cli_fx_wave(t / 14) / 64
     pilot y0 = 1 + (cli_fx_wave(t / 9) + 128) / 86
     pilot hull = cli_fx_ship(x - x0, y - y0)
     if hull > 0 { give back hull }
@@ -333,7 +383,7 @@ task cli_fx_scene_rain(x: int, y: int, t: int) -> int {
 
 -- Slow neon plasma while sources and packages load.
 task cli_fx_scene_plasma(x: int, y: int, t: int) -> int {
-    pilot v = cli_fx_wave(x * 5 + t / 9) + cli_fx_wave(y * 13 - t / 12) + cli_fx_wave(x * 3 + y * 9 + t / 7) + cli_fx_wave((x - 37) * (x - 37) / 9 + (y - 9) * (y - 9) - t / 8)
+    pilot v = cli_fx_wave(x * 5 + t / 9) + cli_fx_wave(y * 13 - t / 12) + cli_fx_wave(x * 3 + y * 9 + t / 7) + cli_fx_wave((x - cli_fx_mid) * (x - cli_fx_mid) / 9 + (y - 9) * (y - 9) - t / 8)
     pilot tone = (v + 512) / 8 + t / 60
     if (v + 512) % 256 < 92 { give back CLI_FX_DIM + tone / 2 % 32 }
     give back CLI_FX_NEON + tone % 64
@@ -346,7 +396,7 @@ task cli_fx_scene_bay(x: int, y: int, t: int) -> int {
         if (x + 1200000 - ride) % 6 < 3 { give back CLI_FX_HULL + 5 }
         give back CLI_FX_HULL + 7
     }
-    pilot dock = CLI_FX_WIDTH - CLI_FX_SHIP_W - 1
+    pilot dock = cli_fx_wide - CLI_FX_SHIP_W - 1
     pilot hull = cli_fx_ship(x - dock, y - 2)
     if hull > 0 { give back hull }
     if y == 0 {
@@ -390,7 +440,7 @@ task cli_fx_scene_range(x: int, y: int, t: int) -> int {
         }
         if (y == 11 or y == 12) and x >= 10 { give back CLI_FX_HULL }
     }
-    pilot hit = CLI_FX_WIDTH - 30
+    pilot hit = cli_fx_wide - 30
     pilot lane = 0
     repeat until lane >= 3 {
         pilot top = lane * 6
@@ -412,7 +462,7 @@ task cli_fx_scene_range(x: int, y: int, t: int) -> int {
                 if off < (hit - 9) * 3 / 2 { give back CLI_FX_NEON + (x + since) % 64 }
             }
         } else {
-            pilot bx = x - (CLI_FX_WIDTH - local * 30 / 2200)
+            pilot bx = x - (cli_fx_wide - local * 30 / 2200)
             pilot by = y - top
             if bx >= 0 and bx < 9 and by >= 0 and by < 5 {
                 pilot body = true
@@ -435,14 +485,14 @@ task cli_fx_scene_clash(x: int, y: int, t: int) -> int {
     if y >= 4 and y < 14 {
         pilot row = (y - 4) * 8
         if x < 8 { pilot left = cli_fx_sprite_ink(CLI_FX_FIGHTER.char_at(row + x)) if left > 0 { give back left } }
-        if x >= CLI_FX_WIDTH - 8 {
-            pilot right = CLI_FX_FIGHTER.char_at(row + CLI_FX_WIDTH - 1 - x)
+        if x >= cli_fx_wide - 8 {
+            pilot right = CLI_FX_FIGHTER.char_at(row + cli_fx_wide - 1 - x)
             if right == "g" { right = "c" } else if right == "r" { right = "d" }
             pilot foe = cli_fx_sprite_ink(right)
             if foe > 0 { give back foe }
         }
     }
-    pilot meet = 37 + cli_fx_wave(t / 17) / 11 + cli_fx_wave(t / 5) / 50
+    pilot meet = cli_fx_mid + cli_fx_wave(t / 17) / 11 + cli_fx_wave(t / 5) / 50
     pilot dx = x - meet
     pilot dy = y - 8
     pilot far = dx * dx + dy * dy * 2
@@ -451,7 +501,7 @@ task cli_fx_scene_clash(x: int, y: int, t: int) -> int {
     if far <= (size + 2) * (size + 2) { give back CLI_FX_FIRE + 26 + cli_fx_hash(x, y + t / 30) % 6 }
     pilot jitter = cli_fx_hash(x / 2 + t / 24, t / 48) % 3
     pilot spread = cli_fx_abs(dy)
-    if x > 7 and x < CLI_FX_WIDTH - 8 {
+    if x > 7 and x < cli_fx_wide - 8 {
         if spread < 2 { give back CLI_FX_STAR + 15 }
         pilot tone = 0
         if dx > 0 { tone = 32 }
@@ -476,7 +526,7 @@ task cli_fx_root(value: int) -> int {
 
 -- Hyperspace: a twisting checkered tunnel.
 task cli_fx_scene_tunnel(x: int, y: int, t: int) -> int {
-    pilot dx = (x - 37) * 8 - cli_fx_wave(t / 16) / 3
+    pilot dx = (x - cli_fx_mid) * 8 - cli_fx_wave(t / 16) / 3
     pilot dy = (y - 9) * 14 - cli_fx_wave(t / 11 + 64) / 5
     pilot spread = cli_fx_abs(dx) + cli_fx_abs(dy)
     pilot reach = cli_fx_root(dx * dx + dy * dy) + 1
@@ -502,7 +552,7 @@ task cli_fx_scene_fireworks(x: int, y: int, t: int) -> int {
         pilot clock = t + k * 210
         pilot round = clock / 1050
         pilot age = clock % 1050
-        pilot dx = x - 6 - cli_fx_hash(round, k + 40) % (CLI_FX_WIDTH - 12)
+        pilot dx = x - 6 - cli_fx_hash(round, k + 40) % (cli_fx_wide - 12)
         pilot dy = y - 4 - cli_fx_hash(round, k + 50) % 8 - age * age / 260000
         pilot far = dx * dx + dy * dy
         pilot radius = cli_fx_root(age * 100) / 26
@@ -519,7 +569,7 @@ task cli_fx_scene_fireworks(x: int, y: int, t: int) -> int {
 
 -- The ship takes a hit. Time starts at 0; 1.1 s tells the whole story.
 task cli_fx_scene_crash(x: int, y: int, t: int) -> int {
-    pilot dx = x - 37
+    pilot dx = x - cli_fx_mid
     pilot dy = y - 8
     pilot far = dx * dx + dy * dy * 2
     if t > 160 {
@@ -532,7 +582,7 @@ task cli_fx_scene_crash(x: int, y: int, t: int) -> int {
         if cli_fx_hash(dx * 60 / (radius + 1), dy * 60 / (radius + 1)) % 17 == 0 and far < radius * radius * 2 { give back CLI_FX_HULL + 1 }
         give back cli_fx_twinkles(x, y, t)
     }
-    pilot hull = cli_fx_ship(x - 23, y - 4)
+    pilot hull = cli_fx_ship(x - cli_fx_mid + 14, y - 4)
     if hull > 0 {
         if t / 40 % 2 == 0 { give back CLI_FX_HULL + 4 }
         give back hull
@@ -581,19 +631,52 @@ task cli_fx_directed(first: int, phase_ms: int, t: int, progress: int) -> word {
 task cli_fx_canvas(scene: int, next: int, wipe: int, t: int, progress: int) -> word {
     cli_fx_palette_ready()
     pilot builder = word_builder::with_capacity(32768)
+    pilot side = 0
+    pilot mood = 0
+    pilot image = false
+    if cli_waifu_on {
+        side = cli_waifu_columns() + CLI_WAIFU_GAP
+        mood = cli_waifu_live_mood(t)
+        image = cli_waifu_image()
+    }
+    cli_fx_wide = CLI_FX_WIDTH - side
+    cli_fx_mid = cli_fx_wide / 2
     pilot row = 0
     repeat until row >= CLI_FX_ROWS {
-        word_builder::append(builder, "  ")
+        pilot art_top = ""
+        pilot art_low = ""
+        if image {
+            -- Step over her picture: writing cells there would erase it.
+            word_builder::append(builder, "\x1b[" + word_from_int(side + 2) + "C")
+        } else {
+            word_builder::append(builder, "  ".substring(0, cli_temper_shake(row, t)))
+            if side > 0 {
+                art_top = cli_waifu_stage_row(mood, row * 2)
+                art_low = cli_waifu_stage_row(mood, row * 2 + 1)
+            }
+        }
         pilot fg = 0
         pilot bg = 0
         pilot x = 0
+        if image { x = side }
         repeat until x >= CLI_FX_WIDTH {
             pilot shown = scene
             pilot edge = wipe - x - row * 2
             if edge > 0 { shown = next }
-            pilot upper = cli_fx_pixel(shown, x, row * 2, t, progress)
-            pilot lower = cli_fx_pixel(shown, x, row * 2 + 1, t, progress)
-            if edge > 0 and edge < 4 and wipe > 0 { upper = CLI_FX_STAR + 15 lower = upper }
+            pilot upper = 0
+            pilot lower = 0
+            if x >= side {
+                upper = cli_fx_pixel(shown, x - side, row * 2, t, progress)
+                lower = cli_fx_pixel(shown, x - side, row * 2 + 1, t, progress)
+                if cli_temper_level > 0 {
+                    upper = cli_temper_tint(upper, x, row * 2, t)
+                    lower = cli_temper_tint(lower, x, row * 2 + 1, t)
+                }
+                if edge > 0 and edge < 4 and wipe > 0 { upper = CLI_FX_STAR + 15 lower = upper }
+            } else if x < CLI_WAIFU_W {
+                upper = cli_waifu_ink(art_top, x)
+                lower = cli_waifu_ink(art_low, x)
+            }
             pilot glyph = "\xe2\x96\x80"
             if upper == 0 and lower == 0 { glyph = " " }
             else if upper == 0 {
@@ -747,7 +830,7 @@ task cli_fx_show_reel() -> void {
         pilot act_start = time::monotonic_ns() / 1000000
         pilot local = 0
         repeat until local >= span {
-            pilot t = time::monotonic_ns() / 1000000 - started + 4000
+            pilot t = time::monotonic_ns() / 1000000 - started + CLI_FX_LEAD_MS
             pilot scene = cli_fx_reel_scene(act)
             pilot before = scene
             pilot wipe = 0
@@ -768,7 +851,7 @@ task cli_fx_show_reel() -> void {
 task cli_fx_show_frame(drawn: bool, canvas: word, title: word, t: int) -> void {
     pilot up = ""
     if drawn { up = "\x1b[" + word_from_int(CLI_FX_ROWS + 1) + "A\r" }
-    io::write(CLI_FX_BEGIN + up + canvas + "  " + C_BOLD + cli_fx_gradient(title, t / 16) + "\x1b[K\n" + CLI_FX_END)
+    io::write(CLI_FX_BEGIN + up + canvas + "  " + C_BOLD + cli_fx_gradient(title, t / 16) + "\x1b[K\n" + cli_waifu_overlay(not drawn, CLI_FX_ROWS + 1, t) + CLI_FX_END)
     time::sleep(CLI_FX_FRAME_MS)
 }
 
@@ -796,29 +879,18 @@ task cli_fx_finale(succeeded: bool, title: word) -> void {
 
 -- ── Flavour ──────────────────────────────────────────
 
-task cli_fx_chatter(index: int) -> word {
-    pilot slot = index % 14
-    if slot == 0 { give back "pre-heating the afterburner" }
-    if slot == 1 { give back "polishing the S-11 blades" }
-    if slot == 2 { give back "asking clang nicely" }
-    if slot == 3 { give back "raising the power level" }
-    if slot == 4 { give back "foreshadowing a clean link" }
-    if slot == 5 { give back "synchronizing with the pilot" }
-    if slot == 6 { give back "skipping the beach episode" }
-    if slot == 7 { give back "paying off narrative debt" }
-    if slot == 8 { give back "charging the linker cannon" }
-    if slot == 9 { give back "consulting Dr. Kouzuki" }
-    if slot == 10 { give back "stretching the opening theme" }
-    if slot == 11 { give back "bending three registers at once" }
-    if slot == 12 { give back "shouting the attack name" }
-    give back "believing in the heart of the bits"
-}
-
--- The current line of chatter, typed out at 35 characters a second.
+-- The current comment, typed out as it is said.
 task cli_fx_typed(ms: int) -> word {
-    pilot line = cli_fx_chatter(ms / 2600)
-    pilot typed = ms % 2600 * 35 / 1000
-    if typed >= line.length() { give back line + SYM_ELLIPSIS }
+    if cli_waifu_on {
+        pilot clock = ms + CLI_FX_LEAD_MS
+        pilot spoken = cli_waifu_chatter(clock / CLI_WAIFU_LINE_MS)
+        pilot said = clock % CLI_WAIFU_LINE_MS * CLI_WAIFU_CPS / 1000
+        if said >= spoken.length() { give back "\"" + spoken + "\"" }
+        give back "\"" + spoken.substring(0, said) + "\xe2\x96\x8c"
+    }
+    pilot line = cli_temper_comment(cli_temper_seed + ms / CLI_TEMPER_LINE_MS)
+    pilot typed = ms % CLI_TEMPER_LINE_MS * CLI_TEMPER_CPS / 1000
+    if typed >= line.length() { give back line }
     give back line.substring(0, typed) + "\xe2\x96\x8c"
 }
 

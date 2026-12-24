@@ -32,6 +32,9 @@ typedef struct {
     size_t length;       /* byte length   */
     size_t char_count;   /* codepoint count (== length for ASCII) */
     bool   heap;         /* runtime-owned; release only through word APIs */
+    bool   borrowed;     /* heap is false, but another binding owns the bytes:
+                            freak_word_clone copies them, unlike a literal's.
+                            Sits in tail padding, so the struct size is unchanged. */
 } freak_word;
 
 /* Command line arguments */
@@ -84,6 +87,9 @@ int64_t freak_v3_num_bits(double value);
 double freak_v3_bits_num(int64_t value);
 int64_t freak_v3_shape_new(int64_t fields);
 void freak_v3_shape_init(int64_t handle, int64_t index, int64_t kind, int64_t value);
+void freak_v3_shape_init_run(int64_t handle, int64_t start, int64_t kinds, int64_t count,
+        int64_t v0, int64_t v1, int64_t v2, int64_t v3,
+        int64_t v4, int64_t v5, int64_t v6, int64_t v7);
 int64_t freak_v3_shape_get(int64_t handle, int64_t index);
 void freak_v3_shape_set(int64_t handle, int64_t index, int64_t value);
 int64_t freak_v3_shape_take(int64_t handle, int64_t index);
@@ -106,13 +112,24 @@ static inline freak_word freak_word_lit_sized(const char* s, size_t len) {
     w.length = len;
     w.char_count = len;
     w.heap = false;
+    w.borrowed = false;
+    return w;
+}
+/* A read-only view of another binding's word for the length of one call.
+   Releasing the view is a no-op; cloning it copies the bytes, so nothing the
+   callee keeps can outlive the owner. */
+static inline freak_word freak_word_borrow(freak_word w) {
+    w.borrowed = w.heap || w.borrowed;
+    w.heap = false;
     return w;
 }
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
-static inline __attribute__((always_inline)) freak_word freak_word_lit_inline(const char* s) {
-    return __builtin_constant_p(s) ? freak_word_lit_sized(s, __builtin_strlen(s)) : (freak_word_lit)(s);
-}
-#define freak_word_lit(s) freak_word_lit_inline((s))
+/* Testing the length here, not inside an inline function, lets the front end
+   fold a string literal's strlen even at -O0. Anything else is evaluated once,
+   by the out-of-line function. */
+#define freak_word_lit(s) \
+    (__builtin_constant_p(__builtin_strlen(s)) \
+        ? freak_word_lit_sized((s), __builtin_strlen(s)) : (freak_word_lit)(s))
 #endif
 
 /* Construct from a heap-allocated buffer (takes ownership). */
@@ -131,6 +148,62 @@ size_t freak_llvm_word_size(int64_t pointer);
    unknown or consumed pointers. Returns 1 and writes length only for a live
    owned value; otherwise returns 0 and leaves the output unchanged. */
 int64_t freak_llvm_word_owned_size(int64_t pointer, size_t* length);
+/* How a registered word's bytes are stored, and so what releasing it frees. */
+enum {
+    FREAK_LLVM_WORD_BUFFER = 0, /* its own allocation (freak_word_buf_free_raw) */
+    FREAK_LLVM_WORD_INLINE = 1, /* in the same block as its record */
+    FREAK_LLVM_WORD_STATIC = 2  /* constant program data: never freed or written */
+};
+/* One registry record per owned word. Private to the runtime: V4's word
+   runtime reads it to answer length, count and sharing with one lookup. */
+typedef struct freak_llvm_owned_word {
+    void* pointer;
+    size_t length;
+    size_t capacity;
+    /* Cached scalar count, valid while scalar_length == length. */
+    size_t scalar_length;
+    size_t scalar_count;
+    /* Owners sharing this immutable allocation (bootstrap word copies). */
+    size_t refs;
+    struct freak_llvm_owned_word* next;
+    int storage;
+} freak_llvm_owned_word;
+/* The registry: 2^(64 - shift) chains, or NULL before the first word. Written
+   only by freak_runtime.c. */
+extern freak_llvm_owned_word** freak_llvm_owned_buckets;
+extern unsigned freak_llvm_owned_shift;
+/* Fibonacci hashing: the multiplier is 2^64 divided by the golden ratio, and
+   the top bits of the product spread neighbouring allocations. */
+static inline size_t freak_llvm_owned_bucket(const void* pointer, unsigned shift) {
+    return (size_t)(((uint64_t)(uintptr_t)pointer * UINT64_C(0x9E3779B97F4A7C15)) >> shift);
+}
+/* The live record of a word, or NULL for unknown and consumed pointers
+   (which are never dereferenced). Every V4 word operation starts with this
+   lookup, so it is inline. */
+static inline freak_llvm_owned_word* freak_llvm_word_record(int64_t pointer) {
+    void* data = (void*)(uintptr_t)pointer;
+    if (!data || !freak_llvm_owned_buckets) return NULL;
+    freak_llvm_owned_word* owned = freak_llvm_owned_buckets[freak_llvm_owned_bucket(data, freak_llvm_owned_shift)];
+    while (owned && owned->pointer != data) owned = owned->next;
+    return owned;
+}
+/* Gives up one owner; the last one frees the word. False when the pointer is
+   not a live owned word. */
+bool freak_llvm_word_release_owned(int64_t pointer);
+/* A fresh one-owner word with room for length bytes and the terminator. The
+   caller writes both, then the scalar cache. NULL when out of memory;
+   *untracked then says whether the registry, not the storage, was refused. */
+freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length, bool* untracked);
+/* Registers constant bytes (with a terminator) as a word that every owner
+   shares: dropping it frees nothing, and appending to it copies it first.
+   Registering it again answers the same record. NULL when out of memory. */
+freak_llvm_owned_word* freak_llvm_word_record_static(const char* data, size_t length, size_t scalar_count);
+/* Appends bytes to a buffer word with one owner, growing its storage
+   geometrically. The bytes must not lie inside the word. False, with the word
+   unchanged, when out of memory. The word's pointer may change. */
+bool freak_llvm_word_record_append(freak_llvm_owned_word* owned, const char* bytes, size_t length);
+/* The runtime's constant one-byte word for an ASCII byte. */
+freak_llvm_owned_word* freak_llvm_word_record_ascii(unsigned char byte);
 /* Scalar-count cache for owned words; V4 length/char_at stay O(1) on reuse. */
 int64_t freak_llvm_word_scalar_cache_get(int64_t pointer, size_t* count);
 void freak_llvm_word_scalar_cache_set(int64_t pointer, size_t count);
@@ -159,6 +232,11 @@ void freak_word_append_owned(freak_word* slot, freak_word suffix, bool release_s
 /* Copy an existing word binding. Heap words receive independent ownership;
    literals remain shared immutable storage. */
 freak_word freak_word_clone(freak_word source);
+/* Return value for a word param: an owned word moves out, a borrowed view is
+ * copied because its owner may release the buffer after the call. */
+static inline freak_word freak_word_return_param(freak_word w) {
+    return w.borrowed ? freak_word_clone(w) : w;
+}
 
 /* Evaluate the replacement first, then release the previous owned buffer.
    Pointer equality keeps direct self-assignment safe. */
@@ -366,7 +444,9 @@ bool freak_word_eq(freak_word a, freak_word b);
 static inline bool freak_word_eq_inline(freak_word a, freak_word b) {
     if (a.length != b.length) return false;
     if (a.data == b.data || a.length == 0) return true;
-    return __builtin_memcmp(a.data, b.data, a.length) == 0;
+    /* Most comparisons are one character or differ in the first byte. */
+    if (a.data[0] != b.data[0]) return false;
+    return a.length == 1 || __builtin_memcmp(a.data, b.data, a.length) == 0;
 }
 #define freak_word_eq(a, b) freak_word_eq_inline((a), (b))
 #endif
@@ -773,6 +853,14 @@ freak_word freak_word_replace(freak_word w, freak_word old_s, freak_word new_s);
 
 /* Get character at index (0-based) as a single-char word. */
 freak_word freak_word_char_at(freak_word w, int64_t index);
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+extern const char freak_word_byte_words[256][2];
+static inline freak_word freak_word_char_at_inline(freak_word w, int64_t index) {
+    if (index < 0 || (uint64_t)index >= w.length) return freak_word_lit_sized("", 0);
+    return freak_word_lit_sized(freak_word_byte_words[(unsigned char)w.data[index]], 1);
+}
+#define freak_word_char_at(w, i) freak_word_char_at_inline((w), (i))
+#endif
 /* Bracket indexing is checked and returns an independent sized byte-word. */
 freak_word freak_word_index_checked(freak_word w, int64_t index);
 int64_t freak_llvm_word_index_checked(int64_t word, int64_t index);
@@ -1077,7 +1165,16 @@ typedef struct {
     uint32_t generation;
     bool in_use;
     bool owns_elements; /* snapshot_lines arrays also own through ordinary C APIs */
+    /* Parsed values of elements read through freak_array_get_int, filled on
+       first read. FREAK_ARRAY_INT_UNKNOWN marks a slot not parsed yet; every
+       element write must reset its slot. NULL until the first integer read. */
+    int64_t* ints;
+    int64_t ints_capacity;
 } freak_dyn_array;
+
+/* INT64_MIN + 1 is a legal value; an element holding it is simply parsed on
+   every read. INT64_MIN stays free of special meaning (strtoll saturates to it). */
+#define FREAK_ARRAY_INT_UNKNOWN (INT64_MIN + 1)
 
 extern freak_dyn_array* freak_arrays;
 extern int64_t freak_array_count;
@@ -1088,7 +1185,26 @@ freak_word freak_array_get(int64_t handle, int64_t index);
 /* Get current length of the array. */
 int64_t freak_array_len(int64_t handle);
 
+/* freak_word_to_int(freak_array_get(handle, index)) without parsing the
+   element's digits on every read. */
+int64_t freak_array_get_int(int64_t handle, int64_t index);
+
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline int64_t freak_array_get_int_inline(int64_t handle, int64_t index) {
+    uint64_t raw = (uint64_t)handle;
+    if ((raw & FREAK_HANDLE_DOMAIN_MASK) == FREAK_ARRAY_HANDLE_DOMAIN) {
+        uint32_t slot = (uint32_t)(raw & UINT64_C(0xffffffff));
+        if ((int64_t)slot < freak_array_count) {
+            freak_dyn_array* a = &freak_arrays[slot];
+            if (a->in_use && a->generation == (uint32_t)(raw >> 32) &&
+                (uint64_t)index < (uint64_t)a->length && index < a->ints_capacity) {
+                int64_t value = a->ints[index];
+                if (value != FREAK_ARRAY_INT_UNKNOWN) return value;
+            }
+        }
+    }
+    return (freak_array_get_int)(handle, index);
+}
 static inline freak_word freak_array_get_inline(int64_t handle, int64_t index) {
     if (handle >= 0) {
         uint64_t raw = (uint64_t)handle;
@@ -1103,7 +1219,7 @@ static inline freak_word freak_array_get_inline(int64_t handle, int64_t index) {
             }
         }
     }
-    freak_word empty = { "", 0, 0, false };
+    freak_word empty = { "", 0, 0, false, false };
     return empty;
 }
 static inline int64_t freak_array_len_inline(int64_t handle) {
@@ -1123,6 +1239,7 @@ static inline int64_t freak_array_len_inline(int64_t handle) {
     return 0;
 }
 #define freak_array_get(h, idx) freak_array_get_inline((h), (idx))
+#define freak_array_get_int(h, idx) freak_array_get_int_inline((h), (idx))
 #define freak_array_len(h) freak_array_len_inline((h))
 #endif
 

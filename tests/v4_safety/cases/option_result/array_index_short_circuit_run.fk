@@ -1,0 +1,20 @@
+-- An `or` inside a fixed-array index operand of a store skips its right
+-- side like anywhere else, and the store lands in the picked slot.
+-- expect: run
+-- exit: 5
+
+task probe() -> bool {
+    say "probe ran"
+    give back false
+}
+
+task pick(b: bool) -> int {
+    if b { give back 1 }
+    give back 0
+}
+
+task main() -> int {
+    pilot mut xs: [int; 2] = [10, 20]
+    xs[pick(true or probe())] = 5
+    give back xs[1]
+}

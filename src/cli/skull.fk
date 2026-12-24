@@ -1,0 +1,247 @@
+-- ===================================================================
+-- FREAK CLI — The skull (what a failure looks like with motion on)
+-- ===================================================================
+-- When a command fails, its result card breaks into its own characters, they
+-- fly apart and build a skull, and the skull laughs once. The verdict then
+-- stands beside it.
+--
+-- Rules it keeps:
+--   * it starts after the diagnostics are printed and draws only below them,
+--     so the full error stays readable and in the scrollback,
+--   * it rewrites only rows it printed itself,
+--   * no motion, reduced motion and plain output get the ordinary card,
+--   * it is over in CLI_SKULL_SPAN_MS. A failed build is the one place where
+--     the CLI spends time on a show; the clock in the verdict has stopped.
+-- ===================================================================
+
+pilot CLI_SKULL_SPAN_MS = 1400
+-- Moments of the show, in milliseconds.
+pilot CLI_SKULL_BREAK = 200
+pilot CLI_SKULL_FLIGHT = 520
+pilot CLI_SKULL_BONE = 640
+pilot CLI_SKULL_LAUGH = 940
+
+pilot CLI_SKULL_W = 32
+pilot CLI_SKULL_H = 24
+-- One row more than the skull, for the open jaw.
+pilot CLI_SKULL_ROWS = 13
+-- First column of the verdict.
+pilot CLI_SKULL_TEXT_X = 36
+
+-- Bone shades: "a" darkest, "p" lightest, "." nothing.
+task cli_skull_art(y: int) -> word {
+    if y == 0 { give back "...........cefhihgfec..........." }
+    if y == 1 { give back "........bhlooooooonhkjfb........" }
+    if y == 2 { give back "......aiooopppoooongmllkf......." }
+    if y == 3 { give back ".....cmooopppppooongkllkjhb....." }
+    if y == 4 { give back "....bmooopppppppooomgmlkjjhb...." }
+    if y == 5 { give back "....knooopppppppoooikmlkjjif...." }
+    if y == 6 { give back "...dmnooopppppppooommmlkjjihc..." }
+    if y == 7 { give back "...imnoooppppppoooonmllkjjihe..." }
+    if y == 8 { give back "...kmnmihjmopppooonnmjhffhihf..." }
+    if y == 9 { give back "...lmlbbbbbchnoooomgbbbbbbggf..." }
+    if y == 10 { give back "...klibbbbbbbdnoondbbbbbbbfgf..." }
+    if y == 11 { give back "...jljbbbbbbbbjnnibbbbbbbbgge..." }
+    if y == 12 { give back "...gklcbbbbbbbjnmjbbbbbbbcggd..." }
+    if y == 13 { give back "...bkkjbbbbbbdmjjldbbbbbbfgfb..." }
+    if y == 14 { give back "....ekkjfdcdgllddlkfdcceggfc...." }
+    if y == 15 { give back ".....fikklllllhccgkjjiihggd....." }
+    if y == 16 { give back ".....bggijkkkkiiihjjiihggga....." }
+    if y == 17 { give back "......cefhkmmmmmmmmmmigfec......" }
+    if y == 18 { give back ".........dpapnapnapmalc........." }
+    if y == 19 { give back ".........bnalmalmalkaj.........." }
+    if y == 20 { give back "..........aaaaaaaaaaaa.........." }
+    if y == 21 { give back "..........manmanmalkaj.........." }
+    if y == 22 { give back "..........lmmmmmmmlkji.........." }
+    if y == 23 { give back "............ghjkjihg............" }
+    give back "................................"
+}
+
+-- ── Characters of the card ───────────────────────────
+
+pilot mut cli_skull_x: List<int> = []
+pilot mut cli_skull_y: List<int> = []
+pilot mut cli_skull_to_x: List<int> = []
+pilot mut cli_skull_to_y: List<int> = []
+pilot mut cli_skull_glyphs: List<word> = []
+-- Character on each cell of the current frame, as its index + 1.
+pilot mut cli_skull_cells: List<int> = []
+
+-- Take the visible characters of a styled row apart.
+task cli_skull_scatter(row: int, text: word) -> void {
+    pilot i = 0
+    pilot column = 0
+    pilot length = text.length()
+    repeat until i >= length {
+        if text.char_at(i) == "\x1b" {
+            repeat until i >= length or text.char_at(i) == "m" { i += 1 }
+            i += 1
+        } else {
+            pilot size = 1
+            repeat until i + size >= length or not VIEW_UTF8_TAIL.contains(text.char_at(i + size)) { size += 1 }
+            if text.char_at(i) != " " {
+                pilot seed = cli_skull_glyphs.length()
+                -- Aim at a spot that has bone.
+                pilot tries = 0
+                pilot x = 0
+                pilot y = 0
+                repeat until tries >= 12 {
+                    x = cli_fx_hash(seed, tries) % CLI_SKULL_W
+                    y = cli_fx_hash(seed + 9, tries * 5 + 1) % (CLI_SKULL_H / 2)
+                    if cli_skull_art(y * 2).char_at(x) != "." { break }
+                    tries += 1
+                }
+                cli_skull_x.push(column)
+                cli_skull_y.push(row)
+                cli_skull_to_x.push(x)
+                cli_skull_to_y.push(y)
+                cli_skull_glyphs.push(text.substring(i, size))
+            }
+            i += size
+            column += 1
+        }
+    }
+}
+
+-- Put every character on its cell at time `t`.
+task cli_skull_place(t: int) -> void {
+    pilot i = 0
+    repeat until i >= CLI_SKULL_ROWS * CLI_FX_WIDTH {
+        cli_skull_cells[i] = 0
+        i += 1
+    }
+    i = 0
+    repeat until i >= cli_skull_glyphs.length() {
+        pilot x = cli_skull_x[i]
+        pilot y = cli_skull_y[i]
+        pilot part = (t - CLI_SKULL_BREAK - cli_fx_hash(i, 3) % 90) * 256 / CLI_SKULL_FLIGHT
+        if part <= 0 {
+            -- The frame rattles harder and harder before it lets go.
+            if cli_fx_hash(i, t / CLI_FX_FRAME_MS) % CLI_SKULL_BREAK < t { x += cli_fx_hash(i + 5, t / CLI_FX_FRAME_MS) % 3 - 1 }
+        } else {
+            if part > 256 { part = 256 }
+            pilot smooth = part * part * (768 - 2 * part) / 65536
+            pilot burst = part * (256 - part) / 64
+            x += (cli_skull_to_x[i] - x) * smooth / 256 + (cli_fx_hash(i, 11) % 71 - 35) * burst / 256
+            y += (cli_skull_to_y[i] - y) * smooth / 256 + (cli_fx_hash(i, 13) % 13 - 6) * burst / 256
+        }
+        if x >= 0 and x < CLI_FX_WIDTH and y >= 0 and y < CLI_SKULL_ROWS { cli_skull_cells[y * CLI_FX_WIDTH + x] = i + 1 }
+        i += 1
+    }
+}
+
+-- ── Bone ─────────────────────────────────────────────
+
+-- Pixels the jaw is open at time `t`: two short laughs.
+task cli_skull_jaw(t: int) -> int {
+    pilot laugh = t - CLI_SKULL_LAUGH
+    if laugh < 0 or laugh >= 400 { give back 0 }
+    if laugh % 200 < 110 { give back 2 }
+    give back 0
+}
+
+task cli_skull_pixel(x: int, y: int, t: int, jaw: int) -> int {
+    if x >= CLI_SKULL_W { give back 0 }
+    pilot at = y
+    if y >= 21 {
+        at = y - jaw
+        if at < 21 { at = 20 }
+    }
+    if at >= CLI_SKULL_H { give back 0 }
+    pilot code = cli_skull_art(at).byte_at(x)
+    if code == 46 { give back 0 }
+    -- It grows from the teeth up.
+    if cli_fx_hash(x, y) % 160 + (CLI_SKULL_H - y) * 5 > t - CLI_SKULL_BONE { give back 0 }
+    pilot since = t - CLI_SKULL_LAUGH
+    if at >= 9 and at <= 13 and code <= 99 and since > -60 {
+        -- Embers in the sockets, burning high while it laughs.
+        pilot dx = x * 2 - 19
+        if x > 15 { dx = x * 2 - 43 }
+        pilot dy = at * 2 - 22
+        pilot far = dx * dx + dy * dy
+        pilot glow = 24
+        if since < 400 { glow = 60 + cli_fx_hash(t / 50, 2) % 30 }
+        if far < glow { give back CLI_FX_FIRE + 30 - far * 22 / glow }
+    }
+    if since > -60 and since < 0 { give back CLI_FX_STAR + 15 }
+    give back CLI_FX_BONE + code - 97
+}
+
+-- Sparks rising from the wreck.
+task cli_skull_ember(x: int, y: int, t: int) -> int {
+    if t < CLI_SKULL_BREAK or t >= CLI_SKULL_SPAN_MS { give back 0 }
+    pilot rise = y + t / 45
+    if cli_fx_hash(x, rise) % 41 != 0 { give back 0 }
+    pilot heat = y + 8 - cli_fx_hash(rise, x) % 9
+    if heat < 2 { give back 0 }
+    give back CLI_FX_FIRE + heat
+}
+
+-- `text` is the styled verdict for a row, "" while there is none.
+task cli_skull_verdict(row: int, t: int, title: word, reason: word, clock: word) -> word {
+    if t < CLI_SKULL_LAUGH - 60 { give back "" }
+    if row == 4 { give back C_BOLD + C_BRED + title + C_RESET }
+    if row == 5 { give back C_RED + cli_box_line(36) + C_RESET }
+    if row == 6 { give back reason }
+    if row == 7 { give back clock }
+    give back ""
+}
+
+task cli_skull_canvas(rows: int, t: int, title: word, reason: word, clock: word) -> word {
+    pilot builder = word_builder::with_capacity(32768)
+    pilot jaw = cli_skull_jaw(t)
+    pilot row = 0
+    cli_skull_place(t)
+    repeat until row >= rows {
+        word_builder::append(builder, "  ")
+        pilot said = cli_skull_verdict(row, t, title, reason, clock)
+        pilot width = CLI_FX_WIDTH
+        if said != "" { width = CLI_SKULL_TEXT_X }
+        pilot x = 0
+        repeat until x >= width {
+            pilot upper = cli_skull_pixel(x, row * 2, t, jaw)
+            pilot lower = cli_skull_pixel(x, row * 2 + 1, t, jaw)
+            pilot letter = cli_skull_cells[row * CLI_FX_WIDTH + x]
+            if upper == 0 and lower == 0 and letter > 0 and t < CLI_SKULL_LAUGH - 60 {
+                pilot ink = CLI_FX_HULL + 4
+                if t > CLI_SKULL_BREAK { ink = CLI_FX_FIRE + 12 + cli_fx_hash(letter, t / 70) % 18 }
+                word_builder::append(builder, C_RESET + cli_fx_ink(ink) + cli_skull_glyphs[letter - 1] + C_RESET)
+            } else {
+                if upper == 0 { upper = cli_skull_ember(x, row * 2, t) }
+                if lower == 0 { lower = cli_skull_ember(x, row * 2 + 1, t) }
+                word_builder::append(builder, cli_fx_cell(upper, lower))
+            }
+            x += 1
+        }
+        word_builder::append(builder, said + "\x1b[K\n")
+        row += 1
+    }
+    give back word_builder::finish(builder)
+}
+
+-- Play the show over the rows given to cli_skull_scatter() and leave the skull
+-- with the verdict on screen, or nothing when `keep` is false.
+task cli_skull_play(title: word, reason: word, clock: word, keep: bool) -> void {
+    cli_fx_palette_ready()
+    if cli_skull_cells.length() == 0 {
+        pilot i = 0
+        repeat until i >= CLI_SKULL_ROWS * CLI_FX_WIDTH {
+            cli_skull_cells.push(0)
+            i += 1
+        }
+    }
+    pilot started = time::monotonic_ns() / 1000000
+    pilot local = 0
+    pilot up = ""
+    repeat until local >= CLI_SKULL_SPAN_MS {
+        io::write(CLI_FX_BEGIN + up + cli_skull_canvas(CLI_SKULL_ROWS, local, title, reason, clock) + CLI_FX_END)
+        up = "\x1b[" + word_from_int(CLI_SKULL_ROWS) + "A\r"
+        time::sleep(CLI_FX_FRAME_MS)
+        local = time::monotonic_ns() / 1000000 - started
+        -- --motion=1000 savours it.
+        if cli_fx_motion == CLI_FX_1000 { local = local * 2 / 3 }
+    }
+    pilot last = ""
+    if keep { last = cli_skull_canvas(CLI_SKULL_ROWS - 1, CLI_SKULL_SPAN_MS, title, reason, clock) }
+    io::write(CLI_FX_BEGIN + up + last + "\x1b[J" + CLI_FX_END)
+}

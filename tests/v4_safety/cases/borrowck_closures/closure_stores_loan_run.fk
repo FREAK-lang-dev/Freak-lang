@@ -1,0 +1,25 @@
+-- The loan a mut closure stored is read and written through after the
+-- closure's last call, and its owner is free after the holder's last use.
+-- bible: 1.8
+-- expect: run
+-- stdout: 50
+-- stdout: 7
+
+shape Ship { hp: int }
+shape Slot { r: lend mut Ship }
+task main() -> int {
+    pilot mut a = Ship { hp: 1 }
+    pilot mut b = Ship { hp: 2 }
+    pilot mut slot = Slot { r: lend mut a }
+    pilot aim = mut |k: int| {
+        slot.r = lend mut b
+        slot.r.hp = slot.r.hp + k
+    }
+    aim(1)
+    aim(2)
+    slot.r.hp = slot.r.hp * 10
+    say b.hp
+    b.hp = 7
+    say b.hp
+    give back 0
+}

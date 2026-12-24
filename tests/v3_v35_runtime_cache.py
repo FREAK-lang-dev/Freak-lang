@@ -239,7 +239,7 @@ class SourceControls(unittest.TestCase):
         self.assertIn('CLI_RUN_CACHE_SCHEMA = "freak-run-cache-v8"', run)
         self.assertIn('"|runtime-context=" + cli_runtime_cache_run_context(', run)
         self.assertIn('if fingerprint != "" and fs::exists(binary) and fs::exists(cache_file)', run)
-        self.assertIn('fs::read(cache_file) == expected_record', run)
+        self.assertIn('cli_run_proof_matches(cache_file, expected_record)', run)
         self.assertIn('launch_fingerprint != fingerprint', run)
 
 
@@ -622,7 +622,9 @@ def native_gate(args: argparse.Namespace, evidence: Evidence) -> None:
     shutil.copytree(payload, owned_payload)
     cache_parent = work / "cache"
     cache_parent.mkdir(mode=0o700)
-    env = dict(os.environ, FREAK_HOME=str(owned_payload), FREAK_CLANG=str(clang), XDG_CACHE_HOME=str(cache_parent), FREAK_RUNTIME_CACHE_TRACE="1")
+    # Release payloads link packaged runtime objects first; this suite is
+    # about the cache behind them.
+    env = dict(os.environ, FREAK_HOME=str(owned_payload), FREAK_CLANG=str(clang), XDG_CACHE_HOME=str(cache_parent), FREAK_RUNTIME_CACHE_TRACE="1", FREAK_RUNTIME_BUNDLE="off")
     env.pop("FREAK_RUNTIME_CACHE", None)
     source_a = work / "a.fk"
     source_b = work / "b.fk"

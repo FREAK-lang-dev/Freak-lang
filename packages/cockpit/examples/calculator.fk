@@ -59,10 +59,10 @@ task main() {
         cockpit_widget_heading(window, layout, theme, display)
         cockpit_widget_separator(window, layout, theme)
         cockpit_row_begin(layout, 48, 6)
-        if cockpit_widget_button(window, layout, theme, "C", 70) { display = "0" pending = 0.0 operation = 0 fresh = true }
-        if cockpit_widget_button(window, layout, theme, "/", 70) and display != "Error" { pending = parse_num(display) operation = 4 fresh = true }
-        if cockpit_widget_button(window, layout, theme, "*", 70) and display != "Error" { pending = parse_num(display) operation = 3 fresh = true }
-        if cockpit_widget_button(window, layout, theme, "-", 70) and display != "Error" { pending = parse_num(display) operation = 2 fresh = true }
+        if cockpit_widget_button(window, layout, theme, "C", 70) { display = "0"; pending = 0.0; operation = 0; fresh = true }
+        if cockpit_widget_button(window, layout, theme, "/", 70) and display != "Error" { pending = display.to_num(); operation = 4; fresh = true }
+        if cockpit_widget_button(window, layout, theme, "*", 70) and display != "Error" { pending = display.to_num(); operation = 3; fresh = true }
+        if cockpit_widget_button(window, layout, theme, "-", 70) and display != "Error" { pending = display.to_num(); operation = 2; fresh = true }
         cockpit_container_end(layout)
 
         pilot digit = 7
@@ -78,7 +78,7 @@ task main() {
                 digit += 1
             }
             if digit == 10 {
-                if cockpit_widget_button(window, layout, theme, "+", 70) and display != "Error" { pending = parse_num(display) operation = 1 fresh = true }
+                if cockpit_widget_button(window, layout, theme, "+", 70) and display != "Error" { pending = display.to_num(); operation = 1; fresh = true }
             } else { cockpit_widget_spacer(layout, 0) }
             cockpit_container_end(layout)
             if digit == 10 { digit = 4 }
@@ -97,7 +97,7 @@ task main() {
             fresh = false
         }
         if cockpit_widget_button(window, layout, theme, "=", 70) and display != "Error" {
-            display = cockpit_calculate(pending, parse_num(display), operation)
+            display = cockpit_calculate(pending, display.to_num(), operation)
             operation = 0
             fresh = true
         }

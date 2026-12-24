@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import functools
 import hashlib
 import json
 import os
@@ -642,9 +643,10 @@ MACRO_IMPLEMENTATION_INTERNAL_MARKERS = [
     "v4_macro_runtime_",
 ]
 
-# The mechanical split leaves a bounded source-facing compatibility surface in
-# freak_mir_build. This is an exact, shrinking allowlist: additions and removals
-# both fail the boundary check until the list is deliberately reviewed.
+# Architecture lane A1: freak_mir_build reads no syntax. The lexer, parser,
+# token kind and expansion families are empty and must stay empty: a new source
+# question belongs in a freak_hir source form. The span and diagnostic names are
+# exact, so additions and removals both fail until the list is reviewed.
 MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES = {
     "span": (
         r"\bv4_span_[A-Za-z0-9_]+\b",
@@ -668,114 +670,68 @@ MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES = {
             }
         ),
     ),
-    "lexer": (
-        r"\bv4_lex_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_lex_token_syntax_value",
-                "v4_lex_is_digit",
-                "v4_lex_is_ident_continue",
-                "v4_lex_is_ident_start",
-                "v4_lex_token_count",
-                "v4_lex_token_span",
-                "v4_lex_token_type",
-                "v4_lex_token_value",
-            }
-        ),
-    ),
-    "parser": (
-        r"\bv4_parse_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_parse_closure_close_pipe",
-                "v4_parse_node_span",
-                "v4_parse_stream_id",
-            }
-        ),
-    ),
-    "token kind": (
-        r"\bv4_tok_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_tok_bool",
-                "v4_tok_char",
-                "v4_tok_float",
-                "v4_tok_ident",
-                "v4_tok_int",
-                "v4_tok_keyword",
-                "v4_tok_lifetime",
-                "v4_tok_string",
-                "v4_tok_trivia",
-            }
-        ),
-    ),
+    "lexer": (r"\bv4_lex_[A-Za-z0-9_]+\b", frozenset()),
+    "parser": (r"\bv4_parse_[A-Za-z0-9_]+\b", frozenset()),
+    "token kind": (r"\bv4_tok_[A-Za-z0-9_]+\b", frozenset()),
+    "expansion": (r"\bv4_expand_[A-Za-z0-9_]+\b", frozenset()),
     "span sentinel": (r"\bV4_NO_SPAN\b", frozenset({"V4_NO_SPAN"})),
 }
 
-# Architecture lane A1: freak_ty is the other crate past HIR that still reads
-# tokens. Same rule as MIR Build: an exact, shrinking allowlist of helper
-# names, checked outside the source identity shim below. Removing a family
-# from TY means deleting its names here in the same change.
+# Architecture lane A1: freak_ty reads no syntax either. Same rule as MIR Build:
+# these families are empty and must stay empty.
 TY_TRANSITIONAL_DIRECT_DEPENDENCIES = {
-    "lexer": (
-        r"\bv4_lex_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_lex_is_digit",
-                "v4_lex_is_ident_continue",
-                "v4_lex_is_ident_start",
-                "v4_lex_token_count",
-                "v4_lex_token_span",
-                "v4_lex_token_syntax_value",
-                "v4_lex_token_type",
-                "v4_lex_token_value",
-            }
-        ),
-    ),
-    "parser": (
-        r"\bv4_parse_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_parse_extern_member_end_token",
-                "v4_parse_extern_member_start_token",
-                "v4_parse_node_span",
-            }
-        ),
-    ),
-    "token kind": (
-        r"\bv4_tok_[A-Za-z0-9_]+\b",
-        frozenset(
-            {
-                "v4_tok_bool",
-                "v4_tok_char",
-                "v4_tok_eof",
-                "v4_tok_float",
-                "v4_tok_ident",
-                "v4_tok_int",
-                "v4_tok_keyword",
-                "v4_tok_lifetime",
-                "v4_tok_string",
-                "v4_tok_trivia",
-            }
-        ),
-    ),
+    "lexer": (r"\bv4_lex_[A-Za-z0-9_]+\b", frozenset()),
+    "parser": (r"\bv4_parse_[A-Za-z0-9_]+\b", frozenset()),
+    "token kind": (r"\bv4_tok_[A-Za-z0-9_]+\b", frozenset()),
+    "expansion": (r"\bv4_expand_[A-Za-z0-9_]+\b", frozenset()),
 }
 
-# Architecture lane A1: TY's identity and revision checks read no syntax. They
-# live behind one reviewed shim; each shim task is the only place its helper
-# appears in freak_ty.
-TY_SOURCE_IDENTITY_SHIM = {
-    "v4_ty_source_ready": frozenset({"v4_parse_ready", "v4_lex_ready"}),
-    "v4_ty_source_tree_in_range": frozenset({"v4_parse_tree_files"}),
-    "v4_ty_source_tree_exists": frozenset({"v4_parse_tree_exists"}),
-    "v4_ty_source_tree_file": frozenset({"v4_parse_file_id"}),
-    "v4_ty_source_tree_revision": frozenset({"v4_parse_tree_revision"}),
-    "v4_ty_source_tree_stream": frozenset({"v4_parse_stream_id"}),
-    "v4_ty_source_stream_in_range": frozenset({"v4_lex_stream_files"}),
-    "v4_ty_source_stream_exists": frozenset({"v4_lex_stream_exists"}),
-    "v4_ty_source_stream_file": frozenset({"v4_lex_stream_file"}),
-    "v4_ty_source_stream_revision": frozenset({"v4_lex_stream_revision"}),
+# Architecture lane A1: the editor asks freak_hir what an offset means. It may
+# name a buffer's stream and its query key, and nothing else from the lexer.
+EDITOR_LEXER_ENTRY_POINTS = frozenset({"v4_lex_query_key", "v4_lex_text_cached"})
+
+# Identity and revision checks read no syntax: they say whether a tree or stream
+# still belongs to a file. TY reaches them through these freak_hir tasks; each
+# wraps only its own expansion or lexer identity helper.
+HIR_SOURCE_IDENTITY_SHIM = {
+    "v4_hir_source_ready": frozenset({"v4_expand_parents_ready"}),
+    "v4_hir_source_tree_in_range": frozenset({"v4_expand_parent_tree_in_range"}),
+    "v4_hir_source_tree_exists": frozenset({"v4_expand_parent_tree_exists"}),
+    "v4_hir_source_tree_file": frozenset({"v4_expand_parent_tree_file"}),
+    "v4_hir_source_tree_revision": frozenset({"v4_expand_parent_tree_revision"}),
+    "v4_hir_source_tree_stream": frozenset({"v4_expand_parent_tree_stream"}),
+    "v4_hir_source_stream_in_range": frozenset({"v4_lex_stream_files"}),
+    "v4_hir_source_stream_exists": frozenset({"v4_lex_stream_exists"}),
+    "v4_hir_source_stream_file": frozenset({"v4_lex_stream_file"}),
+    "v4_hir_source_stream_revision": frozenset({"v4_lex_stream_revision"}),
 }
+
+# freak_hir's source forms answer questions about a region of source on demand.
+# They replace token reads in expression lowering. A reader of a stored HIR fact
+# (a parameter, return, field, case or annotation) must not fall back to them,
+# so the stored-fact guards below reject these prefixes next to v4_lex_.
+HIR_SOURCE_FORM_PREFIXES = (
+    "v4_hir_form_",
+    "v4_hir_ctor_",
+    "v4_hir_expr_",
+    "v4_hir_call_",
+    "v4_hir_place_",
+    "v4_hir_stmt_",
+    "v4_hir_loop_",
+    "v4_hir_arc_",
+    "v4_hir_trust_",
+    "v4_hir_pattern_",
+    "v4_hir_word_interp_",
+    "v4_hir_literal_",
+    "v4_hir_cursor_",
+    "v4_hir_doc_",
+    "v4_hir_task_return_type_end",
+)
+# The literal scans take the text to look for, and the cursor and doc families
+# hand text back to the editor. In a later compiler stage either would be the
+# token mirror A1 removes, so each has a fixed set of crates.
+HIR_PRIVATE_SOURCE_SCAN_PATTERN = r"\bv4_hir_form_scan_[A-Za-z0-9_]*\b"
+HIR_EDITOR_SOURCE_PATTERN = r"\bv4_hir_(?:cursor|doc)_[A-Za-z0-9_]*\b"
 
 # Architecture lane A3: codegen makes no HIR, Resolve, expansion, lexer or
 # parser calls (forbidden outright in CRATE_BOUNDARY_FORBIDDEN). Its remaining
@@ -795,6 +751,52 @@ CODEGEN_TY_NAME_LOOKUPS = frozenset(
     }
 )
 CODEGEN_TY_NAME_LOOKUP_PATTERN = r"\bv4_ty_[A-Za-z0-9_]*(?:_for_name|_lookup_[A-Za-z0-9_]*)\b"
+
+# Architecture lane A4: Meiya's sealed queries for the Runtime MIR stage.
+# freak_mir_transform reads Meiya only through this exact set: run or reuse
+# a check, read its diagnostics and per-body results, validate each local's
+# drop fact, and have Meiya publish the drop plan. Whether a value is moved,
+# needs a drop, its drop mode, whether it needs a flag and where cleanup runs
+# reach the transform sealed inside that plan (v4_mir_runtime_* afterwards),
+# never as live Meiya queries. Loan sets and return-loan origins are not
+# read: Runtime MIR carries no loans. A new entry needs a Runtime MIR
+# consumer and a line in docs/MEIYA.md ("Runtime MIR contract").
+MIR_TRANSFORM_MEIYA_QUERIES = frozenset(
+    {
+        "v4_borrowck_check_mir",
+        "v4_borrowck_diag",
+        "v4_borrowck_diag_count",
+        "v4_borrowck_mention_begin",
+        "v4_borrowck_mention_end",
+        "v4_borrowck_mir_id",
+        "v4_borrowck_path_drop",
+        "v4_borrowck_path_drop_if",
+        "v4_borrowck_publish_drop_plan",
+        "v4_borrowck_result_def_index_find",
+        "v4_borrowck_result_def_index_new",
+        "v4_borrowck_result_is_current",
+        "v4_borrowck_result_status",
+        "v4_borrowck_word_local_drop_kind",
+    }
+)
+MIR_TRANSFORM_MEIYA_QUERY_PATTERN = r"\bv4_borrowck_[A-Za-z0-9_]*\b"
+
+
+def mir_transform_meiya_query_violations(source: str) -> list[str]:
+    """Meiya names the Runtime MIR stage reads, against the sealed query set."""
+    observed = frozenset(re.findall(MIR_TRANSFORM_MEIYA_QUERY_PATTERN, freak_mask_line_comments(source)))
+    violations = [
+        f"boundary violation: freak_mir_transform reads Meiya outside its sealed queries: {name}"
+        for name in sorted(observed - MIR_TRANSFORM_MEIYA_QUERIES)
+    ]
+    # The set is exact, so it shrinks with the transform and stays a true
+    # list of what Runtime MIR asks Meiya.
+    violations.extend(
+        f"boundary missing: freak_mir_transform no longer reads sealed Meiya query {name}; drop it from MIR_TRANSFORM_MEIYA_QUERIES"
+        for name in sorted(MIR_TRANSFORM_MEIYA_QUERIES - observed)
+    )
+    return violations
+
 
 MIR_BORROWCK_COMPATIBILITY_QUERY_TASKS = frozenset(
     {
@@ -1286,6 +1288,24 @@ EXECUTABLE_SMOKES = [
             "ty-index-handle-exhaustion-fallback=true",
             "ty-index-handle-exhaustion-recovered=true",
             "ty-index-missing-and-short-storage=true",
+        ],
+    },
+    {
+        "name": "TY sealed facts",
+        "fixture": "ty_sealed_facts_smoke.fk",
+        "expect_mode": "line",
+        "expect_unique": True,
+        "expect": [
+            "ty-sealed-lower-clean=true",
+            "ty-sealed-unsealed-default=true",
+            "ty-sealed-answers-cover=true",
+            "ty-sealed-cold-same=true",
+            "ty-sealed-warm-same=true",
+            "ty-sealed-table-growth=true",
+            "ty-sealed-append-ends-seal=true",
+            "ty-sealed-new-file-ends-seal=true",
+            "ty-sealed-restore-ends-seal=true",
+            "ty-sealed-missing-file=true",
         ],
     },
     {
@@ -4792,8 +4812,11 @@ EXECUTABLE_SMOKES = [
             "transferred-alias-source-rebind-status=blocked",
             "closure-aggregate-write-parse-diagnostics=0",
             "closure-aggregate-write-ty-diagnostics=0",
-            "closure-aggregate-write-mir-diagnostics=1",
-            "closure-aggregate-write-rejected=true",
+            "closure-aggregate-write-mir-diagnostics=0",
+            "closure-aggregate-write-borrow-diagnostics=1",
+            "closure-aggregate-write-status=blocked",
+            "closure-local-loan-mir-diagnostics=1",
+            "closure-local-loan-rejected=true",
             "closure-leaf-write-mir-diagnostics=0",
             "closure-leaf-write-borrow-diagnostics=0",
             "closure-leaf-write-status=clean",
@@ -5490,12 +5513,12 @@ EXECUTABLE_SMOKES = [
             "contract-region-forwarding-extern-rejected=true",
             "contract-region-forwarding-extern-silently-accepted=false",
             "contract-region-forwarding-ffi-ty-diagnostics=3",
-            "contract-region-forwarding-ffi-mir-diagnostics=5",
+            "contract-region-forwarding-ffi-mir-diagnostics=4",
             "contract-region-forwarding-ffi-borrow-diagnostics=5",
             "contract-region-forwarding-ffi-ty-diag0=Meiya cannot store a lend in field choose of HookTable yet",
             "contract-region-forwarding-ffi-mir-diag0=Meiya cannot store a lend in field choose of HookTable yet",
             "contract-region-forwarding-ffi-borrow-diag0=Meiya cannot store a lend in field choose of HookTable yet",
-            "contract-region-forwarding-ffi-status=clean",
+            "contract-region-forwarding-ffi-status=blocked",
             "contract-region-forwarding-ffi-invocation-diagnostic-count=1",
             "contract-region-forwarding-ffi-invocation-message=Meiya cannot forward borrowed values through an FFI callback yet",
             "contract-region-forwarding-ffi-invocation-source-path=contract-region-forwarding-ffi.fk",
@@ -9249,7 +9272,7 @@ EXECUTABLE_SMOKES = [
         "name": "MIR check route lowering",
         "fixture": "mir_check_route_smoke.fk",
         "expect": [
-            "mir-ok mir=0 bodies=1 blocks=4 locals=4 statements=6 places=7 rvalues=8 diagnostics=0",
+            "mir-ok mir=0 bodies=1 blocks=4 locals=3 statements=6 places=7 rvalues=9 diagnostics=0",
             "check-route-arm-kind=Branch",
             "check-route-arm-lhs=event == Event::Key",
             "check-route-key-code-kind=UsePlace",
@@ -11054,7 +11077,7 @@ EXECUTABLE_SMOKES = [
             "partial-move-help=ship.callsign was moved at statement 0, so statement 1 cannot use ship yet",
             "partial-move-where=7:5",
             "partial-move-render=error at 7:5: Meiya remembers the field you already moved\\nhelp: ship.callsign was moved at statement 0, so statement 1 cannot use ship yet",
-            "partial-move-cycle-message=Meiya remembers the field you already moved",
+            "partial-move-cycle-message=Meiya refuses a move that a loop repeats",
             "partial-move-cross-message=Meiya carries that partial move across the CFG",
             "partial-move-cross-help=ship.callsign was moved in block 0 at statement 0, so block 2 statement 3 cannot use ship yet",
         ],
@@ -11145,7 +11168,7 @@ EXECUTABLE_SMOKES = [
             "drop-loop-declared-local-if-0=x",
             "drop-route-branch-moved-status=clean",
             "drop-route-branch-moved-count=1",
-            "drop-route-branch-moved-0=_when_subject",
+            "drop-route-branch-moved-0=outcome",
             "drop-route-branch-moved-1=",
             "drop-route-branch-moved-2=",
             "drop-loop-moves-inside-diagnostics=1",
@@ -11990,7 +12013,10 @@ EXECUTABLE_SMOKES = [
                         'expect': ['panic-abort debug=',
                                    'panic-abort semantic=12 stages=clean normalized=true policy=true v8=true '
                                    'old-seal=true fresh-module=true']},
-                       {'argv': ['13'], 'expect': ['panic-abort semantic=13 named-fence=true no-module=true']},
+                       {'argv': ['13'],
+                        'expect': ['panic-abort debug=',
+                                   'panic-abort semantic=13 stages=clean normalized=true policy=true v8=true '
+                                   'old-seal=true fresh-module=true']},
                        {'argv': ['14'],
                         'expect': ['panic-abort debug=',
                                    'panic-abort semantic=14 stages=clean normalized=true policy=true v8=true '
@@ -12220,7 +12246,7 @@ EXECUTABLE_SMOKES = [
                        {'argv': ['17'], 'expect': ['panic-loan case=17 named-rejected=true no-module=true']},
                        {'argv': ['18'], 'expect': ['panic-loan case=18 named-rejected=true no-module=true']},
                        {'argv': ['19'], 'expect': ['panic-loan case=19 named-rejected=true no-module=true']},
-                       {'argv': ['20'], 'expect': ['panic-loan case=20 named-rejected=true no-module=true']},
+                       {'argv': ['20'], 'expect': ['panic-loan case=20 clean=true observed=true no-result=true']},
                        {'argv': ['21'], 'expect': ['panic-loan case=21 named-rejected=true no-module=true']},
                        {'argv': ['22'], 'expect': ['panic-loan case=22 named-rejected=true no-module=true']},
                        {'argv': ['23'], 'expect': ['panic-loan case=23 named-rejected=true no-module=true']},
@@ -12456,8 +12482,8 @@ EXECUTABLE_SMOKES = [
                          'expect': ['scalar-sum-semantic 12=passed clean=true nonCopy=true sealed=true']},
                         {'argv': ['13'],
                          'expect': ['scalar-sum-semantic 13=passed clean=true nonCopy=true sealed=true']},
-                        {'argv': ['14'], 'expect': ['scalar-sum-semantic 14=passed named=true no-module=true']},
-                        {'argv': ['15'], 'expect': ['scalar-sum-semantic 15=passed named=true no-module=true']},
+                        {'argv': ['14'], 'expect': ['scalar-sum-semantic 14=passed clean=true nonCopy=true sealed=true']},
+                        {'argv': ['15'], 'expect': ['scalar-sum-semantic 15=passed clean=true nonCopy=true sealed=true']},
                         {'argv': ['16'], 'expect': ['scalar-sum-semantic 16=passed named=true no-module=true']},
                         {'argv': ['17'],
                          'expect': ['scalar-sum-semantic 17=passed clean=true nonCopy=true sealed=true']},
@@ -13524,8 +13550,8 @@ EXECUTABLE_SMOKES = [
                         'expect': ['v35-while-contract case=72 rejected=true diagnostic=while '
                                    'condition must be bool module=false']},
                        {'argv': ['73'],
-                        'expect': ['v35-while-contract case=73 rejected=true diagnostic=unsupported '
-                                   'while condition module=false']},
+                        'expect': ['v35-while-contract case=73 frontend=true positive=1 inverted=0 '
+                                   'restore=true']},
                        {'argv': ['74'],
                         'expect': ['v35-while-contract case=74 heading-rejected=true module=false']},
                        {'argv': ['75'],
@@ -14264,64 +14290,62 @@ def freak_task_chunks(source: str) -> dict[str, str]:
     return chunks
 
 
-def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[str]:
-    """A1 and A3 guards: the freak_ty token allowlist, the TY identity shim and
-    codegen's TY name lookups."""
+def allowlist_drift(crate: str, families: dict, source: str) -> list[str]:
     violations: list[str] = []
-    chunks = freak_task_chunks(ty_source)
-    shim_helpers = frozenset().union(*TY_SOURCE_IDENTITY_SHIM.values())
-    syntax_reference = re.compile(r"\bv4_(?:lex|parse|tok)_[A-Za-z0-9_]*\b")
-    for shim_task, helpers in TY_SOURCE_IDENTITY_SHIM.items():
-        if shim_task not in chunks:
-            violations.append(f"boundary missing: freak_ty source identity shim {shim_task}")
+    for family, (pattern, allowed) in families.items():
+        observed = frozenset(re.findall(pattern, source))
+        if observed == allowed:
             continue
-        # Only the shim's own body is exempt; text after its closing brace
-        # (module-level declarations before the next task) is checked as
-        # ordinary TY code under a separate key.
-        body = freak_task_body(ty_source, shim_task)
-        chunk = chunks[shim_task]
-        if body is None or body not in chunk:
-            violations.append(f"boundary missing: freak_ty source identity shim {shim_task} has no task body")
-            body = ""
-        else:
-            chunks[shim_task] = body
-            residual = chunk.replace(body, "", 1)
-            if syntax_reference.search(residual):
-                chunks[f"{shim_task} (outside its body)"] = residual
+        details: list[str] = []
+        added = sorted(observed - allowed)
+        removed = sorted(allowed - observed)
+        if added:
+            details.append("added=" + ",".join(added))
+        if removed:
+            details.append("removed=" + ",".join(removed))
+        violations.append(f"boundary violation: {crate} transitional {family} allowlist drift: " + " ".join(details))
+    return violations
+
+
+def source_form_violations(hir_source: str, sources: dict[str, str]) -> list[str]:
+    """A1 guards on freak_hir's source readers: the identity tasks wrap only
+    identity helpers, the literal scans stay private, the cursor and doc readers
+    serve the editor alone, and the editor names no token."""
+    violations: list[str] = []
+    syntax_reference = re.compile(r"\bv4_(?:lex|parse|tok|expand)_[A-Za-z0-9_]*\b")
+    masked_hir = freak_mask_line_comments(hir_source)
+    for shim_task, helpers in HIR_SOURCE_IDENTITY_SHIM.items():
+        body = freak_task_body(masked_hir, shim_task)
+        if body is None:
+            violations.append(f"boundary missing: freak_hir source identity task {shim_task}")
+            continue
         observed = frozenset(syntax_reference.findall(body))
         for helper in sorted(helpers - observed):
-            violations.append(
-                f"boundary missing: freak_ty source identity shim {shim_task} no longer wraps {helper}"
-            )
+            violations.append(f"boundary missing: freak_hir source identity task {shim_task} no longer wraps {helper}")
         for extra in sorted(observed - helpers):
             violations.append(
-                f"boundary violation: freak_ty source identity shim {shim_task} reads {extra}; "
-                "a shim wraps only its own identity helpers"
+                f"boundary violation: freak_hir source identity task {shim_task} reads {extra}; "
+                "it wraps only its own identity helpers"
             )
-    outside = "\n".join(text for name, text in chunks.items() if name not in TY_SOURCE_IDENTITY_SHIM)
-    for name, text in chunks.items():
-        if name in TY_SOURCE_IDENTITY_SHIM:
-            continue
-        leaked = sorted(set(_FREAK_IDENT_RE.findall(text)) & shim_helpers)
-        if leaked:
-            violations.append(
-                f"boundary violation: freak_ty.{name or '<top level>'} bypasses the source identity shim: "
-                + ", ".join(leaked)
-            )
-    for family, (pattern, allowed) in TY_TRANSITIONAL_DIRECT_DEPENDENCIES.items():
-        observed = frozenset(re.findall(pattern, outside)) - shim_helpers
-        if observed != allowed:
-            details: list[str] = []
-            added = sorted(observed - allowed)
-            removed = sorted(allowed - observed)
-            if added:
-                details.append("added=" + ",".join(added))
-            if removed:
-                details.append("removed=" + ",".join(removed))
-            violations.append(
-                f"boundary violation: freak_ty transitional {family} allowlist drift: "
-                + " ".join(details)
-            )
+    for crate, source in sources.items():
+        masked = freak_mask_line_comments(source)
+        for scan in sorted(set(re.findall(HIR_PRIVATE_SOURCE_SCAN_PATTERN, masked))):
+            violations.append(f"boundary violation: {crate} searches source by literal text: {scan} is private to freak_hir")
+        if crate == "freak_editor":
+            observed = frozenset(syntax_reference.findall(masked))
+            for extra in sorted(observed - EDITOR_LEXER_ENTRY_POINTS):
+                violations.append(f"boundary violation: freak_editor reads tokens itself: {extra}")
+        else:
+            for reader in sorted(set(re.findall(HIR_EDITOR_SOURCE_PATTERN, masked))):
+                violations.append(f"boundary violation: {crate} uses an editor source reader: {reader}")
+    return violations
+
+
+def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[str]:
+    """A1 and A3 guards: freak_ty reads no syntax and codegen's TY name lookups."""
+    violations = allowlist_drift(
+        "freak_ty", TY_TRANSITIONAL_DIRECT_DEPENDENCIES, freak_mask_line_comments(ty_source)
+    )
     codegen_masked = freak_mask_line_comments(codegen_source)
     observed_lookups = frozenset(re.findall(CODEGEN_TY_NAME_LOOKUP_PATTERN, codegen_masked))
     if observed_lookups != CODEGEN_TY_NAME_LOOKUPS:
@@ -14344,7 +14368,7 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
     if method_arrow_body is None or "v4_ty_infer_arrow_expr_return" not in method_arrow_body:
         violations.append("method arrow shorthand return fallback is not separately pinned")
     for body in (method_return_body or "", method_arrow_body or ""):
-        if "v4_ty_type_text" in body or "v4_ty_return_type_end" in body or "v4_ty_find_top_level_token" in body:
+        if "v4_ty_type_text" in body or "v4_hir_form_type_text" in body or "v4_hir_form_return_arrow" in body or "v4_hir_task_return_type_end" in body:
             violations.append("impl/doctrine method return reader reconstructs a declared type from tokens")
             break
     # A1 task parameters: every public parameter reader answers from HIR (the
@@ -14356,7 +14380,7 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
         arm = body.find("v4_ty_signature_extern_param_member(")
         if arm < 0 or "v4_hir_extern_" not in body:
             violations.append(f"{name} has no HIR extern parameter arm")
-        if "_fallback" in body or "nonordinary" in body or "_token" in body or "v4_lex_" in body:
+        if "_fallback" in body or "nonordinary" in body or "_token" in body or "v4_lex_" in body or any(prefix in body for prefix in HIR_SOURCE_FORM_PREFIXES):
             violations.append(f"{name} reads task parameters from tokens")
     if re.search(r"(?m)^task v4_ty_nonordinary_signature_param_", ty_source):
         violations.append("TY still defines a token fallback for task parameters")
@@ -14365,42 +14389,43 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
         violations.append("extern parameter dispatch does not check the HIR member range")
     for name in ("v4_ty_impl_method_count_uncached", "v4_ty_doctrine_method_count", "v4_ty_doctrine_method_start_token", "v4_ty_item_method_cache_finalize_hir"):
         body = freak_task_body(ty_source, name)
-        if body is None or "v4_ty_skip_item" in body or "v4_lex_token_syntax_value" in body:
+        if body is None or "v4_lex_" in body or any(step in body for step in ("v4_hir_form_next(", "v4_hir_form_first(", "v4_hir_form_item_", "v4_hir_cursor_")):
             violations.append(f"{name} walks method tokens instead of reading HIR method facts")
     return violations
 
 
-# A1 method type arguments: MIR Build reads HIR's method type argument rows
+# A1 method type arguments: calls are read from HIR's method type argument rows
 # instead of pairing angle brackets or spelling the list from tokens.
 MIR_BUILD_METHOD_TYPE_ARG_READERS = (
-    "v4_mir_generic_method_type_arg_open_for_close",
-    "v4_mir_method_type_arg_open",
+    "v4_hir_call_method_type_arg_open_for_close",
+    "v4_hir_call_method_type_arg_open",
     "v4_mir_reject_method_type_args",
 )
 MIR_BUILD_METHOD_TYPE_ARG_TOKEN_READS = (
     "v4_lex_token_syntax_value",
     "v4_lex_token_type",
-    "v4_mir_skip_trivia",
-    "v4_mir_prev_nontrivia",
+    "v4_hir_form_next",
+    "v4_hir_form_first",
+    "v4_hir_form_previous",
     "v4_ty_type_text",
     "v4_mir_raw_pointer_method_type_arg_close",
 )
 
 
-def mir_build_method_type_arg_violations(source: str) -> list[str]:
+def mir_build_method_type_arg_violations(source: str, hir_source: str) -> list[str]:
     violations: list[str] = []
     for name in MIR_BUILD_METHOD_TYPE_ARG_READERS:
-        body = freak_task_body(source, name)
+        body = freak_task_body(hir_source if name.startswith("v4_hir_") else source, name)
         if body is None:
-            violations.append(f"boundary missing: freak_mir_build method type argument reader {name}")
+            violations.append(f"boundary missing: method type argument reader {name}")
             continue
-        if "v4_hir_method_type_arg_" not in body and "v4_mir_method_type_arg_" not in body:
+        if "v4_hir_method_type_arg_" not in body:
             violations.append(f"{name} does not read HIR method type argument facts")
         for forbidden in MIR_BUILD_METHOD_TYPE_ARG_TOKEN_READS:
             if forbidden in body:
                 violations.append(f"{name} reads method type arguments from tokens: {forbidden}")
-    shape = freak_task_body(source, "v4_mir_is_generic_instance_method_call_shape") or ""
-    if "v4_mir_method_type_arg_open(" not in shape or '== "<"' in shape:
+    shape = freak_task_body(hir_source, "v4_hir_call_is_generic_method") or ""
+    if "v4_hir_call_method_type_arg_open(" not in shape or '== "<"' in shape:
         violations.append("generic instance method call shape does not read HIR method type argument facts")
     # Raw-pointer `.cast<T>()` reads where the list closes, what it holds and
     # the token after its `>` from the same rows.
@@ -14412,8 +14437,8 @@ def mir_build_method_type_arg_violations(source: str) -> list[str]:
     for forbidden in ("v4_ty_type_text", "type_open + 1", "type_close + 1", "v4_mir_cast_target_starts_like_type"):
         if forbidden in raw_pointer:
             violations.append(f"raw-pointer cast reads its type argument list from tokens: {forbidden}")
-    hir_source = freak_task_body(source, "v4_mir_type_arg_hir") or ""
-    if "v4_mir_build_hir_id" not in hir_source or "v4_parse_stream_id(v4_hir_tree_id(" not in hir_source:
+    bound_file = freak_task_body(hir_source, "v4_hir_form_type_arg_hir") or ""
+    if "v4_hir_form_hir_id" not in bound_file or "v4_hir_source_stream(hir_id) != stream_id" not in bound_file:
         violations.append("method type argument facts are read without checking the lowered HIR file")
     return violations
 
@@ -14442,10 +14467,21 @@ def check_crate_boundaries() -> None:
     # Authority owns records and validation. Construction and later-stage
     # analysis remain separate even when all crates compile into one source.
     violations.extend(mir_authority_violations(read_text(crate_path("freak_mir"))))
-    violations.extend(mir_build_method_type_arg_violations(read_text(crate_path("freak_mir_build"))))
+    violations.extend(
+        mir_build_method_type_arg_violations(
+            read_text(crate_path("freak_mir_build")), read_text(crate_path("freak_hir"))
+        )
+    )
+    violations.extend(mir_transform_meiya_query_violations(read_text(crate_path("freak_mir_transform"))))
     violations.extend(
         architecture_lane_violations(
             read_text(crate_path("freak_ty")), read_text(crate_path("freak_codegen_llvm"))
+        )
+    )
+    violations.extend(
+        source_form_violations(
+            read_text(crate_path("freak_hir")),
+            {crate: read_text(crate_path(crate)) for crate in ("freak_ty", "freak_mir_build", "freak_editor")},
         )
     )
 
@@ -14559,21 +14595,11 @@ def check_crate_boundaries() -> None:
                 f"boundary missing: freak_borrowck compatibility query {task_name}"
             )
 
-    mir_build_call_surface = "\n".join(mir_build_bodies.values())
-    for family, (pattern, allowed) in MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES.items():
-        observed = frozenset(re.findall(pattern, mir_build_call_surface))
-        if observed != allowed:
-            added = sorted(observed - allowed)
-            removed = sorted(allowed - observed)
-            details: list[str] = []
-            if added:
-                details.append("added=" + ",".join(added))
-            if removed:
-                details.append("removed=" + ",".join(removed))
-            violations.append(
-                f"boundary violation: freak_mir_build transitional {family} allowlist drift: "
-                + " ".join(details)
-            )
+    violations.extend(
+        allowlist_drift(
+            "freak_mir_build", MIR_BUILD_TRANSITIONAL_DIRECT_DEPENDENCIES, "\n".join(mir_build_bodies.values())
+        )
+    )
 
     if violations:
         for violation in violations:
@@ -14818,7 +14844,7 @@ def task_return_explicit_call_closure_violations(ty_source: str) -> list[str]:
         "v4_parse_",
         "v4_expand_",
         "_token",
-        "v4_ty_span_from_tokens",
+        *HIR_SOURCE_FORM_PREFIXES,
     )
     for task_name in sorted(reached):
         body = freak_task_body(ty_source, task_name) or ""
@@ -14963,7 +14989,7 @@ def check_alias_hir_boundary() -> None:
             "v4_expand_",
             "_token",
             "v4_ty_type_text",
-            "v4_ty_span_from_tokens",
+            *HIR_SOURCE_FORM_PREFIXES,
         ):
             if forbidden in body:
                 violations.append(
@@ -15161,7 +15187,7 @@ def check_mir_local_annotation_boundary() -> None:
             "v4_expand_",
             "_token",
             "v4_ty_type_text",
-            "v4_ty_span_from_tokens",
+            *HIR_SOURCE_FORM_PREFIXES,
         ):
             if forbidden in body:
                 violations.append(
@@ -15205,7 +15231,7 @@ def check_mir_local_annotation_boundary() -> None:
         ):
             if required not in lower_body:
                 violations.append(f"local annotation MIR builder lowerer bypasses TY: {required}")
-        for forbidden in ("v4_ty_type_text", "v4_mir_compact_type_text"):
+        for forbidden in ("v4_ty_type_text", "v4_hir_form_compact_text", "v4_hir_form_type_text"):
             if forbidden in lower_body:
                 violations.append(
                     f"local annotation MIR builder lowerer reconstructs type text: uses {forbidden}"
@@ -15225,12 +15251,13 @@ def check_mir_local_annotation_boundary() -> None:
 
     allowed_type_text_tasks = {
         "v4_mir_try_lower_associated_method_call",
-        "v4_mir_shape_ctor_name",
-        "v4_mir_constructor_head_name",
         "v4_mir_try_lower_route_case_expr",
         # size_of<T>() / align_of<T>() / null<T>() / zeroed<T>() read their
         # expression-level type argument like .cast<U>() does.
         "v4_mir_raw_mem_type_arg",
+        # List<T>::new() / with_capacity / filled name the owner in the
+        # expression, like the associated calls above.
+        "v4_mir_try_lower_list_constructor",
     }
     actual_type_text_tasks = freak_tasks_containing(mir_build_source, "v4_ty_type_text(")
     if actual_type_text_tasks != allowed_type_text_tasks:
@@ -15252,7 +15279,7 @@ def check_mir_local_annotation_boundary() -> None:
             print(violation)
         raise SystemExit(1)
 
-    print("semantic MIR local annotations: TY facts, seven-task builder type-text allowlist")
+    print(f"semantic MIR local annotations: TY facts, {len(allowed_type_text_tasks)}-task builder type-text allowlist")
 
 
 def check_task_return_hir_boundary() -> None:
@@ -15328,7 +15355,7 @@ def check_task_return_hir_boundary() -> None:
             "_token",
             "v4_ty_type_text",
             "v4_ty_task_return_from_tokens",
-            "v4_ty_span_from_tokens",
+            *HIR_SOURCE_FORM_PREFIXES,
         ):
             if forbidden in body:
                 violations.append(
@@ -15355,7 +15382,7 @@ def check_task_return_hir_boundary() -> None:
     else:
         if "v4_ty_ordinary_task_explicit_return_span_from_hir" not in span_body or "v4_ty_nonordinary_signature_return_span_fallback" not in span_body:
             violations.append("task return signature span dispatch does not separate HIR and nonordinary fallbacks")
-        if "v4_ty_task_return_span_from_tokens" in span_body or "v4_ty_span_from_tokens" in span_body:
+        if "v4_ty_task_return_span_from_tokens" in span_body or any(prefix in span_body for prefix in HIR_SOURCE_FORM_PREFIXES):
             violations.append("ordinary task return signature span directly reconstructs tokens")
 
     arrow_body = freak_task_body(ty_source, "v4_ty_ordinary_task_arrow_return_fallback")
@@ -15683,7 +15710,7 @@ def route_boundary_violations(hir_source: str, ty_source: str, editor_source: st
     # indices, never rediscover separators from token values or token kinds.
     segment_terminals = {
         "v4_hir_init", "v4_ty_init",
-        "v4_ty_signature_stream_id", "v4_ty_first_token_at_or_after",
+        "v4_ty_signature_stream_id", "v4_hir_first_token_at_or_after",
         "v4_lex_token_span", "v4_lex_token_count", "v4_lex_stream_file",
         "v4_lex_stream_exists",
     }
@@ -15705,7 +15732,7 @@ def route_boundary_violations(hir_source: str, ty_source: str, editor_source: st
                 pending.extend(calls(name) - reached)
             elif name.startswith(("v4_hir_", "v4_ty_")):
                 violations.add(f"route segment task missing: {name}")
-        for required in ("v4_hir_route_case_segment_span", "v4_ty_first_token_at_or_after"):
+        for required in ("v4_hir_route_case_segment_span", "v4_hir_first_token_at_or_after"):
             if required not in reached:
                 violations.add(f"route segment adapter does not consume {required}: {root}")
     return sorted(violations)
@@ -15823,7 +15850,7 @@ def extern_return_boundary_violations(hir_source: str, ty_source: str) -> list[s
     ):
         violations.add("extern arrow recovery must be gated by the stored HIR fallback flag")
     closure(recovery, {
-        "v4_hir_item_stream_id", "v4_ty_first_token_at_or_after", "v4_ty_find_token_value",
+        "v4_hir_item_stream_id", "v4_hir_first_token_at_or_after", "v4_hir_form_arrow_body",
         "v4_ty_infer_arrow_expr_return", "v4_span_start", "v4_span_end",
     })
     for required in ("v4_hir_extern_member_span", "v4_ty_infer_arrow_expr_return"):
@@ -15895,6 +15922,14 @@ def task_param_ordinary_call_closure_violations(ty_source: str) -> list[str]:
             violations.append(
                 f"task parameter ordinary arm does not consume {hir_accessor}: {task_name}"
             )
+        # HIR's readers are not TY tasks, so the closure below never reaches
+        # them: the arm itself must not ask how the parameter was written.
+        for prefix in HIR_SOURCE_FORM_PREFIXES:
+            if prefix in ordinary_arm:
+                violations.append(
+                    f"task parameter ordinary HIR call closure reconstructs syntax: "
+                    f"{task_name} uses {prefix}"
+                )
         reached.update(
             freak_task_call_closure(
                 ty_source,
@@ -15909,7 +15944,7 @@ def task_param_ordinary_call_closure_violations(ty_source: str) -> list[str]:
         "v4_lex_",
         "v4_parse_",
         "v4_expand_",
-        "v4_ty_span_from_tokens",
+        *HIR_SOURCE_FORM_PREFIXES,
         "_token",
     )
     for task_name in sorted(reached):
@@ -16117,7 +16152,7 @@ def check_task_param_hir_boundary() -> None:
         masked_ty_source = freak_mask_line_comments(ty_source)
         mutated_body = param_count_body.replace(
             canonical_count_return,
-            "give back v4_ty_param_count_from_tokens(v4_ty_signature_stream_id(ty_id), 0, 1)",
+            "give back v4_hir_form_param_count(v4_ty_signature_stream_id(ty_id), 0, 1)",
             1,
         )
         if param_count_body not in masked_ty_source:
@@ -16125,7 +16160,7 @@ def check_task_param_hir_boundary() -> None:
         mutated_source = masked_ty_source.replace(param_count_body, mutated_body, 1)
         probe_violations = task_param_ordinary_call_closure_violations(mutated_source)
         if not any(
-            "v4_ty_param_count_from_tokens" in violation
+            "v4_ty_signature_param_count uses v4_hir_form_" in violation
             for violation in probe_violations
         ):
             violations.append("task parameter boundary guard self-test accepted ordinary token fallback")
@@ -17584,6 +17619,7 @@ def compile_runtime_smoke(
     fixture: Path,
     c_source: str,
     extra_cflags: tuple[str, ...] = (),
+    memory_limit_mb: int = 1024,
 ) -> tuple[Path, bool]:
     suffix = ".exe" if sys.platform.startswith("win") else ""
     c_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.fk.c"
@@ -17618,7 +17654,7 @@ def compile_runtime_smoke(
     compiled = run_with_heartbeat(
         compile_cmd,
         label=f"runtime compile: {rel(fixture)}",
-        memory_limit_mb=1024,
+        memory_limit_mb=memory_limit_mb,
     )
     if compiled.returncode != 0:
         print(f"runtime compile failed: {rel(fixture)}")
@@ -18296,33 +18332,45 @@ NATIVE_CLOSURES_BODIES = 23
 NATIVE_CLOSURES_EXPECTED = ("42\n15\n1\n5\n9\n7\n9\n13\n6\ntrue\n12\n22\n40\n11\n12\n"
                             "Takemikazuchi!\nTakemikazuchi!\n13\nTakemikazuchi\n3\ntrue\n11\n12\n3\n30\n1\n42\n")
 # Nested closures, closures capturing closures, word parameters and results.
+NATIVE_CLOSURES_OWNED_EXPECTED = ("w1w2\n1\nxy\n7\n2\n2\n2\n2\nw1\nw9\n2\nw4!\n2\n4\nzero!\nw7abc\n2\nend\nabw1w2\n2\nw2?\n3\nw4\nnewer\n"
+                                  "w4w3\nw5\n5\nw56\n6\ntw0w1w2\n14\nw9w8\n6\n5\n")
 NATIVE_CLOSURES_NESTED_BODIES = 28
 NATIVE_CLOSURES_NESTED_EXPECTED = ("14\n11\n106\n12\n7\n201\n202\n6\n202\n4\n3\nx\nYuuko?\nYuuko?!\nYuuko\n5\n0\n"
                                    "[Takemikazuchi]\n8\n42\ntrue\n101\n")
 # Aggregate lend slots: loans stored where a tuple, shape, route payload or
 # generic instance is declared, and closure writes to their lend-free leaves.
 NATIVE_LEND_SLOTS_EXPECTED = "10\n1\n42\n6\n10\n32\n40\n1\n1\n0\nTakeru\n5\n11\n300\n20\n"
+# Loans stored into existing slots, whole aggregates, routes and array elements,
+# in loops and from mut closures.
+NATIVE_LEND_SLOT_STORES_EXPECTED = "40\n30\n72\n13\n5\n6\n1\nMeiya 2\n8\n1\n2\n50\n1\n12\n"
 NATIVE_LEND_SLOT_SHIP = "shape Ship { hp: int }\n"
 NATIVE_LEND_SLOTS_REJECTED = (
-    # A loan enters an aggregate only where it is declared: storing one into
-    # existing storage could outlive a local whose block ends first.
-    ("tier3_lend_slot_rebind", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
-     "    pilot mut b = Ship { hp: 4 }\n    pilot mut holder = (lend mut a, 0)\n    holder.0 = lend mut b\n"
+    # Stores into existing slots run (lend_slot_stores_native.fk); Meiya
+    # keeps the new owner frozen and ends its loan with its block.
+    ("tier3_lend_slot_rebind_owner_write", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
+     "    pilot mut b = Ship { hp: 4 }\n    pilot mut holder = (lend mut a, 0)\n    holder.0 = lend mut b\n    b.hp = 1\n"
      "    give back holder.0.hp\n}\n",
-     "native writes that store a loan into existing aggregate storage are not yet supported: holder.0"),
+     "Meiya refuses this rewrite while the value is borrowed"),
     ("tier3_lend_slot_scope_escape", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
      "    pilot mut outer = (lend mut a, 0)\n    if true {\n        pilot mut tmp = Ship { hp: 1 }\n"
      "        pilot inner = (lend mut tmp, 0)\n        outer = inner\n    }\n    give back outer.0.hp\n}\n",
      "Meiya ends a loan with the block that owns its source"),
-    # The same store with the owner outside the block is only a native fence.
-    ("tier3_lend_slot_scope_store", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
-     "    pilot mut tmp = Ship { hp: 1 }\n    pilot mut outer = (lend mut a, 0)\n    if true {\n"
-     "        pilot inner = (lend mut tmp, 0)\n        outer = inner\n    }\n    give back outer.0.hp\n}\n",
-     "native writes that store a loan into existing aggregate storage are not yet supported: outer"),
-    ("tier3_lend_slot_route_reassign", NATIVE_LEND_SLOT_SHIP + "route Pick {\n    Got { r: lend mut Ship }\n    Nobody\n}\n"
-     "task main() -> int {\n    pilot mut p = Pick::Nobody\n    pilot mut t = Ship { hp: 1 }\n"
-     "    p = Pick::Got { r: lend mut t }\n    give back 0\n}\n",
-     "native writes that store a loan into existing aggregate storage are not yet supported: p"),
+    ("tier3_lend_slot_route_escape", NATIVE_LEND_SLOT_SHIP + "route Pick {\n    Got { r: lend mut Ship }\n    Nobody\n}\n"
+     "task n(p: Pick) -> int {\n    when p {\n        Pick::Got { r } -> give back r.hp\n        Pick::Nobody -> give back 0\n    }\n}\n"
+     "task main() -> int {\n    pilot mut p = Pick::Nobody\n    if true {\n        pilot mut t = Ship { hp: 1 }\n"
+     "        p = Pick::Got { r: lend mut t }\n    }\n    give back n(p)\n}\n",
+     "Meiya ends a loan with the block that owns its source"),
+    # A write to the owner earlier in a loop's block meets last pass's loan.
+    ("tier3_lend_slot_loop_owner_write", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n    pilot mut b = Ship { hp: 4 }\n"
+     "    pilot mut holder = (lend a, 0)\n    repeat 2 times {\n        b.hp = 7\n        holder.1 = holder.0.hp\n"
+     "        holder.0 = lend b\n    }\n    give back holder.1\n}\n",
+     "b is still on loan from statement"),
+    # A method has no effect summary: a loan stored through its lend mut self
+    # would reach a caller that never sees it.
+    ("tier3_lend_slot_store_through_self", NATIVE_LEND_SLOT_SHIP + "shape Peek { r: lend Ship }\n"
+     "impl Peek {\n    task aim(lend mut self) -> void {\n        pilot t = Ship { hp: 5 }\n        self.r = lend t\n    }\n}\n"
+     "task main() -> int { give back 0 }\n",
+     "native writes that store a loan into storage the task borrows are not yet supported: self"),
     # Word, list and dyn loans keep their own carriers; none is a slot yet.
     ("tier3_lend_slot_word", "task main() -> int {\n    pilot w = \"hi\"\n    pilot holder = (lend w, 7)\n    give back holder.1\n}\n",
      "native aggregate lend slots are not yet supported: (lend word,int).0"),
@@ -18385,10 +18433,6 @@ NATIVE_CLOSURES_GENERIC_REJECTED = (
     ("tier3_closure_generic_mut_through_lend", "task reset<T>(lend x: T, y: T) -> int {\n    pilot put = mut |_| { x = y }\n"
      "    put()\n    give back 0\n}\ntask main() -> int {\n    pilot n = 1\n    say reset(lend n, 2)\n    give back 0\n}\n",
      "a mut closure cannot capture an immutable lend: x"),
-    # An instance whose T is word meets the word fences of nongeneric closures.
-    ("tier3_closure_generic_word_move", "task hold<T>(a: T) -> T {\n    pilot take = move |_| => a\n    give back take()\n}\n"
-     "task main() -> int {\n    say hold(\"w\")\n    give back 0\n}\n",
-     "native closure captures that move words are not yet supported: a"),
     # Closures in impl methods are not lowered, generic owners included.
     ("tier3_closure_generic_impl_method", "shape Box<T> { value: T, count: int }\nimpl Box<T> {\n    task tally(self) -> int {\n"
      "        pilot f = |_| => self.count\n        give back f()\n    }\n}\ntask main() -> int {\n"
@@ -18447,9 +18491,6 @@ NATIVE_LISTS_REJECTED = (
      "Meiya remembers the field you already moved"),
     ("tier3_list_push_type", "task main() -> int {\n    pilot xs: List<int> = [1]\n    xs.push(\"a\")\n    give back 0\n}\n",
      "list push type mismatch"),
-    ("tier3_list_temporary_receiver", "task make() -> List<int> { give back [1] }\n"
-     "task main() -> int { give back make().length() }\n",
-     "list method receiver must be a place"),
     ("tier3_list_untyped_empty", "task main() -> int {\n    pilot xs = []\n    give back 0\n}\n",
      "empty list literal needs type context"),
     # Later rows: list operators, moved list captures. Lists inside other
@@ -18458,9 +18499,6 @@ NATIVE_LISTS_REJECTED = (
     ("tier3_list_equality", "task main() -> int {\n    pilot xs: List<int> = [1]\n    pilot ys: List<int> = [1]\n"
      "    if xs == ys { give back 1 }\n    give back 0\n}\n",
      "native list operators are not yet supported"),
-    ("tier3_list_move_capture", "task main() -> int {\n    pilot xs: List<word> = [\"a\"]\n"
-     "    pilot f = move |k: int| {\n        give back k + xs.length()\n    }\n    give back f(1)\n}\n",
-     "native closure captures that move words are not yet supported: xs"),
     # The list helpers link libc's allocator under its C names.
     ("tier3_list_allocator_symbol", "extern [C] {\n    task free(p: *void) -> void\n}\n"
      "task main() -> int {\n    pilot xs: List<int> = [1]\n    give back 0\n}\n",
@@ -18473,6 +18511,9 @@ NATIVE_LISTS_REJECTED = (
 # Lists inside other types (tier 3 nested lists row): exit 0 and this output.
 NATIVE_NESTED_LISTS_EXPECTED = ("Sumika/Takeru!/Meiya\n5\n5\n2\nKei\n13\nca\n43\n76\n3\nx\ny\nz\nz\nA!\nB!\n4\nkei\n149\n"
                                 "0\n4\n15\n-1\n26\n7\n13\n5\nc\n6\nMitsurugi\n")
+# Repeat fills of words and lists, and lists through task values.
+NATIVE_LISTS_FILL_EXPECTED = ("102\n231\nTakeru Meiya Takeru\nxyxyxy\nkkm1z\nkkm1z\nkkm1z\nab\nw2\npq1\n5\nnn8\n"
+                              "3\nw2\nw3\nw2\nreplaced\n2\n2\n2\nt42\nw2\n2\nw7\nm7\n4\n")
 # Layouts the oracle must see, and the private list helpers the module must
 # define once each: deep copies for for-each items and per-element drops.
 NATIVE_NESTED_LISTS_LAYOUTS = ('%"freak.shape.Squad"', '%"freak.shape.Bag<int>"', '%"freak.shape.Bag<word>"', '%"freak.route.Order"',
@@ -18501,32 +18542,32 @@ NATIVE_NESTED_LISTS_REJECTED = (
      "task main() -> int {\n    pilot b = Bag { items: [1], n: 1 }\n    pilot xs = b.items\n"
      "    give back b.items.length() + xs.length()\n}\n",
      "Meiya remembers the field you already moved"),
-    # Task value surfaces with list parameters keep their own fence.
+    # A task value taking a list runs (lists_fill_native.fk), alone or in
+    # another type, and moves the list in.
+    ("tier3_nested_list_task_value_moved", "task count(xs: List<int>) -> int { give back xs.length() }\n"
+     "task main() -> int {\n    pilot f = count\n    pilot xs: List<int> = [1]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     ("tier3_nested_list_task_value", "task count(xs: List<int>) -> int { give back xs.length() }\n"
-     "task apply(f: task(xs: List<int>) -> int) -> int { give back 0 }\n"
-     "task main() -> int { give back apply(count) }\n",
-     "native task values with list parameters or results are not yet supported: List<int>"),
-    # The owned-temporary fence covers list leaves too: projecting a list
-    # slot out of a temporary would move it (a scalar slot is native, as
-    # is a discarded route literal: NATIVE_DROPS_NOW_NATIVE).
-    ("tier3_nested_list_temporary_projection", "shape Bag { items: List<int>, n: int }\n"
-     "task make() -> Bag { give back Bag { items: [1], n: 2 } }\ntask main() -> int {\n    pilot xs = make().items\n    give back xs.length()\n}\n",
-     "native projections of temporaries that own words are not yet supported: make ( ) . items"),
-    ("tier3_nested_list_move_capture", "shape Bag { items: List<int>, n: int }\n"
-     "task main() -> int {\n    pilot b = Bag { items: [1], n: 2 }\n    pilot f = move |k: int| {\n        give back k + b.n\n    }\n"
-     "    give back f(1)\n}\n",
-     "native closure captures that move words are not yet supported: b"),
+     "task main() -> int {\n    pilot held = (count, 1)\n    pilot f = held.0\n    pilot xs: List<int> = [1]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     ("tier3_nested_list_tuple_equality", "task main() -> int {\n    pilot a: (List<int>, int) = ([1], 1)\n"
      "    pilot b: (List<int>, int) = ([1], 1)\n    if a == b { give back 1 }\n    give back 0\n}\n",
      "native list operators are not yet supported"),
-    ("tier3_nested_list_repeat_fill", "task main() -> int {\n    pilot a: [List<int>; 3] = [[]; 3]\n    give back a[0].length()\n}\n",
+    # Fills of words and lists run (lists_fill_native.fk): the filled value
+    # moves in, and a list of values nothing can clone stays refused.
+    ("tier3_nested_list_repeat_fill", "shape Part { n: int }\ntask main() -> int {\n    pilot a: [List<Part>; 3] = [[Part { n: 1 }]; 3]\n    give back a[0].length()\n}\n",
      "fixed-array repeat value must be Copy or Cloneable"),
+    ("tier3_nested_list_repeat_fill_moved", "task main() -> int {\n    pilot row: List<int> = [1]\n    pilot a: [List<int>; 3] = [row; 3]\n    give back a[0].length() + row.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
+    ("tier3_nested_list_empty_fill", "task mk() -> List<int> { give back [1] }\ntask main() -> int {\n    pilot a: [List<int>; 0] = [mk(); 0]\n    give back 0\n}\n",
+     "native repeat fills of values that own words are not yet supported"),
+    # The slots after the first would need the impl's own clone.
     # A type holding a list of a type in progress is checked once that type
-    # finishes: Holder is not native because Dir has a sum slot.
-    ("tier3_nested_list_recursive_bad_slot", "shape Dir { subs: List<Holder>, bad: maybe<int> }\n"
+    # finishes: Holder is not native because Dir has a map slot.
+    ("tier3_nested_list_recursive_bad_slot", "shape Dir { subs: List<Holder>, bad: Map<int, int> }\n"
      "shape Holder { kids: List<Dir>, n: int }\n"
      "task main() -> int {\n    pilot h = Holder { kids: [], n: 1 }\n    give back h.n\n}\n",
-     "native aggregate maybe/result slots are not yet supported: Dir.bad"),
+     "native maps and sets inside other types are not yet supported: Map<int,int>"),
     # Only a list breaks a cycle: shapes that hold each other by value stay
     # infinite, even when a list leads into the cycle.
     ("tier3_nested_list_mutual_by_value", "shape A { b: B }\nshape B { a: A }\n"
@@ -18564,31 +18605,22 @@ NATIVE_LIST_SUMS_WORD_FIELDS = (("maybe<word>", "1"), ("result<word,int>", "1"),
 # Programs over lists of carriers that native code, the MIR sum proof or
 # Meiya refuses: (stem, source, named reason).
 NATIVE_LIST_SUMS_REJECTED = (
-    ("tier3_list_sums_aggregate_word_payload", "task main() -> int {\n    pilot xs: List<maybe<(int, word)>> = []\n    give back xs.length()\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: (int,word)"),
-    ("tier3_list_sums_nested_payload", "task main() -> int {\n    pilot xs: List<maybe<maybe<int>>> = []\n    give back xs.length()\n}\n",
-     "native nested maybe/result payloads are not yet supported: maybe<maybe<int>>"),
     ("tier3_list_sums_element_equality", "task main() -> int {\n    pilot xs: List<maybe<int>> = [some(1)]\n    pilot m: maybe<int> = some(1)\n"
      "    if xs[0] == m { give back 1 }\n    give back 0\n}\n",
      "native scalar sum equality is not yet supported"),
     ("tier3_list_sums_task_value", "task count(xs: List<maybe<int>>) -> int { give back xs.length() }\n"
-     "task apply(f: task(xs: List<maybe<int>>) -> int) -> int { give back 0 }\n"
-     "task main() -> int { give back apply(count) }\n",
-     "native task values with list parameters or results are not yet supported: List<maybe<int>>"),
+     "task main() -> int {\n    pilot f = count\n    pilot xs: List<maybe<int>> = [some(1)]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     ("tier3_list_sums_map_value", "task main() -> int {\n    pilot m: Map<word, List<maybe<int>>> = {}\n    give back 0\n}\n",
      "native map values of lists, maps or sets are not yet supported: Map<word,List<maybe<int>>>"),
-    # Element glue has no handle retain or release.
-    ("tier3_list_sums_shared_payload", "use std::mem::{Shared, Weak}\n"
-     "task main() -> int {\n    pilot xs: List<maybe<Shared<int>>> = []\n    give back xs.length()\n}\n",
-     "native lists of maybe/result values holding Shared handles or loans are not yet supported: List<maybe<Shared<int>>>"),
+    # A list outlives the statement a loan is good for.
+    ("tier3_list_sums_loan_payload", "shape P { x: int }\n"
+     "task main() -> int {\n    pilot xs: List<maybe<lend mut P>> = []\n    give back xs.length()\n}\n",
+     "native lists of loans are not yet supported: List<maybe<lend mut P>>"),
     # The sum proof sees a carrier pushed in and then used again.
     ("tier3_list_sums_push_moves_item", "task main() -> int {\n    pilot xs: List<maybe<word>> = []\n    pilot m: maybe<word> = some(\"held\")\n"
      "    xs.push(m)\n    check m {\n        got w -> say w\n        nobody -> say \"none\"\n    }\n    give back xs.length()\n}\n",
      "scalar sum use requires a live owner"),
-    # Carrier storage is never lent (no lend sum parameters or locals yet).
-    ("tier3_list_sums_lend_element", "task peek(lend m: maybe<int>) -> int { give back 0 }\n"
-     "task main() -> int {\n    pilot xs: List<maybe<int>> = [some(1)]\n    give back peek(lend xs[0])\n}\n",
-     "borrowed scalar sum storage is not yet supported"),
     # Reading an element moves it out of the list.
     ("tier3_list_sums_element_moved_twice", "task main() -> int {\n    pilot xs: List<result<word, int>> = [ok(\"a\")]\n"
      "    pilot a = xs[0]\n    pilot b = xs[0]\n    give back 0\n}\n",
@@ -18707,23 +18739,9 @@ NATIVE_MAPS_REJECTED = (
      "native maps and sets inside other types are not yet supported: Set<int>"),
     ("tier3_map_list_items", "task main() -> int {\n    pilot xs: List<Map<int, int>> = []\n    give back 0\n}\n",
      "native maps and sets inside other types are not yet supported: Map<int,int>"),
-    ("tier3_map_get_word_shape", "shape P { name: word }\n"
-     "task main() -> int {\n    pilot m: Map<int, P> = {1: P { name: \"a\" }}\n    pilot g = m.get(1)\n    give back 0\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: P"),
     ("tier3_map_equality", "task main() -> int {\n    pilot a: Map<int, int> = {1: 2}\n    pilot b: Map<int, int> = {1: 2}\n"
      "    if a == b { give back 1 }\n    give back 0\n}\n",
      "native map and set operators are not yet supported"),
-    # Lookups, method arguments and entry stores do not wire control flow yet
-    # (literal entries do, like list elements).
-    ("tier3_map_lookup_key_control", "task side() -> bool { give back true }\n"
-     "task main() -> int {\n    pilot m: Map<bool, int> = {true: 1}\n    give back m[false or side()]\n}\n",
-     "control flow inside a map key is not yet supported"),
-    ("tier3_map_set_value_control", "task side() -> bool { give back true }\n"
-     "task main() -> int {\n    pilot mut m: Map<int, bool> = Map::new()\n    m.set(1, false and side())\n    give back m.length()\n}\n",
-     "control flow inside a map value is not yet supported"),
-    ("tier3_map_store_value_control", "task side() -> bool { give back true }\n"
-     "task main() -> int {\n    pilot mut m: Map<int, bool> = Map::new()\n    m[1] = false and side()\n    give back m.length()\n}\n",
-     "control flow inside a map value is not yet supported"),
     ("tier3_map_key_type", "task main() -> int {\n    pilot m: Map<word, int> = {\"a\": 1}\n    m.set(1, 2)\n    give back 0\n}\n",
      "map key type mismatch"),
     ("tier3_map_untyped_new", "task main() -> int {\n    pilot m = Map::new()\n    give back 0\n}\n",
@@ -18772,37 +18790,87 @@ NATIVE_MAPS_REJECTED = (
 # a clone of it. tests/v4_owned_word_codegen.py pins the same output.
 NATIVE_SHARED_EXPECTED = ("Takemikazuchi\n3\ntrue\nfalse\ntrue\nTakemikazuchi\n108\ntrue\nShiranui\n108\n108\nfalse\n216\n"
                           "Shiranui\n108\nfalse\nGekishin\n9\nfalse\n4\nfalse\n1\nShiranui\n108\nShiranui\n108\n7\nKasumi\n5\nShiranui\n108\n")
+# Handles inside shapes, slots, routes, lists, recursive nodes and generic
+# instances: examples/shared_fields_native.fk, exit 0.
+NATIVE_SHARED_FIELDS_EXPECTED = ("90\n35\n80\n3\nnew-1 lead-40\nswap-7\n5\n2\nleft-2\nslot-9\nempty\n"
+                                 "kid0 under root\nkid1 under root\n12\ndeep-13\nwrapped\n")
+# Nested handles and whole payloads through views and guards:
+# examples/shared_views_native.fk, exit 0.
+NATIVE_SHARED_VIEWS_EXPECTED = ("3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nstart!\nline 1\nline 2\n8\n9\n9\n")
+# maybe/result values in a box, read and replaced through views and guards:
+# examples/shared_sums_native.fk, exit 0.
+NATIVE_SHARED_SUMS_EXPECTED = ("3\nnow 9\nempty\n5\nnick!\nnick!?\nnick!\ncd\n7\nbad x\n8\nbad zz\n4\n1\n-1\n")
+# Methods over maybe/result, and lent shapes, lists and word fields beside
+# them (#275): examples/sum_methods_native.fk, exit 0.
+NATIVE_SUM_METHODS_EXPECTED = ("9\n7\n41\nover Yukikaze\nYukikaze#1\nquiet\n11\nno tag for Yukikaze-II\n5\n-1\n3 red\nno hull\n6\n0\n6\n77\n"
+                               "Yukikaze-II>new\n12\n12\n0\n")
+# maybe/result over shapes, routes, lists, generic instances and handles:
+# examples/sum_payloads_native.fk, exit 0.
+NATIVE_SUM_PAYLOADS_EXPECTED = ("s3\nnone\ns7\nn2\nbad -4\n4\nhi!\n2\nef\ns1\n-\ns2\ns4\n0\np1\nbad0\nb2\nfive!\ngone\nseven\n")
+# maybe/result in shape, route, tuple, array, list and carrier slots:
+# examples/sum_slots_native.fk, exit 0.
+NATIVE_SUM_SLOTS_EXPECTED = "2\n3\nZoe\nnone\nw1\nerr\n5\n5\n0\nsilent\nok\ndeep\nf1\nar\n3\n"
+# Shapes that reach themselves through a maybe: a Shared chain and a tree of
+# lists: examples/sum_recursive_native.fk, exit 0.
+NATIVE_SUM_RECURSIVE_EXPECTED = "a!\nb!\nc!\n3\nc!\n1\nleaf\nleaf\nleaf\nleaf\n11\n"
+# `.clone()` on builtin containers and lent maybe/result parameters:
+# examples/clone_values_native.fk, exit 0.
+NATIVE_CLONE_VALUES_EXPECTED = ("hangar\n21\ncaptain\n3\n2\n3\n6\n13\ndock\nok 3\ncdab\nqr\nqr\nbravo\n3\nxyxy\n4\n4\n0\n")
+# Tasks named like C library functions: examples/c_names_native.fk, exit 0.
+NATIVE_C_NAMES_EXPECTED = "<a><bc>\n42\n9\nlocalhost:8080\n9\n"
+# Task types without parameter names: examples/task_values_native.fk, exit 0.
+NATIVE_TASK_VALUES_EXPECTED = "11\n5\n7\n42\n5\n2.25\n"
+# Repeat and list fills through a program's own Cloneable impl:
+# examples/fill_cloneable_native.fk, exit 0.
+NATIVE_FILL_CLONEABLE_EXPECTED = "122\nclone t1\nclone t1\nt1t1't1'\nclone x1\nclone x1\nx1'x1'\n12\nb1+\n5\ncloned\nclone g1\nclone g1\ng1'\n"
+# `when`, `check route` and `only on` over lent and owned places:
+# examples/when_places_native.fk, exit 0.
+NATIVE_WHEN_PLACES_EXPECTED = ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n")
+# One box under Shared<T> and Shared<dyn D> handles, scene graphs, erased
+# views, guards and Weak handles: examples/shared_dyn_native.fk, exit 0.
+NATIVE_SHARED_DYN_EXPECTED = ("ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n")
+# Map entries that own handles, dyn values and shapes holding them:
+# examples/map_handles_native.fk, exit 0.
+NATIVE_MAP_HANDLES_EXPECTED = "6\ntank T5\ntrue\n2\n70\n70\n2\n2\n6\ndropped 8\nP4 scout\n5\n5\ntank T1, scout\n"
+# Dyn values and handles that cross task values and closures:
+# examples/dyn_task_values_native.fk, exit 0.
+NATIVE_DYN_TASK_VALUES_EXPECTED = "1\n3\n5\n5\n5\n6\n1\n3\n6\n6\n6\n4\n400\n6\n8\n1031\n20\n60\n"
+# maybe/result carriers of dyn values: examples/dyn_carriers_native.fk, exit 0.
+NATIVE_DYN_CARRIERS_EXPECTED = ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"
+                                "tank T9\n2\n7\n3\n0\nskipped\n7\n")
+# Loop items, moved elements and nested lists of dyn values:
+# examples/dyn_lists_native.fk, exit 0.
+NATIVE_DYN_LISTS_EXPECTED = ("pilot P3\ndrone 7\npilot P5\ndrone 7\n23\n-7\npilot P3\n4\nalpha 31\ndrone 2\ndrone 1\nbravo 9\npilot P9\n1\n0\n2\n4\n6\npilot P8\ndrone 8\n")
 NATIVE_SHARED_PANIC = "Shared value is already mutably borrowed"
 NATIVE_SHARED_RUNTIME = ("alloc", "retain", "release", "downgrade", "release_weak", "upgrade", "unique",
                          "begin_read", "end_read", "begin_write", "end_write")
 # Rejected Shared programs: (stem, source, named reason).
 NATIVE_SHARED_REJECTED = (
-    # Later rows: handles stored in other types, nested and sum payloads,
-    # generic instances.
-    ("tier3_shared_shape_field", "use std::mem::{Shared, Weak}\nshape P { x: int }\nshape Bag { item: Shared<P> }\n"
-     "task main() -> int {\n    pilot b = Bag { item: Shared<P>::new(P { x: 1 }) }\n    give back 0\n}\n",
-     "native Shared handles inside other types are not yet supported: Shared<P>"),
-    ("tier3_shared_list_elements", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot xs: List<Shared<P>> = [Shared<P>::new(P { x: 1 })]\n    give back 0\n}\n",
-     "native Shared handles inside other types are not yet supported: Shared<P>"),
-    ("tier3_shared_nested", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared<Shared<P>>::new(Shared<P>::new(P { x: 1 }))\n    give back 0\n}\n",
-     "native Shared payloads of Shared handles are not yet supported: Shared<Shared<P>>"),
-    ("tier3_shared_maybe_payload", "use std::mem::{Shared, Weak}\ntask main() -> int {\n    pilot a = Shared<maybe<int>>::new(some(1))\n    give back 0\n}\n",
-     "scalar sum calls require a resolved ordinary static task"),
-    ("tier3_shared_generic_instance", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask hold<T>(v: T) -> int {\n    pilot a = Shared<T>::new(v)\n    give back 0\n}\n"
-     "task main() -> int { give back hold(P { x: 1 }) }\n",
-     "native Shared values inside generic instances are not yet supported: hold<P>"),
-    # A view is a payload loan read through its fields; a guard is never lent.
-    ("tier3_shared_view_whole_read", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask peek(lend p: P) -> int { give back p.x }\n"
-     "task look(lend s: Shared<P>) -> int {\n    pilot v = s.borrow()\n    give back peek(v)\n}\n"
-     "task main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back look(lend a)\n}\n",
-     "native Shared borrow views are read through their fields only: v"),
-    ("tier3_shared_guard_lend", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask peek(lend g: SharedMut<P>) -> int { give back 0 }\n"
-     "task f(lend s: Shared<P>) -> int {\n    check result s.borrow_mut() {\n        ok(g) -> give back peek(lend g)\n"
-     "        err(e) -> give back 1\n    }\n    give back 2\n}\n"
-     "task main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back f(lend a)\n}\n",
-     "native loans of SharedMut guards are not yet supported: lend g"),
+    # Handles live in every other type and cross task values and closures; a
+    # guard never leaves its scope.
+    ("tier3_shared_guard_task_value", "use std::mem::{Shared, SharedMut}\nshape P { x: int }\ntask f(g: SharedMut<P>) -> int { give back g.x }\ntask main() -> int {\n    pilot k = f\n    give back 0\n}\n",
+     "native SharedMut guards inside other types are not supported: SharedMut<P>"),
+    ("tier3_shared_guard_shape_field", "use std::mem::{Shared, SharedMut}\nshape P { x: int }\nshape Hold { g: SharedMut<P> }\n"
+     "task f(lend s: Shared<P>) -> int {\n    check result s.borrow_mut() {\n        ok(g) -> {\n            pilot h = Hold { g: g }\n            give back h.g.x\n        }\n"
+     "        err(e) -> give back 1\n    }\n    give back 2\n}\ntask main() -> int {\n    pilot s = Shared::new(P { x: 1 })\n    give back f(lend s)\n}\n",
+     "native SharedMut guards inside other types are not supported: SharedMut<P>"),
+    ("tier3_shared_map_entry_move", "use std::mem::Shared\nshape P { x: int }\ntask main() -> int {\n    pilot mut m: Map<word, Shared<P>> = {}\n    m[\"a\"] = Shared::new(P { x: 1 })\n    pilot t = m[\"a\"]\n    give back 0\n}\n",
+     "native moves of Shared handles out of map entries are not yet supported; clone the handle: m [ a ]"),
+    ("tier3_shared_infer_void", "use std::mem::Shared\ntask quiet() -> void { say 1 }\ntask main() -> int {\n    pilot s = Shared::new(quiet())\n    give back 0\n}\n",
+     "Shared::new cannot infer its type"),
+    ("tier3_shared_new_mismatch", "use std::mem::Shared\ntask main() -> int {\n    pilot s: Shared<int> = Shared::new(\"four\")\n    give back 0\n}\n",
+     "Shared<int>::new argument 1 wants int, but word arrived"),
+    ("tier3_shared_maybe_dyn_payload", "use std::mem::Shared\ndoctrine Unit { task power(lend self) -> int }\ntask main() -> int {\n    pilot h: maybe<dyn Unit> = nobody\n    pilot a = Shared::new(h)\n    give back 0\n}\n",
+     "native Shared boxes of maybe/result values holding dyn values, guards or loans are not yet supported: Shared<maybe<dyn Unit>>"),
+    # A view and a guard stand for the payload: they lend it, never give it.
+    ("tier3_shared_view_whole_move", "use std::mem::Shared\nshape P { x: int }\nimpl P {\n    task into(self) -> int { give back self.x }\n}\nshape Q { name: word }\nimpl Q {\n    task into(self) -> word { give back self.name }\n}\n"
+     "task main() -> int {\n    pilot a = Shared::new(Q { name: \"q\" })\n    pilot v = a.borrow()\n    say v.into()\n    give back 0\n}\n",
+     "Meiya refuses to move out through a lend holder"),
+    ("tier3_shared_guard_lend_stored", "use std::mem::Shared\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared::new(P { x: 1 })\n    check result a.borrow_mut() {\n        ok(g) -> {\n"
+     "            pilot k = lend g\n            g = P { x: 2 }\n            say k.x\n        }\n        err(e) -> say 0\n    }\n    give back 0\n}\n",
+     "Meiya refuses this rewrite while the value is borrowed"),
     ("tier3_shared_view_temporary", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back a.borrow().x\n}\n",
-     "field access on non-shape type"),
+     "part of a Shared view cannot be read in place"),
     # Meiya and MIR keep the bible 4.4 rules natively too.
     ("tier3_shared_view_escape", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask f(lend s: Shared<P>) -> lend P {\n    give back s.borrow()\n}\ntask main() -> int { give back 0 }\n",
      "Meiya cannot establish the origin of this returned loan"),
@@ -18816,13 +18884,6 @@ NATIVE_SHARED_REJECTED = (
     ("tier3_shared_weak_borrow", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    pilot w = a.downgrade()\n"
      "    pilot v = w.borrow()\n    give back 0\n}\n",
      "Weak must upgrade before borrow"),
-    # A carrier drop releases only its Some or Ok handle.
-    ("tier3_shared_result_err_handle", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask make() -> result<int, Shared<P>> {\n    give back err(Shared<P>::new(P { x: 1 }))\n}\n"
-     "task main() -> int {\n    pilot r = make()\n    give back 0\n}\n",
-     "native result error payloads of Shared handles are not yet supported: result<int,Shared<P>>"),
-    ("tier3_shared_result_owned_error", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask make() -> result<Shared<P>, word> {\n    give back err(\"lost\" + \"!\")\n}\n"
-     "task main() -> int {\n    pilot r = make()\n    give back 0\n}\n",
-     "native results of a Shared handle with an owned error are not yet supported: result<Shared<P>,word>"),
     # Guard and view projections are borrowed storage inside the box.
     ("tier3_shared_guard_field_move", "use std::mem::{Shared, Weak}\nshape P { x: int, name: word }\ntask steal(lend s: Shared<P>) -> word {\n    check result s.borrow_mut() {\n"
      "        ok(g) -> give back g.name\n        err(e) -> give back \"busy\"\n    }\n    give back \"none\"\n}\n"
@@ -18838,7 +18899,7 @@ NATIVE_SHARED_REJECTED = (
      "native Shared borrow views of this payload are not yet supported: lend word"),
     ("tier3_shared_payload_word_budget", "use std::mem::{Shared, Weak}\ntask drop_it(s: Shared<[word; 65536]>) -> int { give back 0 }\n"
      "task main() -> int { give back 0 }\n",
-     "native Shared payloads owning more than 256 words are not yet supported: Shared<[word;65536]>"),
+     "native Shared payloads owning more than 1024 words are not yet supported: Shared<[word;65536]>"),
     # The box helpers link the runtime's counted-box entry points by name.
     ("tier3_shared_runtime_symbol", "use std::mem::{Shared, Weak}\nshape P { x: int }\nextern [C] {\n    task freak_v4_shared_retain(p: *void) -> void\n}\n"
      "task main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back 0\n}\n",
@@ -19054,10 +19115,7 @@ NATIVE_LEND_ABI_REJECTED = (
      "task f(lend p: P) -> void { bump(lend mut p.x) }\n"
      "task main() -> int {\n    pilot p = P { x: 1 }\n    f(lend p)\n    give back p.x\n}\n",
      "Meiya refuses an exclusive lend of an immutable lend parameter"),
-    # MIR does not yet project or read a borrowed call result in place.
-    ("tier3_lend_return_projection", "shape P { x: int }\ntask id(lend p: P) -> lend P { give back lend p }\n"
-     "task main() -> int { pilot p = P { x: 1 }\n give back id(lend p).x }\n",
-     "field access on non-shape type"),
+    # A borrowed call result does not read as the plain value it views.
     ("tier3_lend_scalar_read", "task top(lend a: int) -> lend int { give back lend a }\n"
      "task main() -> int { pilot a = 1\n pilot t = top(lend a)\n pilot v: int = t\n give back v }\n",
      "local declaration type mismatch"),
@@ -19128,10 +19186,6 @@ NATIVE_GENERICS_REJECTED = (
      "@extern_callback parameter type is not FFI-safe"),
     # Closures inside generic instances run; an instance whose T is word
     # still meets the mutable word capture fence.
-    ("tier3_generic_closure", "task bump<T>(x: T, y: T) -> int {\n    pilot mut slot: T = x\n"
-     "    pilot set = mut |v: T| { slot = v }\n    set(y)\n    give back 0\n}\n"
-     "task main() -> int { give back bump(\"a\", \"b\") }\n",
-     "native mutable closure captures of words are not yet supported: slot"),
     # A generic callback with concrete C surfaces is fenced before any
     # trampoline names the template, whether or not an instance exists.
     ("tier3_generic_c_callback_concrete", "use std::ffi::c_int\n@extern_callback(\"C\")\n"
@@ -19146,10 +19200,6 @@ NATIVE_GENERICS_REJECTED = (
     ("tier3_generic_never", "task stop<T>(x: T) -> never { panic(\"stop\") }\n"
      "task main() -> int {\n    if false { stop(1) }\n    give back 0\n}\n",
      "native generic never tasks are not yet supported: stop"),
-    # A global alias named like a shape generic must not hide Box<word>'s word.
-    ("tier3_generic_alias_word_payload", "alias T = int\nshape Box<T> { value: T }\n"
-     "task main() -> int {\n    pilot m: maybe<(Box<word>, int)> = nobody\n    give back 0\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: (Box<word>,int)"),
     # A generic main is a template with no body for the entry to call.
     ("tier3_generic_main", "task main<T>() -> int { give back 0 }\n", "main must not be generic"),
     # Calls pick an impl method by owner and name, so an inherent and a
@@ -19162,13 +19212,6 @@ NATIVE_GENERICS_REJECTED = (
      "task main() -> int {\n    pilot g: Grid<int> = Grid { cell: 1, n: 0 }\n"
      "    pilot h: Grid<int> = Grid { cell: 1, n: 0 }\n    give back g.peek() * 10 + via(h)\n}\n",
      "native body symbol has multiple definitions: @\"Grid<int>::peek\""),
-    # The template is exempt from the scalar-sum proof; its instance is not,
-    # and impl method bodies with scalar sums are not native yet (#275).
-    ("tier3_generic_impl_scalar_sum_instance", "shape Box<T> { value: T, count: int }\n"
-     "impl Box<T> {\n    task tally(lend self) -> int {\n        pilot m: maybe<int> = some(self.count)\n"
-     "        give back m or else 0\n    }\n}\n"
-     "task main() -> int {\n    pilot b: Box<word> = Box { value: \"w\", count: 6 }\n    give back b.tally()\n}\n",
-     "scalar sum body requires an ordinary nongeneric task"),
     # A list literal in an instance lowers against the substituted List<T>:
     # mixed<word> checks its elements as words.
     ("tier3_generic_list_element_drift", "task mixed<T>(x: T) -> List<T> {\n    pilot ys: List<T> = [x, 1]\n    give back ys\n}\n"
@@ -19180,11 +19223,6 @@ NATIVE_GENERICS_REJECTED = (
      "impl Holder<'a> {\n    task get(lend self) -> int { give back self.n }\n}\n"
      "task main() -> int {\n    pilot h = Holder<'static> { n: 5 }\n    give back h.get()\n}\n",
      "native shapes and routes with lifetime parameters are not yet supported: Holder<'static>::get"),
-    # A Shared handle as an instance argument is a handle inside another
-    # type, which the Shared row refuses by name.
-    ("tier3_generic_shared_carrier", "shape Box<T> { value: T }\n"
-     "task main() -> int {\n    pilot b: Box<Shared<int>> = Box { value: Shared<int>::new(4) }\n    give back 0\n}\n",
-     "native Shared handles inside other types are not yet supported: Shared<int>"),
 )
 
 
@@ -19224,6 +19262,9 @@ def check_native_layout_oracle(module: str, triple: str) -> int:
         raise RuntimeError(f"V4 shape module for {triple} has payload routes without payload notes: {', '.join(unnoted)}")
     bodies = dict(types)
     lines = [f"{name} = type {body}" for name, body in types]
+    # The closed carriers have fixed layouts and no note of their own, but a
+    # noted type may hold one (a Shared box of maybe<int>).
+    lines += CLOSED_CARRIER_DEFINITION.findall(module)
     expected = []
 
     def size_align_probes(prefix: str, llvm_type: str) -> list[tuple[str, str]]:
@@ -19294,10 +19335,26 @@ def check_native_layout_oracle(module: str, triple: str) -> int:
     return len(expected) + checked
 
 
+# maybe<int> and result<word, word> have fixed unquoted type names; a probe
+# over any type that holds one needs their definitions too.
+CLOSED_CARRIER_DEFINITION = re.compile(r"^%freak_(?:maybe|result)_\w+ = type \{.*\}$", re.MULTILINE)
 NATIVE_ABI_NOTE = re.compile(r'^; freak\.abi (@"[^"]+"|@\S+) (%\S+) size=(\d+) align=(\d+) type=(.+?)(?: pass=(lend|lend_mut))?$')
 
 
 NATIVE_LEND_SIGNATURE = re.compile(r"^task (\w+)(<[^>]*>)?\((.*)\) ->", re.MULTILINE)
+
+
+@functools.lru_cache(maxsize=1)
+def native_c_library_names() -> frozenset[str]:
+    """The C names codegen gives a FREAK task a private symbol for."""
+    codegen = (V4_ROOT / "crates" / "freak_codegen_llvm" / "src" / "lib.fk").read_text(encoding="utf-8")
+    body = codegen.split("task v4_codegen_llvm_c_library_names() -> word {", 1)[1].split("\n}\n", 1)[0]
+    return frozenset(" ".join(re.findall(r'"([^"]*)"', body)).split())
+
+
+def native_task_symbol(name: str) -> str:
+    """The LLVM symbol of a plain FREAK task."""
+    return "@freak.user." + name if name in native_c_library_names() else "@" + name
 
 
 def native_lend_param_modes(source: str) -> dict[tuple[str, int], str]:
@@ -19340,7 +19397,7 @@ def native_lend_param_modes(source: str) -> dict[tuple[str, int], str]:
             # A dyn loan is its { data, vtable } pair, never a noted pointer.
             if mode and param.rpartition(":")[2].strip().startswith("dyn "):
                 mode = "handle"
-            modes[("@" + match.group(1), index)] = mode
+            modes[(native_task_symbol(match.group(1)), index)] = mode
     return modes
 
 
@@ -19426,7 +19483,8 @@ def check_native_abi_oracle(module: str, triple: str) -> int:
         pending = []
     if not claims:
         return 0
-    types = re.findall(r'^(%"freak\.(?:shape|route|sum|list|map|shared\.box|closure\.env)\.[^"]+" = type \{.*\})$', module, re.MULTILINE)
+    types = CLOSED_CARRIER_DEFINITION.findall(module)
+    types += re.findall(r'^(%"freak\.(?:shape|route|sum|list|map|shared\.box|closure\.env)\.[^"]+" = type \{.*\})$', module, re.MULTILINE)
     probe_lines = list(types)
     for index, (_, _, _, _, llvm_type) in enumerate(claims):
         probe_lines.append(f"define i64 @abi_{index}_size() {{ ret i64 ptrtoint (ptr getelementptr ({llvm_type}, ptr null, i32 1) to i64) }}")
@@ -19449,6 +19507,45 @@ def check_native_abi_oracle(module: str, triple: str) -> int:
             raise RuntimeError(f"freak_target ABI disagrees with Clang on {triple}: {sym} {name} {llvm_type} "
                                f"freak_target=size {size} align {align} clang=size {clang_size} align {clang_align}")
     return len(claims)
+
+
+def check_v4_native_c_names() -> None:
+    """Every C name the runtime objects import on this host is a name codegen
+    keeps away from FREAK tasks (v4_codegen_llvm_c_library_names)."""
+    from build_v4 import native_runtime_objects
+
+    clang = shutil.which("clang")
+    if clang is None:
+        raise RuntimeError("clang is required for the V4 C-name check")
+    nm = debug_lines_tool(clang, "llvm-nm") or shutil.which("nm")
+    if nm is None:
+        raise RuntimeError("llvm-nm or nm is required for the V4 C-name check")
+    kept = native_c_library_names()
+    objects = native_runtime_objects(clang, needs_tls=True, needs_ui=sys.platform == "win32")
+    defined, undefined = set(), set()
+    for path in objects:
+        listed = run_with_heartbeat([nm, str(path)], label=f"V4 runtime symbols {path.name}", timeout_seconds=30, memory_limit_mb=256)
+        if listed.returncode != 0:
+            raise RuntimeError(f"nm could not read {path}:\n{listed.stdout}{listed.stderr}")
+        for line in listed.stdout.splitlines():
+            row = line.split()
+            if len(row) >= 2:
+                (undefined if row[-2] == "U" else defined).add(row[-1])
+    imported = set()
+    for name in undefined - defined:
+        # Win32 imports through a pointer; Mach-O prefixes every C name and
+        # marks variants after a `$` (`_open$NOCANCEL`).
+        name = name.removeprefix("__imp_")
+        if sys.platform == "darwin":
+            name = name.removeprefix("_").split("$", 1)[0]
+        # Names in the implementation's own space (`__stack_chk_fail`).
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+            imported.add(name)
+    missing = sorted(imported - kept)
+    if missing or not {"malloc", "free"} <= imported:
+        raise RuntimeError("the V4 runtime links C names a FREAK task could replace; add them to "
+                           f"v4_codegen_llvm_c_library_names: {' '.join(missing) or 'no imports were read'}")
+    print(f"V4 native C names: kept={len(kept)} runtime-imports={len(imported)}")
 
 
 def check_v4_native_maybe_result() -> None:
@@ -19502,30 +19599,13 @@ def check_v4_native_maybe_result() -> None:
             raise RuntimeError(f"Clang rejected the V4 maybe/result module for {triple}:\n{assembled.stderr}")
         objects += 1
     rejected_cases = (
-        ("tier3_sum_nested", "task main() -> int {\n    pilot a: maybe<maybe<int>> = nobody\n    give back 0\n}\n",
-         "native nested maybe/result payloads are not yet supported: maybe<maybe<int>>"),
-        ("tier3_sum_generic_payload", "shape Box<T> { v: T }\ntask main() -> int {\n    pilot a: maybe<Box<int>> = nobody\n    give back 0\n}\n",
-         "native maybe/result payload is not yet supported: Box<int>"),
-        ("tier3_sum_word_shape_payload", "shape Named { name: word, n: int }\n"
-         "task main() -> int {\n    pilot a: maybe<Named> = nobody\n    give back 0\n}\n",
-         "native maybe/result aggregate payloads that own words are not yet supported: Named"),
-        ("tier3_sum_word_tuple_payload", "task main() -> int {\n    pilot a: maybe<(word, int)> = nobody\n    give back 0\n}\n",
-         "native maybe/result aggregate payloads that own words are not yet supported: (word,int)"),
-        ("tier3_sum_shape_field", "shape Holder { v: maybe<int> }\n"
-         "task main() -> int {\n    pilot h = Holder { v: nobody }\n    give back 0\n}\n",
-         "native aggregate maybe/result slots are not yet supported: Holder.v"),
-        ("tier3_sum_array_element", "task main() -> int {\n    pilot a: [maybe<num>; 2] = [nobody, nobody]\n    give back 0\n}\n",
-         "native aggregate maybe/result slots are not yet supported: [maybe<num>;2][]"),
+        ("tier3_sum_nested_loan", "shape P { x: int }\ntask main() -> int {\n    pilot a: maybe<maybe<lend mut P>> = nobody\n    give back 0\n}\n",
+         "native aggregate slots of maybe/result values holding loans are not yet supported: maybe<maybe<lend mut P>>"),
         ("tier3_sum_equality", "task main() -> int {\n    pilot a: maybe<num> = some(1.0)\n    pilot b: maybe<num> = some(1.0)\n"
          "    if a == b { give back 1 }\n    give back 0\n}\n",
          "native scalar sum equality is not yet supported"),
-        ("tier3_sum_lend_param", "task peek(lend v: maybe<num>) -> int { give back 0 }\ntask main() -> int { give back 0 }\n",
-         "borrowed scalar sum storage is not yet supported"),
         ("tier3_sum_use_after_move", "task main() -> int {\n    pilot a: maybe<num> = some(1.0)\n    pilot b = a\n    pilot c = a\n    give back 0\n}\n",
          "scalar sum use requires a live owner"),
-        ("tier3_sum_method_return", "shape P { x: int }\nimpl P {\n    task get(lend self) -> maybe<int> { give back some(self.x) }\n}\n"
-         "task main() -> int {\n    pilot p = P { x: 1 }\n    check p.get() {\n        got v -> give back v - 1\n        nobody -> give back 1\n    }\n    give back 2\n}\n",
-         "scalar sum calls require a resolved ordinary static task"),
         ("tier3_sum_or_else_control_flow", "task pick() -> maybe<int> { give back nobody }\ntask other() -> maybe<int> { give back some(4) }\n"
          "task run() -> maybe<int> {\n    pilot v = pick() or else (other()?)\n    give back some(v)\n}\ntask main() -> int { give back 0 }\n",
          "or else fallback with control flow is not yet supported"),
@@ -19645,30 +19725,26 @@ NATIVE_DYN_OWNED_UNIT = ("doctrine Unit {\n    task power(lend self) -> int\n   
 # copy, share or erase their payload without a box drop stay fenced by name.
 NATIVE_DYN_OWNED_REJECTED = (
     # A for-each item is a copy of its element, and dyn values have no clone.
-    ("tier3_dyn_owned_loop_item", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot xs: List<dyn Unit> = [make(1)]\n"
-     "    pilot mut n = 0\n    for each x in xs { n = n + x.power() }\n    give back n\n}\n",
-     "native loop items that hold dyn values are not yet supported (dyn values have no clone): dyn Unit"),
-    # Moving an element out of a list would leave a hole; lend it instead.
-    ("tier3_dyn_owned_list_read", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot xs: List<dyn Unit> = [make(1)]\n"
-     "    pilot y = xs[0]\n    give back y.power()\n}\n",
+    # A borrower of an element that holds a dyn value could not see a hole.
+    ("tier3_dyn_owned_list_read", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot xs: List<Holder> = [Holder { u: make(1) }]\n"
+     "    pilot y = xs[0]\n    give back y.u.power()\n}\n",
      "native reads of dyn values out of list elements are not yet supported; lend the element: xs [ 0 ]"),
-    ("tier3_dyn_owned_maybe", NATIVE_DYN_OWNED_UNIT + "task pick(k: int) -> maybe<dyn Unit> {\n    if k > 0 { give back some(make(k)) }\n"
-     "    give back nobody\n}\ntask main() -> int {\n    pilot m = pick(1)\n    give back 0\n}\n",
-     "native maybe/result values that hold dyn values are not yet supported: maybe<dyn Unit>"),
-    ("tier3_dyn_owned_result", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot r: result<dyn Unit, word> = ok(make(1))\n    give back 0\n}\n",
-     "native maybe/result values that hold dyn values are not yet supported: result<dyn Unit,word>"),
-    ("tier3_dyn_owned_map", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot mut m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
-     "    m.set(\"a\", make(1))\n    give back 0\n}\n",
-     "native maps and sets of dyn values are not yet supported: Map<word,dyn Unit>"),
+    # An entry keeps its box: a move would leave a hole another key text could
+    # reach, and get would need a clone. No dyn value is hashable.
+    ("tier3_dyn_owned_map_entry_move", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot mut m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
+     "    m.set(\"a\", make(1))\n    pilot y = m[\"a\"]\n    give back y.power()\n}\n",
+     "native moves of dyn values out of map entries are not yet supported; lend the entry: m [ a ]"),
+    ("tier3_dyn_owned_map_get", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
+     "    check m.get(\"b\") {\n        got u -> say u.power()\n        nobody -> say 0\n    }\n    give back 0\n}\n",
+     "native map gets of dyn values are not supported (dyn values have no clone); lend the entry: Map<word,dyn Unit>"),
+    ("tier3_dyn_owned_set", NATIVE_DYN_OWNED_UNIT + "task f(lend s: Set<dyn Unit>) -> int { give back 0 }\ntask main() -> int { give back 0 }\n",
+     "native sets of dyn values are not yet supported: Set<dyn Unit>"),
     ("tier3_dyn_owned_shared", "use std::mem::{Shared, Weak}\n" + NATIVE_DYN_OWNED_UNIT
      + "task main() -> int {\n    pilot s = Shared<dyn Unit>::new(make(1))\n    give back 0\n}\n",
-     "native Shared handles of dyn values are not yet supported: Shared<dyn Unit>"),
-    ("tier3_dyn_owned_task_value", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot u = make(2)\n    pilot g = consume\n    give back g(u)\n}\n",
-     "native task values and closures with dyn values are not yet supported: task(u:dyn Unit)->int"),
-    # Projecting a dyn slot out of a temporary would move its box out.
-    ("tier3_dyn_owned_temporary_projection", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit, n: int }\n"
-     "task hold() -> Holder { give back Holder { u: make(1), n: 2 }\n}\ntask main() -> int {\n    pilot u = hold().u\n    give back u.power()\n}\n",
-     "native projections of temporaries that own words are not yet supported: hold ( ) . u"),
+     "native Shared::new of an owned dyn value is not yet supported; share the concrete value: Shared < dyn Unit > :: new ( make ( 1 ) )"),
+    # Task values take single boxes, not types that hold them.
+    ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = total\n    pilot us: List<dyn Unit> = [make(1)]\n    pilot n = g(us)\n    give back n + us.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     # Meiya keeps moves of owned dyn values single-owner.
     ("tier3_dyn_owned_use_after_move", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot a = make(2)\n"
      "    pilot n = consume(a)\n    give back n + consume(a)\n}\n",
@@ -19735,8 +19811,27 @@ def check_v4_native_dyn_owned_module(module_text: str, triple: str) -> int:
     return probes
 
 
+# Parts of temporaries, and control flow inside operands.
+NATIVE_TEMPORARIES_EXPECTED = (
+    "1\npq\npq\n2\nx2\n6\nx3\n2\npq!\n<pq>\npqpq\n2\nab\ninner\npq\nc\ntwo!\n2\npq/7\nyes\n3\nab\n"
+    "c\npq/4\nmatched\npq\n"
+)
+NATIVE_TEMPORARIES_ORDER_EXPECTED = (
+    "make 1\n1\nmake 2\nace n2\nmake 3\nh3\nmake 4\nace n4\nmake 5\nace n5\nb6a7\nnoisy x\nnoisy y\n"
+    "x.a8y.\nmake 9\nnoisy z\nmake 10\nn9z.n10\nneg-3\nmake 11\nmake 12\n2\na0b10\na1b11\na2b12\n"
+    "p1t4\nnone\nmake 13\n4\ngh\nmake 14\nn14\n"
+)
+NATIVE_OPERAND_FLOW_EXPECTED = (
+    "at 7\nat 1\nat 0\nyes 1\nyes 0\n5\n10\nat 1\nat 0\np1p0\n7\nat 0\np0!\nnone\nat 7\nat -1\n"
+    "none\nat 4\nat 0\nat 6\nat 7\nat 8\nat 0\nat 0\n5\nabw5cdw3\n14\nw9w19\n0\nshown 1\nat 9\n"
+    "shown 2\nshown 8\n17\nat 4\nat 2\nabck4k4<3>\nnone\n"
+)
+
+
 def check_v4_native_shapes() -> None:
     """Tier 3 shapes: build and run natively; check layouts on all targets."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from build_v4 import host_target
 
     probes = 0
@@ -19760,20 +19855,44 @@ def check_v4_native_shapes() -> None:
         ("maps", "maps_native.fk", NATIVE_MAPS_EXPECTED),
         ("maps_control", "maps_control_native.fk", NATIVE_MAPS_CONTROL_EXPECTED),
         ("shared", "shared_native.fk", NATIVE_SHARED_EXPECTED),
+        ("shared_fields", "shared_fields_native.fk", NATIVE_SHARED_FIELDS_EXPECTED),
+        ("shared_views", "shared_views_native.fk", NATIVE_SHARED_VIEWS_EXPECTED),
+        ("shared_sums", "shared_sums_native.fk", NATIVE_SHARED_SUMS_EXPECTED),
+        ("sum_methods", "sum_methods_native.fk", NATIVE_SUM_METHODS_EXPECTED),
+        ("sum_payloads", "sum_payloads_native.fk", NATIVE_SUM_PAYLOADS_EXPECTED),
+        ("sum_slots", "sum_slots_native.fk", NATIVE_SUM_SLOTS_EXPECTED),
+        ("sum_recursive", "sum_recursive_native.fk", NATIVE_SUM_RECURSIVE_EXPECTED),
+        ("clone_values", "clone_values_native.fk", NATIVE_CLONE_VALUES_EXPECTED),
+        ("c_names", "c_names_native.fk", NATIVE_C_NAMES_EXPECTED),
+        ("task_values", "task_values_native.fk", NATIVE_TASK_VALUES_EXPECTED),
+        ("fill_cloneable", "fill_cloneable_native.fk", NATIVE_FILL_CLONEABLE_EXPECTED),
+        ("when_places", "when_places_native.fk", NATIVE_WHEN_PLACES_EXPECTED),
+        ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
+        ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
+        ("dyn_carriers", "dyn_carriers_native.fk", NATIVE_DYN_CARRIERS_EXPECTED),
+        ("map_handles", "map_handles_native.fk", NATIVE_MAP_HANDLES_EXPECTED),
+        ("dyn_task_values", "dyn_task_values_native.fk", NATIVE_DYN_TASK_VALUES_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),
         ("lists_unused_shape", "lists_unused_shape_native.fk", "7\n"),
+        ("lists_fill", "lists_fill_native.fk", NATIVE_LISTS_FILL_EXPECTED),
         ("list_sums", "lists_sums_native.fk", NATIVE_LIST_SUMS_EXPECTED),
         ("raw_alloc", "raw_alloc_native.fk", NATIVE_RAW_ALLOC_EXPECTED),
         ("layout_consts", "layout_consts_native.fk", NATIVE_LAYOUT_CONSTS_EXPECTED),
         ("lend_slots", "lend_slots_native.fk", NATIVE_LEND_SLOTS_EXPECTED),
+        ("lend_slot_stores", "lend_slot_stores_native.fk", NATIVE_LEND_SLOT_STORES_EXPECTED),
         ("dyn_owned", "dyn_owned_native.fk", NATIVE_DYN_OWNED_EXPECTED),
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
         ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n1\n"),
+        ("word_append", "word_append_native.fk", NATIVE_WORD_APPEND_EXPECTED),
+        ("temporaries", "temporaries_native.fk", NATIVE_TEMPORARIES_EXPECTED),
+        ("temporaries_order", "temporaries_order_native.fk", NATIVE_TEMPORARIES_ORDER_EXPECTED),
+        ("operand_flow", "operand_flow_native.fk", NATIVE_OPERAND_FLOW_EXPECTED),
     )
-    abi_probes = 0
-    for stem, file_name, expected in programs:
+
+    def check_program(stem: str, file_name: str, expected) -> tuple[int, int]:
+        probes = abi_probes = 0
         expected, expected_exit = expected if isinstance(expected, tuple) else (expected, 0)
         source = V4_ROOT / "examples" / file_name
         executable = RUNTIME_BUILD_ROOT / (f"tier3_native_{stem}.exe" if sys.platform == "win32" else f"tier3_native_{stem}.native")
@@ -19833,7 +19952,9 @@ def check_v4_native_shapes() -> None:
                 check_v4_native_lend_slots_module(module_text, triple)
             if stem == "dyn_owned":
                 probes += check_v4_native_dyn_owned_module(module_text, triple)
-            probes += check_native_layout_oracle(module_text, triple)
+            # A program with no aggregate, list or carrier has nothing to lay out.
+            if stem != "task_values":
+                probes += check_native_layout_oracle(module_text, triple)
             abi_probes += check_native_abi_oracle(module_text, triple)
             if stem == "agg_abi":
                 # A note that disagrees with its header, and a header and note
@@ -19909,14 +20030,19 @@ def check_v4_native_shapes() -> None:
                         raise
                 else:
                     raise RuntimeError(f"V4 layout oracle accepted {stem} for {triple} without its payload notes")
+        return probes, abi_probes
+
+    # The first build bootstraps the compiler the others share; after that
+    # every program builds into files named after its own stem.
+    first = check_program(*programs[0])
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        counts = [first, *pool.map(lambda program: check_program(*program), programs[1:])]
+    probes = sum(count for count, _ in counts)
+    abi_probes = sum(count for _, count in counts)
     rejected_cases = (
         # Word fields, partial moves and slot stores are native (drops row,
-        # examples/drops_native.fk), and so is a scalar slot projected out
-        # of a word temporary (NATIVE_DROPS_NOW_NATIVE); projecting a word
-        # slot out of a temporary would move it and stays named.
-        ("tier3_shape_word_temporary_projection", "shape Named { name: word, n: int }\ntask make(t: word, n: int) -> Named { give back Named { name: t, n: n } }\n"
-         "task main() -> int { give back make(\"x\", 1).name.length() }\n",
-         "native projections of temporaries that own words are not yet supported: make ( x , 1 ) . name"),
+        # examples/drops_native.fk), and so is any part of a word temporary
+        # (examples/temporaries_native.fk).
         ("tier3_shape_word_use_after_move", "shape Named { name: word, n: int }\ntask make(t: word, n: int) -> Named { give back Named { name: t, n: n } }\n"
          "task main() -> int {\n    pilot a = make(\"x\", 1)\n    pilot b = a\n    give back a.n\n}\n",
          "Meiya remembers the field you already moved"),
@@ -19956,19 +20082,11 @@ def check_v4_native_shapes() -> None:
         ("tier3_route_duplicate_tag", "route Dup { A = 1, B = 1 }\n"
          "task main() -> int {\n    pilot d = Dup::A\n    give back 0\n}\n",
          "native route discriminants must be distinct: Dup::A and Dup::B are both 1"),
-        ("tier3_method_temporary_lend", "shape P { x: int }\nimpl P {\n    task peek(lend self) -> int { give back self.x }\n}\n"
-         "task main() -> int { give back P { x: 1 }.peek() }\n",
-         "lend receiver must be a place"),
         ("tier3_method_value_to_lend_self", "shape P { x: int }\nimpl P {\n    task peek(lend self) -> int { give back self.x }\n}\n"
          "task main() -> int { pilot p = P { x: 1 }\n give back P::peek(p) }\n",
          "unsupported native conversion: P to lend P"),
         # Operator doctrines (tier 3). Index and IndexMut on a type without
         # built-in elements are calls, never places.
-        ("tier3_operator_temporary_lend", "shape P { x: int }\ndoctrine Copy {\n}\nimpl Copy for P {\n}\n"
-         "doctrine Add { task add(lend self, other: Self) -> Self }\n"
-         "impl Add for P { task add(lend self, other: P) -> P { give back P { x: self.x + other.x } } }\n"
-         "task main() -> int { pilot a = P { x: 1 }\n pilot b = a + a + a\n give back b.x }\n",
-         "lend receiver must be a place"),
         ("tier3_operator_ord_int", "shape P { x: int }\ndoctrine Ord { task compare(self, other: Self) -> int }\n"
          "impl Ord for P { task compare(self, other: P) -> int { give back 0 } }\n"
          "task main() -> int { pilot a = P { x: 1 }\n pilot b = P { x: 2 }\n if a < b { give back 1 }\n give back 0 }\n",
@@ -20058,14 +20176,17 @@ def check_v4_native_shapes() -> None:
           f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)}")
     native_suites = (
         check_v4_native_drops,
+        check_v4_native_word_append,
         check_v4_native_patterns,
         check_v4_native_c_widths,
         check_v4_native_maybe_result,
+        check_v4_native_c_names,
         check_v4_native_c_abi,
         check_v4_native_c_words,
         check_v4_native_closures,
         check_v4_native_closures_nested,
         check_v4_native_closures_generic,
+        check_v4_native_closures_owned,
         check_v4_native_dyn,
         check_v4_native_bitwise,
         check_v4_native_scalar_conversions,
@@ -20073,6 +20194,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_debug_lines,
         check_v4_native_parity_blockers,
         check_v4_native_v35_additions,
+        check_v4_native_v35_methods,
         check_v4_native_eventually,
         check_v4_native_anime_operators,
         check_v4_native_call_prefixes,
@@ -20087,6 +20209,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_std,
         check_v4_native_std_http,
         check_v4_native_std_meiya,
+        check_v4_native_ui,
     )
     with ThreadPoolExecutor(max_workers=pool_workers) as pool:
         futures = [pool.submit(suite) for suite in native_suites]
@@ -20127,6 +20250,9 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # List.pop() (std::json's parse stacks): moves the last element out of
     # ints, words, shapes and nested lists through a lend mut loan.
     ("list_pop", "list_pop_native.fk", "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n109\n22\n", 0, "strict"),
+    # word.to_num() -> maybe<num>: V3.5's strict parse_num grammar, nobody for
+    # other text and for values past the largest num.
+    ("word_to_num", "word_to_num_native.fk", "3.14\n-12\n5\n5\n0.001\n0\n1.52\n" + "nobody\n" * 11 + "2.25\n2\n1\n4.5\n0\n", 0, "strict"),
     # std::json string runs holding NUL keep their bytes (output matches
     # V3.5's C and LLVM routes on the same source).
     ("std_json_nul", "std_json_nul_native.fk", "true\n5\ntrue\n3\n26\n", 0, "bootstrap"),
@@ -20172,9 +20298,6 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
      "root pilot type is not supported yet", "mir", "bootstrap"),
     ("tier3_parity_list_global", 'pilot xs = [1, 2]\nsay xs.length()\n',
      "root pilot type is not supported yet", "mir", "bootstrap"),
-    ("tier3_parity_const_word_slot", 'shape B {\n owner: word\n rank: int\n}\n'
-     'fixed pilot BADGE: B = B { owner: "x", rank: 2 }\ntask main() -> int { give back BADGE.rank }\n',
-     "native projections of temporaries that own words are not yet supported", "codegen", "strict"),
     # A loop over a global array copies it, so a write to it in the body is refused.
     ("tier3_parity_global_array_write_in_loop", 'pilot mut grid: [int; 2] = [1, 2]\nfor each x in grid {\n grid[1] = 9\n say x\n}\n',
      "for each over a global array cannot write it in the loop body", "mir", "bootstrap"),
@@ -20276,7 +20399,8 @@ def check_native_vtable_oracle(module: str, triple: str, doctrines: dict[str, li
     the doctrine's k-th method in declaration order.
     """
     lines = module.splitlines()
-    definitions = [line for line in lines if re.match(r'^%"[^"]+" = type ', line)]
+    definitions = CLOSED_CARRIER_DEFINITION.findall(module)
+    definitions += [line for line in lines if re.match(r'^%"[^"]+" = type ', line)]
     claims = []
     type_ids: dict[str, str] = {}
     for index, line in enumerate(lines):
@@ -20555,8 +20679,8 @@ NATIVE_SCALAR_CONVERSIONS_REJECTED = (
     ("tier4_convert_bool_to_num", "task main() { say false.to_num() }\n", "bool offers no method to_num"),
     ("tier4_convert_float32_to_num", "task main() {\n pilot f: float32 = 1.5\n say f.to_num()\n}\n", "float32 offers no method to_num"),
     ("tier4_convert_big_to_num", "task main() {\n pilot b = 5b\n say b.to_num()\n}\n", "big offers no method to_num"),
-    # Bible 7.2 gives word.to_num() back as maybe<num>; not native yet.
-    ("tier4_convert_word_to_num", 'task main() { say "3.5".to_num() }\n', "word offers no method to_num"),
+    # Bible 7.2: word.to_num() is a maybe<num>, so its nobody case cannot be skipped by printing it.
+    ("tier4_convert_word_to_num", 'task main() { say "3.5".to_num() }\n', "say currently displays word, int, num, or bool; got maybe<num>"),
     ("tier4_convert_arguments", "task main() {\n pilot n = 3\n say n.to_num(2)\n}\n", "int.to_num() takes no arguments but got 1"),
     ("tier4_convert_type_arguments", "task main() {\n pilot n = 3\n say n.to_num<int>()\n}\n", "int.to_num is not a generic method"),
 )
@@ -20608,6 +20732,58 @@ def check_v4_native_v35_additions() -> None:
         raise RuntimeError(f"V4 native V3.5 additions printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
     rejections = check_v4_native_rejections(NATIVE_V35_ADDITIONS_REJECTED, "V3.5 additions")
     print(f"V4 native V3.5 additions: run=exact stderr=exact rejections={rejections}")
+
+
+# Tier 4 row "V3.5 methods V4 lacked": the lines V3.5 prints for the same calls
+# (V3.5 has no generics, routes in lists or Shared, so those lines are V4's).
+NATIVE_V35_METHODS_EXPECTED = (
+    "true\nfalse\n3, 5\n100\n0\n100\n0\n1.5;1.5\ntrue\ntrue true\nfalse\n8\nin\nw2,w2\n0\n4\n"
+    "a|b||c\ntrue\nfalse\na|b||c|ax\none+two+\nagain\n1\nwhole\nx\ny\nz\nabc\nab\n0\n"
+    "Yuuko & Sumika!\n0\n0\n0\npq\n0\ndeeper\ntrue\n-9223372036854775808\n9223372036854775804\n"
+    "9223372036854775805\n15\n-9223372036854775808\n-9223372036854775808\n5\n"
+)
+NATIVE_V35_INPUT_BYTES_EXPECTED = "9\n8\n2\n0\n1\nname? hi Meiya\nagain? 0\n"
+NATIVE_V35_METHODS_REJECTED = (
+    ("tier4_list_join_type", 'task main() {\n pilot xs = ["a"]\n say xs.join(1)\n}\n', "List<word>.join expects word but got int"),
+    ("tier4_list_contains_type", 'task main() {\n pilot xs = [1]\n say xs.contains("a")\n}\n', "List<int>.contains expects int but got word"),
+    ("tier4_list_contains_shape", 'shape Ship {\n name: word\n}\ntask main() {\n pilot xs: List<Ship> = List::new()\n say xs.contains(Ship { name: "a" })\n}\n',
+     "list contains needs elements with built-in equality"),
+    ("tier4_list_clear_count", "task main() {\n pilot xs = [1]\n xs.clear(1)\n}\n", "List<int>.clear expects 0 arguments, got 1"),
+    ("tier4_list_clear_shared_loan", "task main() {\n pilot xs = [1]\n pilot v = lend xs\n v.clear()\n}\n", "list clear needs a lend mut list"),
+    ("tier4_list_clear_fixed", "task main() {\n fixed pilot xs = [1]\n xs.clear()\n}\n", "fixed pilot cannot be modified"),
+    ("tier4_list_clear_in_walk", "task main() {\n pilot xs = [1]\n for each x in xs {\n  xs.clear()\n }\n}\n",
+     "Meiya carries an exclusive lend across another loan boundary"),
+    ("tier4_list_new_uninferred", "task main() {\n pilot xs = List::new()\n}\n", "list constructor needs its element type"),
+    ("tier4_list_new_count", "task main() {\n pilot xs: List<int> = List::new(1)\n}\n", "List::new expects 0 arguments, got 1"),
+    ("tier4_list_filled_shape", 'shape Ship {\n name: word\n}\ntask main() {\n pilot xs = List::filled(Ship { name: "a" }, 2)\n}\n',
+     "list fill value must be Copy or Cloneable"),
+    ("tier4_list_filled_moved", 'task main() {\n pilot s = "a" + "b"\n pilot xs = List::filled(s, 2)\n say s\n}\n',
+     "Meiya remembers the field you already moved"),
+    ("tier4_word_split_type", 'task main() {\n pilot xs = "a".split(3)\n}\n', "word.split expects word but got int"),
+    ("tier4_wrapping_type", 'task main() { say (1).wrapping_add("a") }\n', "int_wrapping_add wants int, got word"),
+    ("tier4_ask_type", "task main() { say ask(1) }\n", "ask wants word, got int"),
+)
+
+
+def check_v4_native_v35_methods() -> None:
+    """Tier 4 V3.5 methods: exact output, ask over a piped line and end of input, named rejections."""
+    programs = (("v35_methods", NATIVE_V35_METHODS_EXPECTED), ("v35_input_bytes", NATIVE_V35_INPUT_BYTES_EXPECTED))
+    for stem, expected in programs:
+        source = V4_ROOT / "examples" / f"{stem}_native.fk"
+        executable = RUNTIME_BUILD_ROOT / (f"tier4_native_{stem}.exe" if sys.platform == "win32" else f"tier4_native_{stem}.native")
+        executable.unlink(missing_ok=True)
+        built = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
+            label=f"V4 build command: native {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if built.returncode != 0 or not executable.exists():
+            raise RuntimeError(f"V4 rejected the native {stem} program:\n{built.stdout}{built.stderr}")
+        ran = subprocess.run([str(executable)], input=b"Meiya\n", capture_output=True, timeout=10)
+        stdout = ran.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        if ran.returncode != 0 or stdout != expected or ran.stderr:
+            raise RuntimeError(f"V4 native {stem} printed the wrong output: exit={ran.returncode} stdout={stdout!r} stderr={ran.stderr!r}")
+    rejections = check_v4_native_rejections(NATIVE_V35_METHODS_REJECTED, "V3.5 methods")
+    print(f"V4 native V3.5 methods: programs={len(programs)} run=exact rejections={rejections}")
 
 
 # Tier 4 row "eventually": examples/eventually_native.fk prints the lines
@@ -21624,7 +21800,7 @@ def check_v4_native_module_names() -> None:
 
 
 NATIVE_PACKAGES_EXPECTED = "area 12\nedge 14\nhelper 2\nbrightest 101\n"
-# (stem, main.fk text, install stars into hangar_modules, reason, main.fk line:col)
+# (stem, main.fk text, install stars into Hangar's store, reason, main.fk line:col)
 NATIVE_PACKAGES_REJECTED = (
     ("tier4_packages_package_private", "use geo_kit::{twice}\n\ntask main() -> int {\n    give back twice(1)\n}\n", True,
      "imported item is package-private|'twice' is launch(package) in package geo_kit", "1:1"),
@@ -21639,7 +21815,7 @@ NATIVE_PACKAGES_REJECTED = (
     ("tier4_packages_inner_module", "use geo_kit::shapes::{area}\n\ntask main() -> int {\n    give back 0\n}\n", True,
      "package imports need a selected list", "1:1"),
     ("tier4_packages_not_installed", "use stars::{brightest}\n\ntask main() -> int {\n    give back brightest(1)\n}\n", False,
-     "dependency package not found|V4 reads path dependencies and hangar_modules/stars installs", "1:1"),
+     "dependency needs Hangar's package graph|stars is a Git or registry dependency", "1:1"),
     ("tier4_packages_private_module", "use geo_kit::{area}\nuse util::{twice}\n\ntask main() -> int {\n    give back twice(1)\n}\n", True,
      "module not found|no file util.fk beside the entry file defines module util", "2:1"),
     ("tier4_packages_local_clash", "use geo_kit::{area, Rect}\n\ntask area() -> int {\n    give back 1\n}\n\ntask main() -> int {\n    give back area()\n}\n", True,
@@ -21661,22 +21837,26 @@ NATIVE_PACKAGES_REJECTED = (
 # g and f.
 # "alias_suffix": the entry depends on a package called shared_3 and on
 # a shared whose own shared dependency needs a suffix past shared_3.
-# "file_import": an installed package's source is not a project
-# module, even when the entry's directory holds hangar_modules/. "manifest_module":
-# nor is it reachable through a [modules] row of the project.
+# "file_import": a package's source is not a project module, even when the
+# entry's directory holds it in hangar_modules/ (Hangar's layout before lock
+# schema 2, which no build resolves packages from). "manifest_module": nor
+# is it reachable through a [modules] row of the project.
 # "enclosing_root": the app at app/ depends on a package rooted one level
 # up; the app's own files stay the app's (most specific root wins).
 # "transitive_file": a dependency's dependency is a package too, so the
 # app's [modules] row cannot reach its source. "transitive_unloaded": the
 # same without importing mid first, so mid's manifest was never loaded.
-# "installed_intermediate": the same through an installed mid
-# (hangar_modules/mid) whose path dependency lies outside hangar_modules.
+# "installed_intermediate": the same through packages of Hangar's store:
+# files under store/<name>/ are installed there with a hangar.lock
+# (native_packages_install), and {store/<name>} is where one landed.
+# "undeclared_entry": a file no manifest row names is not a program of its
+# project (V3.5's rule); "module_entry": a [modules] row names one.
 # "namespace": use geo and use s as names two packages; both and the app
 # have a shape Rect, and geo's private constant shares s's launched one's
 # name.
 NATIVE_PACKAGES_TREES = (
     ("tier4_packages_namespace", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\ngeo = { path = "../geo" }\nshapes = { path = "../shapes" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[dependencies]\ngeo = { path = "../geo" }\nshapes = { path = "../shapes" }\n',
         "app/main.fk": "use geo\nuse shapes as s\nshape Rect {\n    id: int\n}\ntask main() -> int {\n    pilot mine = Rect { id: 1 }\n"
                        "    pilot big: geo::Rect = geo::Rect { w: 3, h: 4 }\n    pilot small = s::Rect { side: s::unit }\n"
                        "    give back mine.id + geo::area(big) + s::twice(small)\n}\n",
@@ -21688,7 +21868,7 @@ NATIVE_PACKAGES_TREES = (
                            "launch task double(r: Rect) -> int {\n    give back r.side * 2\n}\n",
     }, 127),
     ("tier4_packages_diamond", "app/src/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
+        "app/hangar.toml": '[project]\nname = "app" # the app\nentry = "src/main.fk"\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
                            'summary = \"\"\"one \" # not a comment\"\"\"\n[modules] # none\n[dependencies]\nleft = { path = \'../left\' }\nright = { path = "../right" } # right side\n',
         "app/src/main.fk": "use left::{lf}\nuse right::{rf}\ntask main() -> int {\n    give back lf() + rf()\n}\n",
         "left/hangar.toml": '[project]\nname = "left"\n[modules]\nleft_m = "src/left_m.fk"\n[dependencies]\ncommon = { path = "../common" }\n[exports]\nlf = "left_m::lf"\n',
@@ -21699,7 +21879,7 @@ NATIVE_PACKAGES_TREES = (
         "common/src/m.fk": "launch task f() -> int {\n    give back 2\n}\n",
     }, 4),
     ("tier4_packages_alias_clash", "app/src/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\nshared = { path = "../s1" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "src/main.fk"\n[dependencies]\nshared = { path = "../s1" }\n',
         "app/src/main.fk": "use shared::{g}\ntask main() -> int {\n    give back g()\n}\n",
         "s1/hangar.toml": '[project]\nname = "s1"\n[modules]\nm = "src/m.fk"\n[dependencies]\nshared = { path = "../s2" }\n[exports]\ng = "m::g"\n',
         "s1/src/m.fk": "use shared::{g as inner}\nlaunch task g() -> int {\n    give back inner() + f()\n}\ntask f() -> int {\n    give back 10\n}\n",
@@ -21707,7 +21887,7 @@ NATIVE_PACKAGES_TREES = (
         "s2/src/m.fk": "launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 5\n}\n",
     }, 15),
     ("tier4_packages_alias_suffix", "app/src/main.fk", {
-        'app/hangar.toml': '[project]\nname = "app"\n[dependencies]\nshared_3 = { path = "../a" }\nshared = { path = "../b" }\n',
+        'app/hangar.toml': '[project]\nname = "app"\nentry = "src/main.fk"\n[dependencies]\nshared_3 = { path = "../a" }\nshared = { path = "../b" }\n',
         'app/src/main.fk': 'use shared_3::{g}\nuse shared::{g as g2}\ntask main() -> int {\n    give back g() + g2()\n}\n',
         'a/hangar.toml': '[project]\nname = "a"\n[modules]\nm = "src/m.fk"\n[exports]\ng = "m::g"\n',
         'a/src/m.fk': 'launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 1\n}\n',
@@ -21717,33 +21897,43 @@ NATIVE_PACKAGES_TREES = (
         'c/src/m.fk': 'launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 100\n}\n',
     }, 111),
     ("tier4_packages_file_import", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\nstars = "^1.0"\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[dependencies]\nstars = "^1.0"\n',
         "app/main.fk": "use hangar_modules::stars::src::stars::{hidden}\ntask main() -> int {\n    give back hidden()\n}\n",
         "app/hangar_modules/stars/hangar.toml": '[project]\nname = "stars"\n[modules]\nstars = "src/stars.fk"\n',
         "app/hangar_modules/stars/src/stars.fk": "launch(package) task hidden() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar_modules/stars/src/stars.fk belongs to a dependency package"),
     ("tier4_packages_manifest_module", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "hangar_modules/stars/src/stars.fk"\n[dependencies]\nstars = "^1.0"\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "hangar_modules/stars/src/stars.fk"\n[dependencies]\nstars = "^1.0"\n',
         "app/main.fk": "use sneaky::{hidden}\ntask main() -> int {\n    give back hidden()\n}\n",
         "app/hangar_modules/stars/hangar.toml": '[project]\nname = "stars"\n[modules]\nstars = "src/stars.fk"\n',
         "app/hangar_modules/stars/src/stars.fk": "launch(package) task hidden() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar.toml names hangar_modules/stars/src/stars.fk for module sneaky"),
     ("tier4_packages_installed_intermediate", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = "^1.0"\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "{store/deep}/src/d.fk"\n[dependencies]\nmid = "^1.0"\n',
         "app/main.fk": "use sneaky::{d}\ntask main() -> int {\n    give back d()\n}\n",
-        "app/hangar_modules/mid/hangar.toml": '[project]\nname = "mid"\n[dependencies]\ndeep = { path = "../../../deep" }\n',
-        "deep/hangar.toml": '[project]\nname = "deep"\n[modules]\ndm = "src/d.fk"\n[exports]\nd = "dm::d"\n',
-        "deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
-    }, "package source imported as a file|hangar.toml names ../deep/src/d.fk for module sneaky"),
+        "store/mid/hangar.toml": '[project]\nname = "mid"\n[dependencies]\ndeep = { path = "deep" }\n',
+        "store/deep/hangar.toml": '[project]\nname = "deep"\n[modules]\ndm = "src/d.fk"\n[exports]\nd = "dm::d"\n',
+        "store/deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
+    }, "package source imported as a file|hangar.toml names .freak/store/"),
+    ("tier4_packages_undeclared_entry", "app/loose.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\ntool = "tool.fk"\n',
+        "app/main.fk": "task main() -> int {\n    give back 0\n}\n",
+        "app/loose.fk": "task main() -> int {\n    give back 0\n}\n",
+    }, "source is not declared by its project|the hangar.toml of "),
+    ("tier4_packages_module_entry", "app/tool.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\ntool = "tool.fk"\n',
+        "app/main.fk": "task main() -> int {\n    give back 0\n}\n",
+        "app/tool.fk": "task main() -> int {\n    give back 9\n}\n",
+    }, 9),
     ("tier4_packages_enclosing_root", "app/main.fk", {
         "hangar.toml": '[project]\nname = "base"\n[modules]\nbm = "lib/bm.fk"\n[exports]\nb = "bm::b"\n',
         "lib/bm.fk": "launch task b() -> int {\n    give back 40\n}\n",
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nhelper = "helper.fk"\n[dependencies]\nbase = { path = ".." }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nhelper = "helper.fk"\n[dependencies]\nbase = { path = ".." }\n',
         "app/main.fk": "use base::{b}\nuse helper::{h}\ntask main() -> int {\n    give back b() + h()\n}\n",
         "app/helper.fk": "launch task h() -> int {\n    give back 2\n}\n",
     }, 42),
     ("tier4_packages_transitive_file", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
         "app/main.fk": "use mid::{m}\nuse sneaky::{d}\ntask main() -> int {\n    give back m() + d()\n}\n",
         "mid/hangar.toml": '[project]\nname = "mid"\n[modules]\nmm = "src/mm.fk"\n[dependencies]\ndeep = { path = "../deep" }\n[exports]\nm = "mm::m"\n',
         "mid/src/mm.fk": "use deep::{d}\nlaunch task m() -> int {\n    give back d()\n}\n",
@@ -21751,7 +21941,7 @@ NATIVE_PACKAGES_TREES = (
         "deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar.toml names ../deep/src/d.fk for module sneaky"),
     ("tier4_packages_transitive_unloaded", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
         "app/main.fk": "use sneaky::{d}\ntask main() -> int {\n    give back d()\n}\n",
         "mid/hangar.toml": '[project]\nname = "mid"\n[modules]\nmm = "src/mm.fk"\n[dependencies]\ndeep = { path = "../deep" }\n[exports]\nm = "mm::m"\n',
         "mid/src/mm.fk": "use deep::{d}\nlaunch task m() -> int {\n    give back d()\n}\n",
@@ -21761,21 +21951,125 @@ NATIVE_PACKAGES_TREES = (
 )
 
 
+# What build_v4.py refuses about an installed project before it compiles
+# anything: (stem, what happened to app/, V4 package error). Hangar's own
+# locks and stores, and V3.5's words for the same faults, are
+# tests/v4_package_route.py's.
+NATIVE_PACKAGES_UNVERIFIED = (
+    ("tier4_packages_lock_stale", lambda app: native_packages_edit(app / "hangar.toml", '"0.1.0"', '"0.2.0"'),
+     "locked root manifest fingerprint changed; run hangar update explicitly"),
+    ("tier4_packages_lock_local_stale", lambda app: native_packages_edit(app.parent / "geo" / "hangar.toml", '"1.0.0"', '"1.0.1"'),
+     "locked package identity or manifest changed: geo-kit"),
+    ("tier4_packages_lock_legacy", lambda app: native_packages_edit(app / "hangar.lock", "lock.schema = 2", "lock.schema = 1"),
+     "invalid or legacy hangar.lock; explicitly regenerate with hangar update"),
+    ("tier4_packages_lock_unprepared", lambda app: shutil.rmtree(app / ".freak" / "graphs"),
+     "hangar.lock was not prepared in this checkout; run hangar install or hangar update"),
+    ("tier4_packages_store_missing", lambda app: shutil.rmtree(app / ".freak" / "store"),
+     "offline cache miss for stars 1.2.0; run hangar install or hangar update"),
+    ("tier4_packages_store_altered",
+     lambda app: native_packages_edit(next((app / ".freak" / "store").glob("*/src/stars.fk")), "n * 50", "n * 51"),
+     "immutable source input digest changed: src/stars.fk of stars"),
+)
+# V3.5's canonical input tree (src/cli/package_inputs.fk), spelled out here
+# so that the check does not take package_graph.py's word for it.
+NATIVE_PACKAGES_TREE_HEADER = b"FREAK-source-input-tree-v2\n"
+# Lock origins are absolute. These name no directory of this machine, so a
+# build that finds geo/ has followed its place relative to the project.
+NATIVE_PACKAGES_LOCK_ROOT = "/locked/elsewhere"
+
+
+def native_packages_edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise RuntimeError(f"{path} does not hold {old!r} once")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def native_packages_install(root: Path, packages: dict[str, Path]) -> None:
+    """Leave root/app as Hangar's lock schema 2 does: each package in
+    app/.freak/store/<tree sha256>/, hangar.lock with the graph from app's
+    manifest on, and the prepared snapshot in app/.freak/graphs/."""
+    import tomllib
+    app = root / "app"
+    trees: dict[str, str] = {}
+
+    def inputs(directory: Path) -> list[tuple[str, bytes]]:
+        manifest = tomllib.loads((directory / "hangar.toml").read_text(encoding="utf-8"))
+        names = ["hangar.toml", *manifest.get("modules", {}).values()]
+        return [(name, (directory / name).read_bytes()) for name in names]
+
+    for name, directory in packages.items():
+        files = inputs(directory)
+        stream = NATIVE_PACKAGES_TREE_HEADER + len(files).to_bytes(8, "big")
+        for path, data in files:
+            stream += len(path).to_bytes(8, "big") + path.encode() + (1).to_bytes(8, "big") + bytes(8)
+            stream += len(data).to_bytes(8, "big") + data
+        trees[name] = hashlib.sha256(stream).hexdigest()
+        for path, data in files:
+            target = app / ".freak" / "store" / trees[name] / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    text = (app / "hangar.toml").read_text(encoding="utf-8")
+    for name, tree in trees.items():
+        text = text.replace("{store/" + name + "}", ".freak/store/" + tree)
+    (app / "hangar.toml").write_text(text, encoding="utf-8")
+
+    directories = [app]
+    rows: dict[str, list[dict[str, object]]] = {"node": [], "file": [], "edge": [], "fact": []}
+    for index, directory in enumerate(directories):  # grows as dependencies are found
+        manifest_bytes = (directory / "hangar.toml").read_bytes()
+        manifest = tomllib.loads(manifest_bytes.decode("utf-8"))
+        project = manifest["project"]
+        stored = next((name for name, source in packages.items() if source == directory), "")
+        rows["node"].append({
+            "name": project["name"], "version": project.get("version", "1.0.0"),
+            "origin": "https://fixture.invalid/" + stored if stored else
+                      NATIVE_PACKAGES_LOCK_ROOT + "/" + directory.relative_to(root).as_posix(),
+            "kind": "git" if stored else "local",
+            "tree_sha256": trees[stored] if stored else "0" * 64,
+            "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(), "manifest_file": "hangar.toml",
+        })
+        if stored:
+            rows["file"] += [{"node": index, "path": path, "sha256": hashlib.sha256(data).hexdigest(), "length": len(data)}
+                             for path, data in inputs(directory)]
+        for section, key in (("project", "entry"), ("modules", None), ("exports", None)):
+            for name, value in manifest.get(section, {}).items():
+                if key in (None, name):
+                    rows["fact"].append({"node": index, "key": f"{section}.{name}", "value": value})
+        for name, value in manifest.get("dependencies", {}).items():
+            target = packages.get(name) or (directory / value["path"]).resolve()
+            if target not in directories:
+                directories.append(target)
+            rows["edge"].append({"parent": index, "target": directories.index(target), "alias": name.replace("-", "_")})
+    lines = ["lock.schema = 2", 'lock.profile = "source-only-v2"']
+    lines += [f"lock.{kind}_count = {len(records)}" for kind, records in rows.items()]
+    for kind, records in rows.items():
+        for index, record in enumerate(records):
+            lines += [f"{kind}.{index}.{field} = {json.dumps(value)}" for field, value in record.items()]
+    lock = ("\n".join(lines) + "\n").encode()
+    (app / "hangar.lock").write_bytes(lock)
+    snapshot = app / ".freak" / "graphs" / (hashlib.sha256(lock).hexdigest() + ".lock")
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_bytes(lock)
+
+
 def native_packages_project(stem: str, install: bool) -> Path:
-    """A fresh copy of examples/packages_native; stars installed the way
-    V3.5's hangar install lays packages out (hangar_modules/<name>)."""
+    """A fresh copy of examples/packages_native, with stars in Hangar's store
+    or not installed at all."""
     root = RUNTIME_BUILD_ROOT / stem
     shutil.rmtree(root, ignore_errors=True)
     shutil.copytree(V4_ROOT / "examples" / "packages_native", root)
     if install:
-        shutil.copytree(root / "stars", root / "app" / "hangar_modules" / "stars")
+        native_packages_install(root, {"stars": root / "stars"})
+        shutil.rmtree(root / "stars")
     return root
 
 
 def check_v4_native_packages() -> None:
     """Hangar package loading: the entry's hangar.toml names project modules and
-    dependencies (path, or installed under hangar_modules/), dependents select
-    exported items, and launch(package) stops at its package."""
+    dependencies (path, or Hangar's store through a verified hangar.lock),
+    dependents select exported items, launch(package) stops at its package,
+    and a project builds only a source its manifest declares."""
     root = native_packages_project("tier4_native_packages", True)
     source = root / "app" / "src" / "main.fk"
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_packages.exe" if sys.platform == "win32" else "tier4_native_packages.native")
@@ -21787,10 +22081,11 @@ def check_v4_native_packages() -> None:
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the native packages program:\n{built.stdout}{built.stderr}")
     rows = re.findall(r"^v4-module id=\d+ origin=(\S+) start=\d+ end=\d+ path=([^\r\n]*)\r?$", built.stdout, re.MULTILINE)
-    files = sorted((origin, Path(path).as_posix().split("/tier4_native_packages/")[-1]) for origin, path in rows)
+    files = sorted((origin, re.sub(r"/store/[0-9a-f]{64}/", "/store/TREE/", Path(path).as_posix().split("/tier4_native_packages/")[-1]))
+                   for origin, path in rows)
     # Package roots are normalized: geo is reached as app/../geo.
     expected_files = sorted([("entry", "app/src/main.fk"), ("package", "geo/src/shapes.fk"),
-                             ("package", "app/hangar_modules/stars/src/stars.fk"), ("user", "app/src/report.fk"),
+                             ("package", "app/.freak/store/TREE/src/stars.fk"), ("user", "app/src/report.fk"),
                              ("package", "geo/src/util.fk")])
     if files != expected_files:
         raise RuntimeError(f"V4 package build joined the wrong modules: {files}")
@@ -21811,12 +22106,25 @@ def check_v4_native_packages() -> None:
         pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
         if pointer is None or not pointer.group(1).endswith(f"main.fk:{where}"):
             raise RuntimeError(f"V4 package case {stem} does not point at main.fk:{where}:\n{text}")
+    for stem, change, reason in NATIVE_PACKAGES_UNVERIFIED:
+        case_root = native_packages_project(stem, True)
+        change(case_root / "app")
+        output = case_root / "main.ll"
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(case_root / "app" / "src" / "main.fk"), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        text = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or output.exists() or "V4 package error: " + reason not in text:
+            raise RuntimeError(f"V4 package case {stem} was not rejected with: {reason}\n{text}")
     for stem, entry, files, expected_exit in NATIVE_PACKAGES_TREES:
         tree = RUNTIME_BUILD_ROOT / stem
         shutil.rmtree(tree, ignore_errors=True)
         for relative, text in files.items():
             (tree / relative).parent.mkdir(parents=True, exist_ok=True)
             (tree / relative).write_text(text, encoding="utf-8")
+        if (tree / "store").is_dir():
+            native_packages_install(tree, {path.name: path for path in sorted((tree / "store").iterdir())})
         tree_exe = tree / ("main.exe" if sys.platform == "win32" else "main.native")
         tree_built = run_with_heartbeat(
             [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(tree / entry), "-o", str(tree_exe)],
@@ -21833,7 +22141,7 @@ def check_v4_native_packages() -> None:
         if tree_ran.returncode != expected_exit:
             raise RuntimeError(f"V4 package tree {stem} exited {tree_ran.returncode}, expected {expected_exit}")
     print(f"V4 native packages: modules={len(rows)} run=exact trees={len(NATIVE_PACKAGES_TREES)} "
-          f"rejections={len(NATIVE_PACKAGES_REJECTED)}")
+          f"rejections={len(NATIVE_PACKAGES_REJECTED)} unverified={len(NATIVE_PACKAGES_UNVERIFIED)}")
 
 
 # Per-module incremental objects (tier 4 "Per-module incremental
@@ -21842,47 +22150,74 @@ def check_v4_native_packages() -> None:
 # (file, old text, new text), extra build flags, whether to build with a
 # copy of the compiler whose bytes differ (a new compiler identity), the
 # exact stdout, and the (state, reason) every module object must report, in
-# module graph order: main, a, c, b, std/math. Literal expectations, never
-# read back from the tool under test.
+# module graph order: main, a, c, b, std/math. The number after the name is
+# how many modules the compiler skips (no MIR, borrow check or codegen); the
+# interface and same-global steps are planned, found not to fit and compiled
+# whole.
+# Literal expectations, never read back from the tool under test.
 NATIVE_INCREMENTAL_MODULES = ("main.fk", "a.fk", "c.fk", "b.fk", "math.fk")
 NATIVE_INCREMENTAL_C_TWIN = "\nlaunch task b_strength(n: int) -> int {\n    give back n\n}\n"
 NATIVE_INCREMENTAL_STEPS = (
-    ("cold", None, (), False, "alpha power 42\nc 12\n",
+    ("cold", 0, None, (), False, "alpha power 42\nc 12\n",
      (("compiled", "new"),) * 5),
-    ("unchanged", None, (), False, "alpha power 42\nc 12\n",
+    ("unchanged", 5, None, (), False, "alpha power 42\nc 12\n",
      (("reused", "unchanged"),) * 5),
     # b changes: b, a (imports b) and main (reaches b through a) compile;
     # c and std::math are reused.
-    ("edit-b", ("b.fk", "give back 40", "give back 50"), (), False, "alpha power 52\nc 12\n",
+    ("edit-b", 2, ("b.fk", "give back 40", "give back 50"), (), False, "alpha power 52\nc 12\n",
      (("compiled", "dependency"), ("compiled", "dependency"), ("reused", "unchanged"),
       ("compiled", "text"), ("reused", "unchanged"))),
     # c changes: only c and main compile.
-    ("edit-c", ("c.fk", "+ 0", "+ 1"), (), False, "alpha power 52\nc 13\n",
+    ("edit-c", 3, ("c.fk", "+ 0", "+ 1"), (), False, "alpha power 52\nc 13\n",
      (("compiled", "dependency"), ("reused", "unchanged"), ("compiled", "text"),
       ("reused", "unchanged"), ("reused", "unchanged"))),
     # c now launches a task named like b's: module scopes rename both to
     # b::b_strength and c::b_strength. Neither a's nor b's files (nor what
-    # they import) changed, but their symbols did, so the link interface
-    # check compiles their objects again.
-    ("interface", ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
+    # they import) changed, but their symbols did, so their objects are
+    # compiled again.
+    ("interface", 0, ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
      (("compiled", "dependency"), ("compiled", "interface"), ("compiled", "text"),
       ("compiled", "interface"), ("reused", "unchanged"))),
     # Stale-cache safety: another root mode or another compiler binary keys
     # every module anew.
-    ("root-mode", None, ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+    ("root-mode", 0, None, ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
      (("compiled", "root-mode"),) * 5),
-    ("compiler", None, (), True, "alpha power 52\nc 13\n",
+    ("compiler", 0, None, (), True, "alpha power 52\nc 13\n",
      (("compiled", "compiler"),) * 5),
+    # b reads a global. c and std::math still have their root-mode objects.
+    ("global", 0, ("b.fk", "task b_base() -> int {\n    give back 50", "pilot base = 50\n\ntask b_base() -> int {\n    give back base"),
+     ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+     (("compiled", "compiler"), ("compiled", "compiler"), ("reused", "compiler"),
+      ("compiled", "compiler"), ("reused", "compiler"))),
+    # The entry declares a global of the same name and type and keeps the
+    # plain symbol, which b's cached object would then read and print 9.
+    ("same-global", 0, ("main.fk", None, "\npilot base = 7\n"), ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+     (("compiled", "text"), ("compiled", "interface"), ("reused", "unchanged"),
+      ("compiled", "interface"), ("reused", "unchanged"))),
 )
+# Steps whose plan does not hold: planned, refused and compiled whole.
+NATIVE_INCREMENTAL_REPLANNED = ("interface", "same-global")
 NATIVE_INCREMENTAL_LINE = re.compile(r"^v4-incremental module=(\S+) state=(\w+) reason=(\S+) key=[0-9a-f]+\r?$", re.MULTILINE)
-NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+)\r?$", re.MULTILINE)
+NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+) skipped=(\d+)\r?$", re.MULTILINE)
+
+
+def incremental_skip_module():
+    """tests/v4_incremental_skip.py: skipping modules never changes the code
+    of the modules that are compiled."""
+    import importlib.util
+
+    path = ROOT / "tests" / "v4_incremental_skip.py"
+    spec = importlib.util.spec_from_file_location("v4_incremental_skip", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def check_v4_native_incremental() -> None:
     """Per-module incremental objects: an edit compiles only the edited module
     and the modules that reach it through imports, every other object is
-    reused, each build runs exactly like a clean build of the same sources,
-    and a new compiler identity or root mode invalidates every module."""
+    reused without lowering its module again, each build runs exactly like a
+    clean build of the same sources, and a new compiler identity or root mode invalidates every module."""
     from build_v4 import bootstrap
 
     root = RUNTIME_BUILD_ROOT / "tier4_incremental"
@@ -21902,7 +22237,7 @@ def check_v4_native_incremental() -> None:
     if sys.platform == "darwin" and shutil.which("codesign"):
         subprocess.run(["codesign", "--force", "-s", "-", str(other_compiler)], capture_output=True, check=False)
     timings = []
-    for step, edit, flags, copy, expected, states in NATIVE_INCREMENTAL_STEPS:
+    for step, skipped, edit, flags, copy, expected, states in NATIVE_INCREMENTAL_STEPS:
         if edit is not None:
             name, old, new = edit
             path = source_root / name
@@ -21941,9 +22276,12 @@ def check_v4_native_incremental() -> None:
         summary = NATIVE_INCREMENTAL_SUMMARY.search(report)
         if summary is None:
             raise RuntimeError(f"V4 incremental {step} printed no summary:\n{report}")
+        if int(summary.group(2)) != skipped or ("v4-incremental skip=off" in report) != (step in NATIVE_INCREMENTAL_REPLANNED):
+            raise RuntimeError(f"V4 incremental {step} skipped {summary.group(2)} modules, expected {skipped}:\n{report}")
         timings.append(f"{step}={summary.group(1)}ms")
     print(f"V4 native incremental: steps={len(NATIVE_INCREMENTAL_STEPS)} modules={len(NATIVE_INCREMENTAL_MODULES)} "
           f"run=exact clean=identical objects {' '.join(timings)}")
+    print("V4 incremental skip:", incremental_skip_module().check(compiler))
 
 
 # Tier 4 standard library through V4. Each program imports std modules
@@ -22351,6 +22689,12 @@ NATIVE_STD_REJECTED = (
      "native private runtime symbol conflict: @freak_v4_json_document_parse"),
     ("tier4_std_http_server_reserved", "extern task freak_v4_http_server_send_text(request: int, body: int) -> int\ntask main() -> int { give back 0 }\n",
      "native private runtime symbol conflict: @freak_v4_http_server_send_text"),
+    ("tier4_std_ui_pixels", "task main() -> int {\n    ui::draw_pixels(1, 0, 0, 1, 1, \"rgba\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|ui_draw_pixels wants ByteBuffer, got word"),
+    ("tier4_std_ui_unknown", "task main() -> int {\n    ui::show_window(1)\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|ui::show_window has no V4 contract"),
+    ("tier4_std_ui_reserved", "extern task freak_v4_ui_poll_events(window: int) -> int\ntask main() -> int { give back 0 }\n",
+     "native private runtime symbol conflict: @freak_v4_ui_poll_events"),
     ("tier4_std_shell_arguments", "task main() -> int {\n    process::set_env(\"A\")\n    give back 0\n}\n",
      "word intrinsic argument count mismatch|process_set_env expects 2 arguments, got 1"),
     ("tier4_std_shell_command_type", "task main() -> int {\n    pilot status = process::exec(7)\n    give back 0\n}\n",
@@ -22436,8 +22780,6 @@ def check_v4_native_std() -> None:
 NATIVE_STD_MEIYA_REFUSED = {
     "runtime": ("modules", "std::runtime is V3.5 backend glue"),
 }
-# Modules another checklist row owns, so this gate does not build them.
-NATIVE_STD_MEIYA_SKIPPED = {"ui": "COCKPIT UI facade row"}
 
 
 def native_std_meiya_inventory(std_dir: Path) -> dict[str, str]:
@@ -22456,7 +22798,7 @@ def check_v4_native_std_meiya() -> None:
     """Every std/ module through Meiya with no diagnostic, or refused by name at a pinned stage."""
     std_dir = ROOT / "std"
     modules = native_std_meiya_inventory(std_dir)
-    unknown = (set(NATIVE_STD_MEIYA_REFUSED) | set(NATIVE_STD_MEIYA_SKIPPED)) - set(modules)
+    unknown = set(NATIVE_STD_MEIYA_REFUSED) - set(modules)
     if unknown:
         raise RuntimeError(f"V4 std Meiya exceptions name no std module: {sorted(unknown)}")
     home = RUNTIME_BUILD_ROOT / "std_meiya"
@@ -22468,8 +22810,6 @@ def check_v4_native_std_meiya() -> None:
         listed + "".join(f'{name} = "use {modules[name]}"\n' for name in unlisted), encoding="utf-8")
     clean = 0
     for name, file in modules.items():
-        if name in NATIVE_STD_MEIYA_SKIPPED:
-            continue
         source = home / f"probe_{name}.fk"
         source.write_text(f"use std::{name}::*\n\ntask main() {{\n    say \"ok\"\n}}\n", encoding="utf-8")
         output = home / f"probe_{name}.ll"
@@ -22493,13 +22833,24 @@ def check_v4_native_std_meiya() -> None:
         if not std_module_joined(text, file) and (refused is None or refused[0] != "modules"):
             raise RuntimeError(f"std::{name} probe did not join std/{file}:\n{text}")
     print(f"V4 std Meiya: modules={len(modules)} clean={clean} refused={len(NATIVE_STD_MEIYA_REFUSED)} "
-          f"skipped={len(NATIVE_STD_MEIYA_SKIPPED)} unlisted={len(unlisted)}")
+          f"unlisted={len(unlisted)}")
 
 
 def std_module_joined(text: str, file: str) -> bool:
     """Did the build's module rows join std/<file>?"""
     rows = re.findall(r"^v4-module id=\d+ origin=std start=\d+ end=\d+ path=(.*)$", text, re.MULTILINE)
     return any(Path(row.strip()).as_posix().endswith("/std/" + file) for row in rows)
+
+
+def check_v4_native_ui() -> None:
+    """std::ui and the COCKPIT package through V4, with V3.5's LLVM build as the oracle (tools/ui_gate.py)."""
+    here = str(V4_ROOT / "tools")
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import build_v4
+    import ui_gate
+    import v35_seed
+    ui_gate.check(build_v4, v35_seed)
 
 
 # std::http through V4 against tests/v3_std_library.py's loopback server.
@@ -22836,7 +23187,7 @@ def check_v4_native_closures() -> None:
             raise RuntimeError(f"V4 could not emit the closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
         module_text = module_path.read_text(encoding="utf-8")
         envs = re.findall(r'^%"freak\.closure\.env\.[^"]+" = type ', module_text, re.MULTILINE)
-        bodies = re.findall(r'^define [^@]*@"freak\.closure\.[^"]+"\((.*)\)', module_text, re.MULTILINE)
+        bodies = re.findall(r'^define [^@]*@"freak\.closure\.(?!env\.)[^"]+"\((.*)\)', module_text, re.MULTILINE)
         if len(envs) != NATIVE_CLOSURES_BODIES or len(bodies) != NATIVE_CLOSURES_BODIES:
             raise RuntimeError(f"V4 closures module for {triple} has {len(envs)} environments for {len(bodies)} closure bodies")
         # Every closure body takes its environment first (after an sret slot).
@@ -22881,20 +23232,9 @@ def check_v4_native_closures() -> None:
          "Meiya cannot store a loan-capturing closure inside fixed aggregate storage yet"),
         ("tier3_closure_immediate_call", "task main() -> int {\n    pilot k: int = 5\n    say (|x: int| => x + k)(2)\n    give back 0\n}\n",
          "native immediately called closures are not yet supported: | x : int | => x + k"),
-        ("tier3_closure_move_word", "task main() -> int {\n    pilot title: word = \"Yuuko\"\n    pilot shout = move |_| { say title }\n"
-         "    shout()\n    give back 0\n}\n",
-         "native closure captures that move words are not yet supported: title"),
         ("tier3_closure_copy_word", "task main() -> int {\n    pilot title: word = \"Yuuko\"\n    pilot shout = copy |_| { say title }\n"
          "    shout()\n    give back 0\n}\n",
          "Yuuko cannot copy this closure capture"),
-        ("tier3_closure_mut_word", "task main() -> int {\n    pilot mut title: word = \"Yuuko\"\n"
-         "    pilot grow = mut |_| { title = title + \"!\" }\n    grow()\n    give back 0\n}\n",
-         "native mutable closure captures of words are not yet supported: title"),
-        # Plain word parameters and results now run (closures_nested_native.fk);
-        # word-bearing aggregates do not yet.
-        ("tier3_closure_word_aggregate_param", "shape Named { w: word }\ntask main() -> int {\n    pilot f = |p: Named| => p.w.length()\n"
-         "    say f(Named { w: \"abc\" })\n    give back 0\n}\n",
-         "native closures with word-bearing aggregate parameters or results are not yet supported: closure[Callable,borrow](p:Named)->int"),
         ("tier3_closure_untyped_param", "task main() -> int {\n    pilot k: int = 5\n    pilot f = |x| => x + k\n"
          "    pilot r: int = f(2)\n    say r\n    give back 0\n}\n",
          "native closure parameters need declared types: closure[Callable,borrow](x:unknown)->unknown"),
@@ -22930,9 +23270,6 @@ def check_v4_native_closures() -> None:
         ("tier3_closure_shadowed_pipe", "task f(n: int) -> int { give back 100 }\ntask main() -> int {\n    pilot k: int = 5\n"
          "    pilot f = |x: int| => x + k\n    say 1 |> f\n    give back 0\n}\n",
          "unknown task: f"),
-        ("tier3_closure_system_intrinsic", "task main() -> int {\n    pilot f = |_| => process::args_count()\n"
-         "    say f()\n    give back 0\n}\n",
-         "native closure bodies with scalar sums or system intrinsics are not yet supported"),
     )
     for stem, text, reason in rejected_cases:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
@@ -22977,7 +23314,7 @@ def check_v4_native_closures_nested() -> None:
             raise RuntimeError(f"V4 could not emit the nested closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
         module_text = module_path.read_text(encoding="utf-8")
         envs = re.findall(r'^%"freak\.closure\.env\.[^"]+" = type ', module_text, re.MULTILINE)
-        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.[^"]+)"\((.*)\)', module_text, re.MULTILINE)
+        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.(?!env\.)[^"]+)"\((.*)\)', module_text, re.MULTILINE)
         if len(envs) != NATIVE_CLOSURES_NESTED_BODIES or len(bodies) != NATIVE_CLOSURES_NESTED_BODIES:
             raise RuntimeError(f"V4 nested closures module for {triple} has {len(envs)} environments for {len(bodies)} closure bodies")
         for _, params in bodies:
@@ -23026,13 +23363,27 @@ def check_v4_native_closures_nested() -> None:
         ("tier3_closure_returns_disagree_mir", "task main() -> int {\n    pilot t = \"a\"\n    pilot f = |n: int| {\n"
          "        if n > 0 { give back n }\n        give back t\n    }\n    give back 0\n}\n",
          "Yuuko found closure returns that disagree: int and word"),
-        # The effect summary refuses a write that installs a loan into
-        # captured storage; a lend-free leaf write passes it and runs
-        # (closure_leaf_writes in lend_slots_native.fk).
-        ("tier3_closure_installs_loan", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+        # A closure may store a loan of one capture into another: Meiya then
+        # keeps the source on loan (closure_loan_stores in
+        # lend_slot_stores_native.fk runs one). The effect summary refuses a
+        # loan of the closure's own local, one of a source the closure also
+        # writes, and a loan copied out of another holder.
+        ("tier3_closure_installs_loan_source_write", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
          "    pilot mut holder = (lend mut first, 0)\n    pilot writer = mut |_| { holder.0 = lend mut second }\n    writer()\n"
+         "    second.hp = 9\n    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
+         "Meiya refuses this rewrite while the value is borrowed"),
+        ("tier3_closure_installs_local_loan", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+         "    pilot mut holder = (lend mut first, 0)\n    pilot writer = mut |_| {\n        pilot mut own = Ship { hp: 4 }\n        holder.0 = lend mut own\n    }\n    writer()\n"
          "    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
-         "Meiya cannot model closure writes into loan-bearing captured storage yet"),
+         "Meiya cannot follow this closure write into loan-bearing captured storage"),
+        ("tier3_closure_installs_loan_source_used", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+         "    pilot mut holder = (lend mut first, 0)\n    pilot writer = mut |k: int| {\n        if k > 0 { holder.0 = lend mut second } else { second.hp = 1 }\n    }\n    writer(1)\n"
+         "    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
+         "Meiya cannot follow this closure write into loan-bearing captured storage"),
+        ("tier3_closure_installs_copied_loan", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+         "    pilot mut holder = (lend first, 0)\n    pilot other = lend second\n    pilot writer = mut |_| { holder.0 = other }\n    writer()\n"
+         "    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
+         "Meiya cannot follow this closure write into loan-bearing captured storage"),
     )
     for stem, text, reason in rejected_cases:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
@@ -23047,6 +23398,87 @@ def check_v4_native_closures_nested() -> None:
             raise RuntimeError(f"V4 nested closure case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
     print(f"V4 native nested closures: run=exact bodies={NATIVE_CLOSURES_NESTED_BODIES} layout-probes={probes} abi-probes={abi_probes} "
           f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)}")
+
+
+def check_v4_native_closures_owned() -> None:
+    """A4 closure environments that own values: exact run, one release per owning environment on every layout target."""
+    source = V4_ROOT / "examples" / "closures_owned_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier3_native_closures_owned.exe" if sys.platform == "win32" else "tier3_native_closures_owned.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native owned closures", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native owned closures program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native owned closures execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_CLOSURES_OWNED_EXPECTED:
+        raise RuntimeError(f"V4 native owned closures printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    probes = 0
+    releases = 0
+    for triple in NATIVE_LAYOUT_TRIPLES:
+        module_path = RUNTIME_BUILD_ROOT / f"tier3_native_closures_owned_{triple}.ll"
+        module_path.unlink(missing_ok=True)
+        emitted = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            label=f"V4 owned closures module {triple}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if emitted.returncode != 0 or not module_path.exists():
+            raise RuntimeError(f"V4 could not emit the owned closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
+        module_text = module_path.read_text(encoding="utf-8")
+        # Each release is defined once, is the first word of its environment
+        # where that closure is created, and is reached only through it.
+        defined = re.findall(r'^define internal void @"freak\.closure\.env\.drop\.([^"]+)"\(ptr %env\)', module_text, re.MULTILINE)
+        stored = re.findall(r'^  store ptr @"freak\.closure\.env\.drop\.([^"]+)", ptr %closure\.env\.\S+$', module_text, re.MULTILINE)
+        if not defined or len(set(defined)) != len(defined) or sorted(set(stored)) != sorted(defined):
+            raise RuntimeError(f"V4 owned closures on {triple}: releases {defined} do not match the environments that name them {stored}")
+        if 'call void @"freak.closure.env.drop.' in module_text:
+            raise RuntimeError(f"V4 owned closures on {triple} call an environment's release by name instead of through the environment")
+        for name in defined:
+            if not re.search(r'^%"freak\.closure\.env\.' + re.escape(name) + r'" = type \{ ptr, ', module_text, re.MULTILINE):
+                raise RuntimeError(f"V4 owned closure environment {name} on {triple} does not start with its release")
+        releases = len(defined)
+        probes += check_native_layout_oracle(module_text, triple)
+        assembled = run_with_heartbeat(
+            [shutil.which("clang"), f"--target={triple}", "-c", "-w", str(module_path), "-o", str(module_path.with_suffix(".o"))],
+            label=f"V4 owned closures object {triple}", timeout_seconds=60, memory_limit_mb=512,
+        )
+        if assembled.returncode != 0:
+            raise RuntimeError(f"Clang rejected the V4 owned closures module for {triple}:\n{assembled.stderr}")
+    rejected_cases = (
+        # Callable values are Copy, so an escaping one could free its
+        # environment twice; task values never own an environment.
+        ("tier3_closure_owned_returned", "task make() -> task(int) -> word {\n    pilot w = \"a\" + \"b\"\n"
+         "    give back move |x: int| => w + word_from_int(x)\n}\ntask main() -> int {\n    pilot f = make()\n    say f(1)\n    give back 0\n}\n",
+         "but got closure[OneShot,move](x:int)->word"),
+        ("tier3_closure_owned_passed", "task apply(f: task(int) -> word) -> word { give back f(1) }\ntask main() -> int {\n"
+         "    pilot w = \"a\" + \"b\"\n    pilot f = move |x: int| => w + word_from_int(x)\n    say apply(f)\n    give back 0\n}\n",
+         "but got closure[OneShot,move](x:int)->word"),
+        ("tier3_closure_owned_in_tuple", "task main() -> int {\n    pilot w = \"a\" + \"b\"\n"
+         "    pilot pair = (move |x: int| => w + word_from_int(x), 0)\n    say pair.1\n    give back 0\n}\n",
+         "native closures inside other types are not yet supported"),
+        ("tier3_closure_owned_called_twice", "task main() -> int {\n    pilot w = \"a\" + \"b\"\n"
+         "    pilot f = move |x: int| => w + word_from_int(x)\n    say f(1)\n    say f(2)\n    give back 0\n}\n",
+         "f was moved at statement"),
+        ("tier3_closure_owned_owner_read", "task main() -> int {\n    pilot w = \"a\" + \"b\"\n"
+         "    pilot f = move |x: int| => w + word_from_int(x)\n    say w\n    say f(2)\n    give back 0\n}\n",
+         "w was moved at statement"),
+        ("tier3_closure_view_part_in_place", "use std::mem::Shared\nshape S { k: int }\ntask main() -> int {\n"
+         "    pilot h = Shared::new(S { k: 1 })\n    say h.borrow().k\n    give back 0\n}\n",
+         "part of a Shared view cannot be read in place"),
+    )
+    for stem, text, reason in rejected_cases:
+        rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
+        rejected_source.write_text(text, encoding="utf-8")
+        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
+        output.unlink(missing_ok=True)
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
+            raise RuntimeError(f"V4 owned closure case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
+    print(f"V4 native owned closures: run=exact releases={releases} layout-probes={probes} rejections={len(rejected_cases)}")
 
 
 def check_v4_native_closures_generic() -> None:
@@ -23076,7 +23508,7 @@ def check_v4_native_closures_generic() -> None:
             raise RuntimeError(f"V4 could not emit the generic closures module for {triple}:\n{emitted.stdout}{emitted.stderr}")
         module_text = module_path.read_text(encoding="utf-8")
         envs = re.findall(r'^%"freak\.closure\.env\.[^"]+" = type ', module_text, re.MULTILINE)
-        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.[^"]+)"\((.*)\)', module_text, re.MULTILINE)
+        bodies = re.findall(r'^define [^@]*@"(freak\.closure\.(?!env\.)[^"]+)"\((.*)\)', module_text, re.MULTILINE)
         if len(envs) != NATIVE_CLOSURES_GENERIC_BODIES or len(bodies) != NATIVE_CLOSURES_GENERIC_BODIES:
             raise RuntimeError(f"V4 generic closures module for {triple} has {len(envs)} environments for {len(bodies)} closure bodies")
         for _, params in bodies:
@@ -23161,6 +23593,37 @@ NATIVE_DROPS_NOW_NATIVE = (
 )
 
 
+NATIVE_WORD_APPEND_EXPECTED = (
+    "seed-a-b\nseed-a-b\nonetwothree onetwo\nabcdabcd-abcdabcd\nxyz3/4\n150\n<0><1><2><3><38><39>\n★é! 3 6\ntstart startx;yy; 10\n"
+)
+
+
+def check_v4_native_word_append() -> None:
+    """`text = text + piece` takes text's word instead of copying it."""
+    source = V4_ROOT / "examples" / "word_append_native.fk"
+    module_path = RUNTIME_BUILD_ROOT / "tier3_native_word_append_plan.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 word append module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the word append module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    # A local built in a loop and a field behind `lend mut self` never copy
+    # their text: each join appends, and the slot it took is marked dead.
+    for function, slot in (("repeated_tail", "%local."), ("Page::add", "%place.")):
+        body = native_function_text(module_text, function)
+        if "call i64 @freak_v4_word_append(" not in body or f"store i64 0, ptr {slot}" not in body:
+            raise RuntimeError(f"V4 {function} does not append in place:\n{body}")
+        if "call i64 @freak_v4_word_concat(" in body:
+            raise RuntimeError(f"V4 {function} copies a word it could grow:\n{body}")
+    # `twice + "-" + twice` reads the target after the first join: it copies.
+    main = native_function_text(module_text, "freak.user.main")
+    if "call i64 @freak_v4_word_concat(" not in main:
+        raise RuntimeError("V4 took a word that a later operand still reads")
+
+
 def check_v4_native_drops() -> None:
     """Pin drop placement, order, flags and partial-move nulls in the IR."""
     source = V4_ROOT / "examples" / "drops_native.fk"
@@ -23233,29 +23696,7 @@ def check_v4_native_drops() -> None:
         ran = run_with_heartbeat([str(native_exe)], label=f"V4 {stem} execute", timeout_seconds=10, memory_limit_mb=128)
         if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != expected:
             raise RuntimeError(f"V4 now-native drops case {stem} ran wrong: exit={ran.returncode} stdout={ran.stdout!r}")
-    rejected_cases = (
-        # An element projected out of a temporary array moves its words, so
-        # a chain through it stays named even when the last slot is scalar.
-        ("tier3_drop_temporary_index_projection", "task trio(k: int) -> [(word, int); 2] { give back [(\"a\" + \"b\", k), (\"c\" + \"d\", k + 1)] }\n"
-         "task main() -> int {\n    pilot i = 1\n    say trio(5)[i].1\n    give back 0\n}\n",
-         "native projections of temporaries that own words are not yet supported: trio ( 5 ) [ i ]"),
-        ("tier3_drop_route_carrier_payload", "route Msg {\n    Text { body: result<word, word> }\n    Quit\n}\n"
-         "task main() -> int {\n    pilot m = Msg::Quit\n    give back 0\n}\n",
-         "native route payload fields that own words are not yet supported: Msg::Text.body"),
-    )
-    for stem, text, reason in rejected_cases:
-        rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
-        rejected_source.write_text(text, encoding="utf-8")
-        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
-        output.unlink(missing_ok=True)
-        rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
-            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
-        )
-        if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
-            raise RuntimeError(f"V4 drops case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
-    print(f"V4 native drops: sites={len(sites)} ordered={len(ordered)} try=moved now-native={len(NATIVE_DROPS_NOW_NATIVE)} "
-          f"rejections={len(rejected_cases)}")
+    print(f"V4 native drops: sites={len(sites)} ordered={len(ordered)} try=moved now-native={len(NATIVE_DROPS_NOW_NATIVE)}")
 
 
 # Tier 3 patterns: when over tuples, fixed arrays and route payloads (nested,
@@ -23313,11 +23754,11 @@ def check_v4_native_patterns() -> None:
         ("tier3_pattern_rest_not_last", routes + "task f(s: Shape) -> int {\n    when s {\n        Shape::Dot { .., x } -> give back x\n"
          "        _ -> give back 0\n    }\n    give back 2\n}\ntask main() -> int { give back f(Shape::Empty) }\n",
          "route pattern rest must come last"),
-        # A when consumes a Move scrutinee, as Meiya says: the arm tests are
-        # reads, but the subject copy moves the route out of s.
-        ("tier3_pattern_scrutinee_moved", routes + "task main() -> int {\n    pilot s = Shape::Dot { x: 1, y: 2 }\n    when s {\n"
-         "        Shape::Dot { x } -> say x\n        _ -> say 0\n    }\n    when s {\n        _ -> say 1\n    }\n    give back 0\n}\n",
-         "Meiya carries that partial move across the CFG|s was moved"),
+        # A when matches its scrutinee in place; the arm that binds an owned
+        # part moves that part out of s.
+        ("tier3_pattern_scrutinee_moved", "route Msg { Text { body: word }, Off }\ntask main() -> int {\n    pilot s = Msg::Text { body: \"a\" + \"b\" }\n    when s {\n"
+         "        Msg::Text { body } -> say body\n        _ -> say 0\n    }\n    when s {\n        _ -> say 1\n    }\n    give back 0\n}\n",
+         "Meiya carries that partial move across the CFG|s.body was moved"),
         # The bible's built-in `-> route` outcomes are not user routes yet.
         ("tier3_check_route_builtin", "task confess(c: int) -> route {\n    route BadEnd\n}\ntask main() -> int {\n    check route confess(5) {\n"
          "        TrueRoute -> give back 1\n        _ -> give back 0\n    }\n    give back 0\n}\n",

@@ -894,12 +894,12 @@ def cmd_hangar(argv: list[str]) -> int:
     if sub == "upgrade":
         if len(argv) > 1 and argv[1] == "freak":
             return hangar_install_toolchain(upgrade=True)
-        print(_red("✗ Usage: freak hangar upgrade freak"))
+        print(_red("✗ Usage: hangar upgrade freak"))
         return 1
 
     if sub == "add":
         if len(argv) < 3:
-            print(_red("✗ Usage: freak hangar add <name> <owner/repo>"))
+            print(_red("✗ Usage: hangar add <name> <owner/repo>"))
             return 1
         name = argv[1]
         repo = argv[2]
@@ -908,7 +908,7 @@ def cmd_hangar(argv: list[str]) -> int:
 
     if sub == "remove":
         if len(argv) < 2:
-            print(_red("✗ Usage: freak hangar remove <name>"))
+            print(_red("✗ Usage: hangar remove <name>"))
             return 1
         return hangar_remove(project_dir, argv[1])
 

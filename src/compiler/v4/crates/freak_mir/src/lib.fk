@@ -101,11 +101,18 @@ pilot v4_mir_unary_ptr_read_unaligned = "PtrReadUnaligned"
 -- flows into an owned dyn position, so the concrete type stays visible and
 -- the erasure moves its operand like any other unary.
 pilot v4_mir_unary_dyn_box = "DynBox"
+-- Shared<T> or Weak<T> to Shared<dyn D> or Weak<dyn D> (bible 1.6): its lhs
+-- is the handle, moved in; the counts stay and only the pointer metadata
+-- (the sealed vtable of T for D) is added.
+pilot v4_mir_unary_shared_dyn = "SharedDyn"
 pilot v4_mir_call_raw_ptr_write = "#RawPtrWrite"
 pilot v4_mir_call_say_literal = "#SayLiteral"
 
 pilot v4_mir_builtin_shared_new = "builtin::Shared::new"
 pilot v4_mir_builtin_shared_clone = "builtin::Shared::clone"
+-- `.clone()` on a value the language copies itself: a list, tuple, fixed
+-- array, maybe or result (v4_ty_type_is_cloneable_container).
+pilot v4_mir_builtin_value_clone = "builtin::value::clone"
 pilot v4_mir_builtin_shared_downgrade = "builtin::Shared::downgrade"
 pilot v4_mir_builtin_shared_borrow = "builtin::Shared::borrow"
 pilot v4_mir_builtin_shared_borrow_mut = "builtin::Shared::borrow_mut"
@@ -136,6 +143,9 @@ pilot v4_mir_bin_shr = "Shr"
 pilot v4_mir_place_local = "Local"
 pilot v4_mir_place_field = "Field"
 pilot v4_mir_place_index = "Index"
+-- The field name of a payload place: the whole T that a borrow view or a
+-- SharedMut<T> guard local stands for. No authored field can spell it.
+pilot v4_mir_payload_field = "*"
 pilot v4_mir_place_deref = "Deref"
 -- A bootstrap-mode root `pilot` global: text is its name, no base or index.
 pilot v4_mir_place_global = "Global"
@@ -1401,6 +1411,15 @@ task v4_mir_place_field(mir_id: int, body_id: int, place_id: int) -> word {
 task v4_mir_shape_signature(mir_id: int, type_text: word) -> int {
     pilot ty_id = v4_mir_ty_id(mir_id)
     if type_text == "" or type_text == v4_ty_unknown { give back 0 - 1 }
+    pilot fact = v4_ty_facts_type_id(ty_id, type_text)
+    pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_shape_signature)
+    if known != v4_ty_facts_unset { give back word_to_int(known) }
+    pilot answer = v4_mir_shape_signature_compute(ty_id, type_text)
+    v4_ty_facts_type_put(fact, v4_ty_facts_type_shape_signature, word_from_int(answer))
+    give back answer
+}
+
+task v4_mir_shape_signature_compute(ty_id: int, type_text: word) -> int {
     pilot canonical = v4_ty_canonical_type(ty_id, type_text)
     pilot sig_id = v4_ty_shape_signature_id_for_name(ty_id, canonical)
     if sig_id < 0 { give back 0 - 1 }
@@ -1419,11 +1438,9 @@ task v4_mir_generic_aggregate_instance_is_native(ty_id: int, sig_id: int, canoni
 -- A type that names no type parameter: builtin scalars and words, concrete
 -- or fully applied shapes and routes, builtin generic carriers of concrete
 -- types, tuples, fixed arrays, lends and raw pointers of concrete types.
--- Shared<T>, Weak<T> and SharedMut<T> are left out on purpose: native code
--- keeps Shared handles out of other types and generic instances, so a
--- Box<Shared<int>> local is refused by name ("native Shared handles inside
--- other types are not yet supported: Shared<int>") whether or not the
--- predicate admits the instance. Admit them here when that row lands.
+-- The prelude's Shared<T> and Weak<T> handles count too (a Box<Shared<int>>
+-- is an instance). A SharedMut<T> guard is left out: it may not leave its
+-- scope, so no type stores one.
 task v4_mir_type_is_concrete(ty_id: int, surface: word, depth: int) -> bool {
     if depth > 32 or surface == "" or surface == v4_ty_unknown { give back false }
     pilot type_text = v4_ty_canonical_type(ty_id, surface)
@@ -1455,7 +1472,7 @@ task v4_mir_type_is_concrete(ty_id: int, surface: word, depth: int) -> bool {
         pilot base = v4_ty_generic_base_name(type_text)
         pilot sig_id = v4_ty_shape_signature_id_for_name(ty_id, type_text)
         if sig_id < 0 { sig_id = v4_ty_route_signature_id_for_name(ty_id, type_text) }
-        if sig_id < 0 and base != "maybe" and base != "result" and base != "List" and base != "Map" and base != "Set" and base != "Lineup" { give back false }
+        if sig_id < 0 and base != "maybe" and base != "result" and base != "List" and base != "Map" and base != "Set" and base != "Lineup" and base != "Shared" and base != "Weak" { give back false }
         pilot arg = 0
         repeat until arg >= v4_ty_generic_arg_count(type_text) {
             if not v4_mir_type_is_concrete(ty_id, v4_ty_generic_arg(type_text, arg), depth + 1) { give back false }
@@ -2511,6 +2528,7 @@ task v4_mir_symbol_is_global(mir_id: int, name: word) -> bool {
 task v4_mir_global_count(mir_id: int) -> int {
     if not v4_mir_file_exists(mir_id) { give back 0 }
     pilot ty_id = v4_mir_ty_id(mir_id)
+    if v4_ty_facts_are_sealed(ty_id) { give back array_len(v4_ty_facts_globals) }
     pilot count = 0
     pilot sig = 0
     repeat until sig >= v4_ty_signature_count(ty_id) {
@@ -2523,6 +2541,10 @@ task v4_mir_global_count(mir_id: int) -> int {
 task v4_mir_global_sig_at(mir_id: int, wanted: int) -> int {
     if not v4_mir_file_exists(mir_id) or wanted < 0 { give back 0 - 1 }
     pilot ty_id = v4_mir_ty_id(mir_id)
+    if v4_ty_facts_are_sealed(ty_id) {
+        if wanted >= array_len(v4_ty_facts_globals) { give back 0 - 1 }
+        give back word_to_int(array_get(v4_ty_facts_globals, wanted))
+    }
     pilot seen = 0
     pilot sig = 0
     repeat until sig >= v4_ty_signature_count(ty_id) {
@@ -2531,6 +2553,20 @@ task v4_mir_global_sig_at(mir_id: int, wanted: int) -> int {
             seen += 1
         }
         sig += 1
+    }
+    give back 0 - 1
+}
+
+-- The first mutable global with this name, or -1.
+task v4_mir_global_id_for_name(mir_id: int, name: word) -> int {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    -- The signature index answers unless a `fixed pilot` took the name first.
+    pilot known = v4_ty_facts_sig_int(ty_id, v4_ty_const_signature_id_for_name(ty_id, name), v4_ty_facts_sig_global)
+    if known != 0 { give back known - v4_ty_facts_int_bias }
+    pilot global_id = 0
+    repeat until global_id >= v4_mir_global_count(mir_id) {
+        if v4_mir_global_name(mir_id, global_id) == name { give back global_id }
+        global_id += 1
     }
     give back 0 - 1
 }
@@ -2657,14 +2693,18 @@ task v4_mir_closure_def_root(def: word) -> word {
 -- The capture count sealed in a closure body's def, or -1.
 task v4_mir_body_closure_capture_count(mir_id: int, body_id: int) -> int {
     if not v4_mir_body_is_closure(mir_id, body_id) { give back 0 - 1 }
-    pilot def = v4_mir_body_def(mir_id, body_id)
+    pilot count = v4_mir_closure_def_capture_count(v4_mir_body_def(mir_id, body_id))
+    if v4_mir_body_callable_param_count(mir_id, body_id) + count > v4_mir_body_local_count(mir_id, body_id) { give back 0 - 1 }
+    give back count
+}
+
+task v4_mir_closure_def_capture_count(def: word) -> int {
     pilot hash = v4_mir_closure_def_last(def, "#")
     if hash < 0 { give back 0 - 1 }
     pilot raw = v4_slice(def, hash + 1, def.length())
     if not v4_mir_snapshot_nonnegative_int_is_valid(raw) { give back 0 - 1 }
     pilot count = word_to_int(raw)
     if word_from_int(count) != raw { give back 0 - 1 }
-    if v4_mir_body_callable_param_count(mir_id, body_id) + count > v4_mir_body_local_count(mir_id, body_id) { give back 0 - 1 }
     give back count
 }
 
@@ -3127,6 +3167,84 @@ task v4_mir_callable_param_count_for_def(ty_id: int, def: word) -> int {
     give back v4_ty_callable_param_count_for_def(ty_id, v4_mir_generic_def_base(def))
 }
 
+-- The source def of a callable: an instance's generic def, or the def.
+task v4_mir_callable_def_base(def: word) -> word {
+    if v4_mir_def_is_generic_instance(def) { give back v4_mir_generic_def_base(def) }
+    give back def
+}
+
+-- One formal of a callable, a task or an impl method, by its def: an instance
+-- reads its generic formal with the env applied. "" past the last one.
+task v4_mir_callable_param_name_for_def(ty_id: int, def: word, param_id: int) -> word {
+    pilot base = v4_mir_callable_def_base(def)
+    pilot sig_id = v4_ty_lookup_signature(ty_id, base)
+    if sig_id >= 0 { give back v4_ty_signature_param_name(ty_id, sig_id, param_id) }
+    give back v4_ty_impl_method_param_name(ty_id, v4_ty_impl_method_index_for_def(ty_id, base, 0), v4_ty_impl_method_index_for_def(ty_id, base, 1), param_id)
+}
+
+task v4_mir_callable_param_mode_for_def(ty_id: int, def: word, param_id: int) -> word {
+    pilot base = v4_mir_callable_def_base(def)
+    pilot sig_id = v4_ty_lookup_signature(ty_id, base)
+    if sig_id >= 0 { give back v4_ty_signature_param_mode(ty_id, sig_id, param_id) }
+    give back v4_ty_impl_method_param_mode(ty_id, v4_ty_impl_method_index_for_def(ty_id, base, 0), v4_ty_impl_method_index_for_def(ty_id, base, 1), param_id)
+}
+
+task v4_mir_callable_param_type_for_def(ty_id: int, def: word, param_id: int) -> word {
+    pilot base = v4_mir_callable_def_base(def)
+    pilot sig_id = v4_ty_lookup_signature(ty_id, base)
+    pilot formal: word = v4_ty_unknown
+    if sig_id >= 0 { formal = v4_ty_signature_param_type(ty_id, sig_id, param_id) } else { formal = v4_ty_impl_method_param_type(ty_id, v4_ty_impl_method_index_for_def(ty_id, base, 0), v4_ty_impl_method_index_for_def(ty_id, base, 1), param_id) }
+    if not v4_mir_def_is_generic_instance(def) or not v4_ty_is_known(formal) { give back formal }
+    give back v4_ty_canonical_type(ty_id, v4_ty_apply_generic_env(formal, v4_mir_generic_def_env(def)))
+}
+
+-- The body a method call op names: `Ship.power` and `Ship::make` are both
+-- the body `Ship::power` / `Ship::make`. A method name carries no dot.
+task v4_mir_method_call_body_name(op: word) -> word {
+    pilot dot = op.length() - 1
+    repeat until dot < 0 or op.char_at(dot) == "." { dot -= 1 }
+    if dot <= 0 { give back op }
+    pilot owner = v4_slice(op, 0, dot)
+    if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
+    give back owner + "::" + v4_slice(op, dot + 1, op.length())
+}
+
+-- The def of the impl method a static call op names, an instance def for a
+-- generic owner, or "" when no impl gives that owner the method. The dot
+-- form calls an instance method; `Owner::name` a static one, or an instance
+-- method with its receiver written first.
+task v4_mir_method_call_def(ty_id: int, op: word) -> word {
+    pilot name = v4_mir_method_call_body_name(op)
+    pilot cut = name.length() - 2
+    repeat until cut <= 0 or v4_slice(name, cut, cut + 2) == "::" { cut -= 1 }
+    if cut <= 0 { give back "" }
+    pilot owner = v4_ty_canonical_type(ty_id, v4_slice(name, 0, cut))
+    pilot method_name = v4_slice(name, cut + 2, name.length())
+    pilot found = ""
+    pilot item = v4_ty_next_impl_item(ty_id, 0 - 1)
+    repeat until item < 0 {
+        pilot method = 0
+        pilot count = v4_ty_impl_method_count(ty_id, item)
+        repeat until method >= count {
+            if v4_ty_impl_method_name(ty_id, item, method) == method_name and v4_ty_impl_matches_owner(ty_id, item, owner) {
+                pilot def = v4_ty_impl_method_def(ty_id, item, method)
+                if v4_mir_impl_is_generic(ty_id, item) { def = v4_mir_generic_instance_def(def, v4_ty_impl_generic_env_for_owner(ty_id, item, owner)) }
+                if v4_ty_impl_method_is_instance(ty_id, item, method) == op.ends_with("." + method_name) { give back def }
+                if name == op and found == "" { found = def }
+            }
+            method += 1
+        }
+        item = v4_ty_next_impl_item(ty_id, item)
+    }
+    give back found
+}
+
+-- The def a static call op names: a task (or its instance) or an impl method.
+task v4_mir_static_call_def(ty_id: int, op: word) -> word {
+    if v4_mir_task_call_signature(ty_id, op) >= 0 { give back v4_mir_task_call_def(ty_id, op) }
+    give back v4_mir_method_call_def(ty_id, op)
+}
+
 task v4_mir_callable_source_span_for_def(ty_id: int, def: word) -> word {
     if not v4_mir_def_is_generic_instance(def) { give back v4_ty_callable_source_span_for_def(ty_id, def) }
     give back v4_ty_callable_source_span_for_def(ty_id, v4_mir_generic_def_base(def))
@@ -3362,6 +3480,28 @@ task v4_mir_capture_mode_for_kind(kind: word) -> word {
     give back ""
 }
 
+-- Closure effect summary, as the capture op of the creating frame: a mut
+-- closure that stores a loan of one capture into another marks the capture
+-- that takes the loan and the capture it borrows. Meiya then keeps the source
+-- on loan to the target from the closure's creation on.
+pilot v4_mir_capture_op_takes_loan: word = "mut.takes_loan"
+pilot v4_mir_capture_op_gives_loan: word = "mut.gives_loan"
+
+task v4_mir_set_capture_op(mir_id: int, body_id: int, rvalue_id: int, op: word) -> void {
+    if rvalue_id < 0 or rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) { give back }
+    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_capture_borrow_mut { give back }
+    v4_mir_drop_plan_invalidate(mir_id)
+    array_set(v4_mir_body_rvalue_ops_handle(mir_id, body_id), rvalue_id, op)
+}
+
+task v4_mir_capture_takes_loan(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    give back rvalue_id >= 0 and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_capture_borrow_mut and v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_capture_op_takes_loan
+}
+
+task v4_mir_capture_gives_loan(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    give back rvalue_id >= 0 and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_capture_borrow_mut and v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_capture_op_gives_loan
+}
+
 task v4_mir_closure_capture_mode_at(mir_id: int, body_id: int, local_name: word, offset: int) -> word {
     pilot rvalue_id = 0
     pilot rvalue_count = v4_mir_body_rvalue_count(mir_id, body_id)
@@ -3480,6 +3620,7 @@ task v4_mir_bound_method_ref_doctrine_instance(method_ref: word) -> word {
 }
 
 task v4_mir_builtin_shared_method_identity_is_known(builtin_method: word) -> bool {
+    if builtin_method == v4_mir_builtin_value_clone { give back true }
     give back builtin_method == v4_mir_builtin_shared_new or builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_shared_downgrade or builtin_method == v4_mir_builtin_shared_borrow or builtin_method == v4_mir_builtin_shared_borrow_mut or builtin_method == v4_mir_builtin_shared_get_mut or builtin_method == v4_mir_builtin_weak_upgrade
 }
 
@@ -3491,6 +3632,7 @@ task v4_mir_builtin_shared_method_identity_code(builtin_method: word) -> int {
     if builtin_method == v4_mir_builtin_shared_borrow_mut { give back 5 }
     if builtin_method == v4_mir_builtin_shared_get_mut { give back 6 }
     if builtin_method == v4_mir_builtin_weak_upgrade { give back 7 }
+    if builtin_method == v4_mir_builtin_value_clone { give back 8 }
     give back 0
 }
 
@@ -3500,6 +3642,7 @@ task v4_mir_builtin_shared_method_receiver_mode(builtin_method: word) -> word {
     if builtin_method == v4_mir_builtin_shared_get_mut {
         give back v4_ty_param_mode_lend_mut
     }
+    if builtin_method == v4_mir_builtin_value_clone { give back v4_ty_param_mode_lend }
     if builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_shared_downgrade or builtin_method == v4_mir_builtin_shared_borrow or builtin_method == v4_mir_builtin_shared_borrow_mut or builtin_method == v4_mir_builtin_weak_upgrade {
         give back v4_ty_param_mode_lend
     }
@@ -3526,6 +3669,15 @@ task v4_mir_nominal_builtin_shared_base(mir_id: int, type_text: word) -> word {
     give back base_name
 }
 
+-- The `dyn D` a Shared, Weak or SharedMut handle points at, or "".
+task v4_mir_shared_dyn_payload(mir_id: int, type_text: word) -> word {
+    if not type_text.contains("dyn ") or v4_ty_is_lend_type(type_text) or v4_mir_nominal_builtin_shared_base(mir_id, type_text) == "" { give back "" }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot payload = v4_ty_canonical_type(ty_id, v4_ty_shared_target_type(v4_ty_canonical_type(ty_id, type_text)))
+    if v4_ty_is_dyn_type(payload) { give back payload }
+    give back ""
+}
+
 -- The prelude BorrowError token (the error case of Shared::borrow_mut); a
 -- declared BorrowError is an ordinary nominal type.
 task v4_mir_is_builtin_borrow_error(mir_id: int, type_text: word) -> bool {
@@ -3535,7 +3687,7 @@ task v4_mir_is_builtin_borrow_error(mir_id: int, type_text: word) -> bool {
 
 task v4_mir_builtin_shared_method_surface_name(builtin_method: word) -> word {
     if builtin_method == v4_mir_builtin_shared_new { give back "new" }
-    if builtin_method == v4_mir_builtin_shared_clone { give back "clone" }
+    if builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_value_clone { give back "clone" }
     if builtin_method == v4_mir_builtin_shared_downgrade { give back "downgrade" }
     if builtin_method == v4_mir_builtin_shared_borrow { give back "borrow" }
     if builtin_method == v4_mir_builtin_shared_borrow_mut { give back "borrow_mut" }
@@ -3546,7 +3698,7 @@ task v4_mir_builtin_shared_method_surface_name(builtin_method: word) -> word {
 
 task v4_mir_builtin_shared_method_result_type(builtin_method: word, owner_ty: word) -> word {
     pilot target_ty = v4_ty_shared_target_type(owner_ty)
-    if builtin_method == v4_mir_builtin_shared_new or builtin_method == v4_mir_builtin_shared_clone {
+    if builtin_method == v4_mir_builtin_shared_new or builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_value_clone {
         give back owner_ty
     }
     if builtin_method == v4_mir_builtin_shared_downgrade {
@@ -3619,7 +3771,9 @@ task v4_mir_rvalue_is_builtin_shared_method(mir_id: int, body_id: int, rvalue_id
     if builtin_method == v4_mir_builtin_weak_upgrade {
         expected_base = "Weak"
     }
-    if v4_mir_nominal_builtin_shared_base(mir_id, owner_ty) != expected_base {
+    if builtin_method == v4_mir_builtin_value_clone {
+        if not v4_ty_type_is_cloneable_container(ty_id, owner_ty) { give back false }
+    } else if v4_mir_nominal_builtin_shared_base(mir_id, owner_ty) != expected_base {
         give back false
     }
     pilot receiver_rvalue = v4_mir_rvalue_lhs(mir_id, body_id, arg_rvalue)
@@ -5384,6 +5538,8 @@ task v4_mir_restore_rvalue_slot(mir_id: int, body_id: int, rvalue_id: int, rvalu
         array_set(builtin_methods_handle, rvalue_id, v4_mir_builtin_shared_get_mut)
     } else if builtin_method_code == 7 {
         array_set(builtin_methods_handle, rvalue_id, v4_mir_builtin_weak_upgrade)
+    } else if builtin_method_code == 8 {
+        array_set(builtin_methods_handle, rvalue_id, v4_mir_builtin_value_clone)
     } else if builtin_method_code >= 101 {
         array_set(builtin_methods_handle, rvalue_id, builtin_method)
     } else {
@@ -5823,10 +5979,8 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if identity == "builtin::system::process_arg" { give back 202 }
     if identity == "builtin::system::args_count" { give back 203 }
     if identity == "builtin::system::fs_read" { give back 204 }
-    if identity == "builtin::list::push" { give back 401 }
-    if identity == "builtin::list::length" { give back 402 }
-    if identity == "builtin::list::reserve" { give back 413 }
-    if identity == "builtin::list::pop" { give back 414 }
+    pilot list_kind = v4_mir_builtin_list_identity_kind(identity)
+    if list_kind != "" { give back v4_mir_list_intrinsic_code(list_kind) }
     pilot map_code = v4_mir_builtin_map_identity_code(identity)
     if map_code > 0 { give back map_code }
     pilot shared = v4_mir_builtin_shared_method_identity_code(identity)
@@ -5852,6 +6006,7 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "clone" { give back 118 }
     if kind == "to_lower" { give back 119 }
     if kind == "to_int_maybe" { give back 120 }
+    if kind == "to_num_maybe" { give back 461 }
     if kind == "byte_at" { give back 121 }
     if kind == "code" { give back 122 }
     if kind == "to_fixed" { give back 123 }
@@ -6098,6 +6253,47 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "http_server_live_requests" { give back 369 }
     if kind == "http_server_live_sockets" { give back 370 }
     if kind == "http_server_retained_bytes" { give back 371 }
+    -- std::ui (420 to 449); 401 to 414 are the list, map and set builtins.
+    if kind == "ui_create_window" { give back 420 }
+    if kind == "ui_destroy_window" { give back 421 }
+    if kind == "ui_poll_events" { give back 422 }
+    if kind == "ui_begin_frame" { give back 423 }
+    if kind == "ui_end_frame" { give back 424 }
+    if kind == "ui_event_kind" { give back 425 }
+    if kind == "ui_event_key" { give back 426 }
+    if kind == "ui_event_pressed" { give back 427 }
+    if kind == "ui_event_character" { give back 428 }
+    if kind == "ui_event_mouse_x" { give back 429 }
+    if kind == "ui_event_mouse_y" { give back 430 }
+    if kind == "ui_event_button" { give back 431 }
+    if kind == "ui_event_repeat" { give back 432 }
+    if kind == "ui_event_scroll_dy" { give back 433 }
+    if kind == "ui_event_width" { give back 434 }
+    if kind == "ui_event_height" { give back 435 }
+    if kind == "ui_event_gained" { give back 436 }
+    if kind == "ui_get_width" { give back 437 }
+    if kind == "ui_get_height" { give back 438 }
+    if kind == "ui_clear" { give back 439 }
+    if kind == "ui_set_clip" { give back 440 }
+    if kind == "ui_reset_clip" { give back 441 }
+    if kind == "ui_fill_rect" { give back 442 }
+    if kind == "ui_stroke_rect" { give back 443 }
+    if kind == "ui_fill_circle" { give back 444 }
+    if kind == "ui_draw_line" { give back 445 }
+    if kind == "ui_draw_text" { give back 446 }
+    if kind == "ui_measure_text" { give back 447 }
+    if kind == "ui_draw_pixels" { give back 448 }
+    if kind == "ui_move_pixels" { give back 449 }
+    -- V3.5 methods and ask (450 to 458).
+    if kind == "int_wrapping_add" { give back 450 }
+    if kind == "int_wrapping_sub" { give back 451 }
+    if kind == "int_wrapping_mul" { give back 452 }
+    if kind == "int_shr_logical" { give back 453 }
+    if kind == "int_rotate_left" { give back 454 }
+    if kind == "int_rotate_right" { give back 455 }
+    if kind == "byte_buffer_byte_at" { give back 456 }
+    if kind == "byte_buffer_set_byte" { give back 457 }
+    if kind == "ask" { give back 458 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
@@ -6116,6 +6312,7 @@ task v4_mir_rvalue_is_builtin_word(mir_id: int, body_id: int, rvalue_id: int) ->
     if v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id) >= 0 or v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id) >= 0 { give back false }
     if v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) != v4_ty_word_intrinsic_result_type(kind) { give back false }
     if kind == "to_int_maybe" and v4_mir_scalar_sum_kind(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) != "MaybeInt" { give back false }
+    if kind == "to_num_maybe" and v4_mir_scalar_sum_kind(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) != "Maybe" { give back false }
     if v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) != v4_ty_word_intrinsic_param_count(kind) { give back false }
     pilot arg_id = 0
     repeat until arg_id >= v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) {
@@ -6142,21 +6339,39 @@ task v4_mir_word_intrinsic_kind(mir_id: int, body_id: int, rvalue_id: int) -> wo
 -- take the list as a loan first: `length` a shared loan, `push` a `lend mut`
 -- loan whose second argument moves into the list. A loan is a Lend/LendMut
 -- of a place read of the list, or a read of a local that holds such a loan.
--- `reserve(n)` (V3.5's capacity hint, std::algorithm calls it) takes a
--- `lend mut` loan and an int; V4 lists grow on push, so it only checks.
+-- `reserve(n)` (std::algorithm calls it) takes a `lend mut` loan and an int:
+-- room for n elements in all, as V3.5 counts it; `capacity` reads that room.
 -- `pop()` takes a `lend mut` loan and moves the last element out (V3.5's
--- List.pop; an empty list panics like an index past the end).
+-- List.pop; an empty list panics like an index past the end). `clear()`
+-- drops every element and keeps the room. `contains(v)` and `join(sep)` take
+-- a shared loan and lend a word argument. Four more make a list and take no
+-- loan of one: `with_capacity(n)`, `filled(v, n)` (v moves in; the list holds
+-- clones) and `split`, word.split(sep), over two lent words.
 task v4_mir_list_intrinsic_identity(kind: word) -> word {
-    if kind != "push" and kind != "length" and kind != "reserve" and kind != "pop" { give back "" }
+    if v4_mir_list_intrinsic_code(kind) == 0 { give back "" }
     give back "builtin::list::" + kind
 }
 
+task v4_mir_list_intrinsic_code(kind: word) -> int {
+    if kind == "push" { give back 401 }
+    if kind == "length" { give back 402 }
+    if kind == "reserve" { give back 413 }
+    if kind == "pop" { give back 414 }
+    if kind == "capacity" { give back 415 }
+    if kind == "clear" { give back 416 }
+    if kind == "contains" { give back 417 }
+    if kind == "join" { give back 418 }
+    if kind == "with_capacity" { give back 419 }
+    if kind == "filled" { give back 459 }
+    if kind == "split" { give back 460 }
+    give back 0
+}
+
 task v4_mir_builtin_list_identity_kind(identity: word) -> word {
-    if identity == "builtin::list::push" { give back "push" }
-    if identity == "builtin::list::length" { give back "length" }
-    if identity == "builtin::list::reserve" { give back "reserve" }
-    if identity == "builtin::list::pop" { give back "pop" }
-    give back ""
+    if not identity.starts_with("builtin::list::") { give back "" }
+    pilot kind = v4_slice(identity, 15, identity.length())
+    if v4_mir_list_intrinsic_code(kind) == 0 { give back "" }
+    give back kind
 }
 
 -- The list type a loan argument lends, or "" when it is not a list loan of
@@ -6193,17 +6408,55 @@ task v4_mir_rvalue_is_builtin_list(mir: int, body: int, value: int) -> bool {
     if kind == "" or v4_mir_rvalue_kind(mir, body, value) != v4_mir_rvalue_call { give back false }
     if v4_mir_rvalue_op(mir, body, value) != identity or v4_mir_rvalue_abi(mir, body, value) != "" or v4_mir_rvalue_lhs(mir, body, value) != -1 or v4_mir_rvalue_rhs(mir, body, value) != -1 { give back false }
     pilot count = v4_mir_rvalue_call_arg_count(mir, body, value)
+    if kind == "with_capacity" or kind == "filled" or kind == "split" { give back v4_mir_list_maker_is_valid(mir, body, value, kind, count) }
     pilot loan = v4_mir_rvalue_call_arg(mir, body, value, 0)
     if count < 1 or loan < 0 or loan >= value { give back false }
-    pilot list_ty = v4_mir_list_loan_type(mir, body, loan, kind != "length")
+    pilot shared: bool = kind == "length" or kind == "capacity" or kind == "contains" or kind == "join"
+    pilot list_ty = v4_mir_list_loan_type(mir, body, loan, not shared)
     if list_ty == "" { give back false }
-    if kind == "length" { give back count == 1 and v4_mir_rvalue_ty(mir, body, value) == v4_ty_int }
+    if kind == "length" or kind == "capacity" { give back count == 1 and v4_mir_rvalue_ty(mir, body, value) == v4_ty_int }
+    if kind == "clear" { give back count == 1 and v4_mir_rvalue_ty(mir, body, value) == v4_ty_void }
+    if kind == "contains" or kind == "join" {
+        pilot wanted: word = v4_ty_canonical_type(v4_mir_ty_id(mir), v4_ty_list_element_type(list_ty))
+        pilot answer: word = v4_ty_bool
+        if kind == "join" {
+            if not v4_mir_list_joins(wanted) { give back false }
+            wanted = v4_ty_word
+            answer = v4_ty_word
+        } else if not v4_mir_list_compares(wanted) { give back false }
+        give back count == 2 and v4_mir_rvalue_ty(mir, body, value) == answer and v4_mir_map_lookup_key_is_valid(mir, body, value, v4_mir_rvalue_call_arg(mir, body, value, 1), wanted)
+    }
     if kind == "pop" { give back count == 1 and v4_ty_canonical_type(v4_mir_ty_id(mir), v4_mir_rvalue_ty(mir, body, value)) == v4_ty_canonical_type(v4_mir_ty_id(mir), v4_ty_list_element_type(list_ty)) }
     if count != 2 or v4_mir_rvalue_ty(mir, body, value) != v4_ty_void { give back false }
     pilot item = v4_mir_rvalue_call_arg(mir, body, value, 1)
     if item < 0 or item >= value { give back false }
     if kind == "reserve" { give back v4_mir_rvalue_ty(mir, body, item) == v4_ty_int }
     give back v4_ty_types_compatible(v4_ty_list_element_type(list_ty), v4_mir_rvalue_ty(mir, body, item))
+}
+
+-- Elements `contains` compares: words by their bytes, numbers, bools and
+-- chars by value. Shapes, lists and carriers have no element equality.
+task v4_mir_list_compares(element: word) -> bool {
+    give back element == v4_ty_word or element == v4_ty_int or element == v4_ty_num or element == v4_ty_bool or element == v4_ty_uint or element == v4_ty_tiny or element == v4_ty_char or element == v4_ty_float or element == v4_ty_float32
+}
+
+-- Elements `join` writes, each as its to_word() does.
+task v4_mir_list_joins(element: word) -> bool {
+    give back element == v4_ty_word or element == v4_ty_int or element == v4_ty_num or element == v4_ty_bool
+}
+
+-- The calls that make a list out of values rather than work on a loan of one.
+task v4_mir_list_maker_is_valid(mir: int, body: int, value: int, kind: word, count: int) -> bool {
+    pilot list_ty = v4_ty_canonical_type(v4_mir_ty_id(mir), v4_mir_rvalue_ty(mir, body, value))
+    pilot element = v4_ty_list_element_type(list_ty)
+    if element == v4_ty_unknown or v4_ty_is_lend_type(list_ty) { give back false }
+    pilot first = v4_mir_rvalue_call_arg(mir, body, value, 0)
+    if first < 0 or first >= value { give back false }
+    if kind == "with_capacity" { give back count == 1 and v4_mir_rvalue_ty(mir, body, first) == v4_ty_int }
+    pilot second = v4_mir_rvalue_call_arg(mir, body, value, 1)
+    if count != 2 or second < 0 or second >= value { give back false }
+    if kind == "filled" { give back v4_mir_rvalue_ty(mir, body, second) == v4_ty_int and v4_ty_types_compatible(element, v4_mir_rvalue_ty(mir, body, first)) }
+    give back element == v4_ty_word and v4_mir_map_lookup_key_is_valid(mir, body, value, first, v4_ty_word) and v4_mir_map_lookup_key_is_valid(mir, body, value, second, v4_ty_word)
 }
 
 task v4_mir_list_intrinsic_kind(mir: int, body: int, value: int) -> word {
@@ -6214,11 +6467,12 @@ task v4_mir_list_intrinsic_kind(mir: int, body: int, value: int) -> word {
 -- Tier 3 Shared<T> / Weak<T>: the sealed builtin identity of a Shared or
 -- Weak method call (structure checked by v4_mir_rvalue_is_builtin_shared_method)
 -- as its surface name ("new", "clone", "downgrade", "borrow", "borrow_mut",
--- "get_mut", "upgrade"), or "".
+-- "get_mut", "upgrade"), or "". A builtin value's clone is "copy".
 task v4_mir_shared_intrinsic_kind(mir: int, body: int, value: int) -> word {
     if value < 0 or value >= v4_mir_body_rvalue_count(mir, body) { give back "" }
     pilot identity = v4_mir_rvalue_builtin_method(mir, body, value)
     if identity == "" or not v4_mir_rvalue_is_builtin_shared_method(mir, body, value, identity) { give back "" }
+    if identity == v4_mir_builtin_value_clone { give back "copy" }
     give back v4_mir_builtin_shared_method_surface_name(identity)
 }
 
@@ -6227,7 +6481,7 @@ task v4_mir_shared_intrinsic_kind(mir: int, body: int, value: int) -> word {
 -- guard holds its own strong reference and the runtime write state).
 task v4_mir_rvalue_is_shared_fresh_owner(mir: int, body: int, value: int) -> bool {
     pilot kind = v4_mir_shared_intrinsic_kind(mir, body, value)
-    give back kind == "clone" or kind == "downgrade" or kind == "upgrade" or kind == "borrow_mut"
+    give back kind == "clone" or kind == "copy" or kind == "downgrade" or kind == "upgrade" or kind == "borrow_mut"
 }
 
 -- A Shared borrow view binding: a by-value `lend T` local whose one and only
@@ -6255,6 +6509,25 @@ task v4_mir_local_is_shared_view(mir: int, body: int, local: int) -> bool {
     give back defs == 1 and view
 }
 
+-- A Field place naming the whole payload behind a loan or guard local.
+task v4_mir_place_is_payload(mir: int, body: int, place: int) -> bool {
+    if place < 0 or place >= v4_mir_body_place_count(mir, body) or v4_mir_place_kind(mir, body, place) != v4_mir_place_field { give back false }
+    if v4_mir_place_field(mir, body, place) != v4_mir_payload_field { give back false }
+    pilot base = v4_mir_place_base(mir, body, place)
+    if base < 0 or base >= place or v4_mir_place_kind(mir, body, base) != v4_mir_place_local { give back false }
+    pilot base_ty = v4_mir_place_ty(mir, body, base)
+    give back v4_ty_is_lend_type(base_ty) or v4_mir_nominal_builtin_shared_base(mir, base_ty) == "SharedMut"
+}
+
+-- A maybe or result in a Shared box (bible 4.4). A read of it through a
+-- view or a guard copies the carrier, words cloned and handles counted, so
+-- `check`, `or else` and `?` consume a value of their own and the box keeps
+-- its case.
+task v4_mir_place_is_boxed_carrier(mir: int, body: int, place: int) -> bool {
+    if not v4_mir_place_is_payload(mir, body, place) { give back false }
+    give back v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir), v4_mir_place_ty(mir, body, place))
+}
+
 -- A native list loop item: LoopItem over a list loan (lhs) and an int index
 -- (rhs) is a fresh owned copy of that element (words are cloned). A LoopItem
 -- without operands is the front end's opaque item of other iterables.
@@ -6268,6 +6541,122 @@ task v4_mir_rvalue_is_list_loop_item(mir: int, body: int, value: int) -> bool {
     give back v4_ty_canonical_type(v4_mir_ty_id(mir), v4_mir_rvalue_ty(mir, body, value)) == v4_ty_canonical_type(v4_mir_ty_id(mir), v4_ty_list_element_type(list_ty))
 }
 
+-- Owned native storage for move plans: words, the Sum carriers, and shapes,
+-- tuples and fixed arrays that hold a word at any depth. Such an aggregate
+-- local moves as one value; a field read of it is never counted as a move
+-- of the local (native lowering refuses those partial moves by name).
+task v4_mir_type_is_owned_storage(mir_id: int, type_text: word) -> bool {
+    if v4_mir_type_is_owned_closure(type_text) { give back true }
+    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), type_text) or v4_mir_type_is_heap_collection(mir_id, type_text) or v4_mir_type_is_shared_handle(mir_id, type_text) or v4_mir_type_is_owned_dyn(type_text) or v4_mir_aggregate_holds_word(mir_id, type_text, 0)
+}
+
+-- A OneShot closure owns what its `move` captures took: its one call hands
+-- them to the closure body, and a closure that is never called drops them.
+task v4_mir_type_is_owned_closure(type_text: word) -> bool {
+    give back v4_ty_is_closure_type(type_text) and v4_ty_closure_doctrine(type_text) == v4_ty_closure_one_shot
+}
+
+-- The creating body's local whose value capture `capture_id` of a Closure
+-- moves into its environment, or -1 (a borrow, or a capture owning nothing).
+task v4_mir_closure_capture_moved_local(mir_id: int, body_id: int, rvalue_id: int, capture_id: int) -> int {
+    pilot capture = v4_mir_closure_capture(mir_id, body_id, rvalue_id, capture_id)
+    if capture < 0 or v4_mir_rvalue_kind(mir_id, body_id, capture) != v4_mir_rvalue_capture_move { give back 0 - 1 }
+    if not v4_mir_type_is_owned_storage(mir_id, v4_mir_rvalue_ty(mir_id, body_id, capture)) { give back 0 - 1 }
+    give back v4_mir_closure_capture_local(mir_id, body_id, rvalue_id, capture_id)
+}
+
+-- Whether a local holds a value when its body starts: a parameter, or a
+-- capture the closure's environment holds by value.
+task v4_mir_body_local_arrives_live(mir_id: int, body_id: int, local_id: int) -> bool {
+    if local_id < v4_mir_body_callable_param_count(mir_id, body_id) { give back true }
+    give back v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id) and v4_mir_local_mode(mir_id, body_id, local_id) == v4_ty_param_mode_value
+}
+
+-- An owned `dyn D` owns its erased box (tier 3, owned dyn row): its drop
+-- runs the vtable's drop entry and frees the box. A loan of one does not.
+task v4_mir_type_is_owned_dyn(type_text: word) -> bool {
+    give back type_text != "" and type_text != v4_ty_unknown and v4_ty_is_dyn_type(type_text)
+}
+
+-- A prelude Shared<T>, Weak<T> or SharedMut<T> handle owns one reference to
+-- its shared box (tier 3), so it has a drop of its own.
+task v4_mir_type_is_shared_handle(mir_id: int, type_text: word) -> bool {
+    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
+    give back v4_mir_nominal_builtin_shared_base(mir_id, type_text) != ""
+}
+
+-- A List<T> owns its element buffer (tier 3), so it has a drop of its own.
+-- Map<K, V> and Set<T> own their entry buffer and hash index the same way
+-- (tier 3), so every list ownership rule applies to them unchanged.
+task v4_mir_type_is_heap_collection(mir_id: int, type_text: word) -> bool {
+    give back v4_mir_type_is_list(mir_id, type_text) or v4_mir_hash_collection_kind(mir_id, type_text) != ""
+}
+
+task v4_mir_type_is_list(mir_id: int, type_text: word) -> bool {
+    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
+    give back v4_ty_list_element_type(v4_ty_canonical_type(v4_mir_ty_id(mir_id), type_text)) != v4_ty_unknown
+}
+
+task v4_mir_aggregate_holds_word(mir_id: int, type_text: word, depth: int) -> bool {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    if depth > 32 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
+    if v4_ty_canonical_type(ty_id, type_text) == v4_ty_word { give back depth > 0 }
+    if depth > 0 and (v4_mir_type_is_heap_collection(mir_id, type_text) or v4_mir_type_is_owned_dyn(type_text) or v4_mir_type_is_shared_handle(mir_id, type_text)) { give back true }
+    -- A carrier slot owns what its payloads own.
+    if v4_mir_scalar_sum_kind(mir_id, type_text) != "" {
+        pilot first = "Some"
+        if v4_ty_native_sum_family(v4_mir_scalar_sum_kind(mir_id, type_text)) == "result" { first = "Ok" }
+        if v4_mir_aggregate_holds_word(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, first), depth + 1) { give back true }
+        give back first == "Ok" and v4_mir_aggregate_holds_word(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Err"), depth + 1)
+    }
+    if v4_ty_is_fixed_array_type(type_text) { give back v4_mir_aggregate_holds_word(mir_id, v4_ty_fixed_array_element_type(type_text), depth + 1) }
+    if v4_ty_is_tuple_type(type_text) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(type_text) {
+            if v4_mir_aggregate_holds_word(mir_id, v4_ty_tuple_slot_type(type_text, slot), depth + 1) { give back true }
+            slot += 1
+        }
+        give back false
+    }
+    pilot sig = v4_mir_shape_signature(mir_id, type_text)
+    if sig < 0 { give back v4_mir_route_holds_word(mir_id, type_text, depth) }
+    pilot field = 0
+    repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
+        if v4_mir_aggregate_holds_word(mir_id, v4_mir_shape_field_type(mir_id, type_text, field), depth + 1) { give back true }
+        field += 1
+    }
+    give back false
+}
+
+-- A concrete route owns words when some case's payload does.
+task v4_mir_route_holds_word(mir_id: int, type_text: word, depth: int) -> bool {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
+    pilot sig = v4_ty_route_signature_id_for_name(ty_id, canonical)
+    if sig < 0 { give back false }
+    pilot route_name = v4_ty_signature_name(ty_id, sig)
+    -- A concrete generic route instance (Opt<word>) owns what its
+    -- substituted payload fields own; TY applies the arguments by name.
+    if v4_ty_signature_generic_count(ty_id, sig) > 0 {
+        if not v4_mir_generic_aggregate_instance_is_native(ty_id, sig, canonical) { give back false }
+        route_name = canonical
+    } else if v4_ty_is_generic_instance_type(canonical) { give back false }
+    pilot case_id = 0
+    repeat until case_id >= v4_ty_route_case_count(ty_id, sig) {
+        pilot case_name = v4_ty_route_case_name(ty_id, sig, case_id)
+        if v4_ty_route_case_has_payload(ty_id, route_name, case_name) {
+            pilot field = 0
+            repeat until field >= v4_ty_route_case_field_count(ty_id, route_name, case_name) {
+                pilot field_ty = v4_ty_route_case_field_type(ty_id, route_name, case_name, field)
+                if v4_ty_canonical_type(ty_id, field_ty) == v4_ty_word or v4_mir_aggregate_holds_word(mir_id, field_ty, depth + 1) { give back true }
+                field += 1
+            }
+        }
+        case_id += 1
+    }
+    give back false
+}
+
 -- Native maps and sets (tier 3). `Map<K, V>` and `Set<T>` are owned hash
 -- collections. Their operations are closed builtin calls that take the
 -- collection as a loan first, like the list intrinsics: `get`, `length`
@@ -6277,8 +6666,19 @@ task v4_mir_rvalue_is_list_loop_item(mir: int, body: int, value: int) -> bool {
 -- is the empty collection of its sealed result type. `m[k]` is the
 -- checked Index place over the map, not a call.
 task v4_mir_hash_collection_kind(mir: int, type_text: word) -> word {
-    if mir < 0 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back "" }
-    pilot canonical = v4_ty_canonical_type(v4_mir_ty_id(mir), type_text)
+    if mir < 0 { give back "" }
+    pilot ty_id = v4_mir_ty_id(mir)
+    pilot fact = v4_ty_facts_type_id(ty_id, type_text)
+    pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_hash_collection)
+    if known != v4_ty_facts_unset { give back known }
+    known = v4_mir_hash_collection_kind_compute(ty_id, type_text)
+    v4_ty_facts_type_put(fact, v4_ty_facts_type_hash_collection, known)
+    give back known
+}
+
+task v4_mir_hash_collection_kind_compute(ty_id: int, type_text: word) -> word {
+    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back "" }
+    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
     if not v4_ty_is_generic_instance_type(canonical) { give back "" }
     pilot base = v4_ty_generic_base_name(canonical)
     if base == "Map" and v4_ty_generic_arg_count(canonical) == 2 { give back "Map" }
@@ -7881,7 +8281,14 @@ task v4_mir_sum_row_word_loan_is_valid(values: int, locals: int, loan: int, pare
     pilot owning: word = array_get(values, owner)
     pilot kind = v4_mir_snapshot_field(owning, 4)
     if kind == v4_mir_rvalue_use_local { give back v4_mir_sum_row_local(values, locals, owner) >= 0 }
-    give back kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take
+    give back kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_use_place
+}
+
+-- The checked parser an identity names (word.to_int / word.to_num), or "".
+task v4_mir_word_parser_identity_kind(identity: word) -> word {
+    if identity == "builtin::word::to_int_maybe" { give back "to_int_maybe" }
+    if identity == "builtin::word::to_num_maybe" { give back "to_num_maybe" }
+    give back ""
 }
 
 task v4_mir_sum_row_intrinsic_error(ty: int, values: int, locals: int, value: int) -> word {
@@ -7892,10 +8299,12 @@ task v4_mir_sum_row_intrinsic_error(ty: int, values: int, locals: int, value: in
     -- text, so a word literal such as "builtin::system::" is not a call.
     pilot call_row: bool = v4_mir_snapshot_field(row, 4) == v4_mir_rvalue_call
     pilot system: bool = identity.starts_with("builtin::system::") or (call_row and op.starts_with("builtin::system::"))
-    pilot parser: bool = identity == "builtin::word::to_int_maybe" or (call_row and op == "builtin::word::to_int_maybe")
+    pilot parser_kind = v4_mir_word_parser_identity_kind(identity)
+    if parser_kind == "" and call_row { parser_kind = v4_mir_word_parser_identity_kind(op) }
+    pilot parser: bool = parser_kind != ""
     if not system and not parser { give back "" }
     pilot kind = v4_mir_builtin_system_identity_kind(identity)
-    if parser { kind = "to_int_maybe" }
+    if parser { kind = parser_kind }
     if kind == "" or identity != op or v4_mir_snapshot_field(row, 4) != v4_mir_rvalue_call or v4_mir_snapshot_field_raw(row, 7) != "-1" or v4_mir_snapshot_field_raw(row, 8) != "-1" or v4_mir_snapshot_field(row, 11) != "" { give back "invalid scalar sum intrinsic identity" }
     if system {
         pilot span = v4_mir_snapshot_field(row, 9)
@@ -8109,6 +8518,36 @@ task v4_mir_sum_queue_state(queue: int, seen: int, block: int, state: int) -> bo
     give back stored == "1"
 }
 
+-- The body a sum proof reads, as its def and signature text name it: a task
+-- or method answers from TY, a closure body from its sealed closure type,
+-- whose parameters come by value and whose captures follow them.
+pilot v4_mir_sum_closure_type = ""
+
+task v4_mir_sum_param_count(ty: int, definition: word) -> int {
+    if v4_mir_sum_closure_type != "" { give back v4_ty_closure_param_count(v4_mir_sum_closure_type) }
+    give back v4_mir_callable_param_count_for_def(ty, definition)
+}
+
+task v4_mir_sum_param_type(ty: int, definition: word, parameter: int) -> word {
+    if v4_mir_sum_closure_type != "" { give back v4_ty_canonical_type(ty, v4_ty_closure_param_type(v4_mir_sum_closure_type, parameter)) }
+    give back v4_mir_callable_param_type_for_def(ty, definition, parameter)
+}
+
+task v4_mir_sum_return_type(ty: int, definition: word) -> word {
+    if v4_mir_sum_closure_type != "" { give back v4_ty_canonical_type(ty, v4_ty_closure_return_type(v4_mir_sum_closure_type)) }
+    give back v4_mir_callable_return_type_for_def(ty, definition)
+}
+
+-- Locals that hold a value when the body starts: parameters, then captures.
+task v4_mir_sum_arrival_count(ty: int, definition: word) -> int {
+    pilot count = v4_mir_sum_param_count(ty, definition)
+    if v4_mir_sum_closure_type != "" {
+        pilot captures = v4_mir_closure_def_capture_count(definition)
+        if captures > 0 { count += captures }
+    }
+    give back count
+}
+
 task v4_mir_sum_local_rows_error(ty: int, definition: word, blocks: int, locals: int, statements: int, places: int, values: int, local: int) -> word {
     pilot queue = array_new()
     pilot seen = array_new()
@@ -8124,7 +8563,7 @@ task v4_mir_sum_local_rows_error(ty: int, definition: word, blocks: int, locals:
     pilot binding: word = array_get(locals, local)
     pilot local_scope = v4_mir_snapshot_field(binding, 8)
     pilot initial = 0
-    if local < v4_mir_callable_param_count_for_def(ty, definition) { initial = 1 }
+    if local < v4_mir_sum_arrival_count(ty, definition) { initial = 1 }
     if error == "" and not v4_mir_sum_queue_state(queue, seen, 0, initial) { error = "scalar sum ownership proof scratch exhausted" }
     pilot next = 0
     repeat until next >= array_len(queue) or error != "" {
@@ -8197,46 +8636,25 @@ task v4_mir_sum_local_rows_error(ty: int, definition: word, blocks: int, locals:
 -- int argument, and only the callee's formal shows the sum.
 task v4_mir_sum_row_callee_is_sensitive(ty: int, row: word) -> bool {
     if v4_mir_snapshot_field(row, 4) != v4_mir_rvalue_call or v4_mir_snapshot_field(row, 13) != "" { give back false }
-    pilot op = v4_mir_snapshot_field(row, 6)
-    pilot signature = v4_mir_task_call_signature(ty, op)
-    if signature < 0 { give back false }
-    pilot env = v4_mir_task_call_env(ty, op)
-    if v4_ty_is_native_scalar_sum(ty, v4_ty_canonical_type(ty, v4_ty_apply_generic_env(v4_ty_signature_return_type(ty, signature), env))) { give back true }
+    pilot definition = v4_mir_static_call_def(ty, v4_mir_snapshot_field(row, 6))
+    if definition == "" { give back false }
+    if v4_ty_is_native_scalar_sum(ty, v4_mir_callable_return_type_for_def(ty, definition)) { give back true }
     pilot parameter = 0
-    repeat until parameter >= v4_ty_signature_fixed_param_count(ty, signature) {
-        if v4_ty_is_native_scalar_sum(ty, v4_ty_canonical_type(ty, v4_ty_apply_generic_env(v4_ty_signature_param_type(ty, signature, parameter), env))) { give back true }
+    repeat until parameter >= v4_mir_callable_param_count_for_def(ty, definition) {
+        if v4_ty_is_native_scalar_sum(ty, v4_ty_canonical_type(ty, v4_mir_callable_param_type_for_def(ty, definition, parameter))) { give back true }
         parameter += 1
     }
     give back false
 }
 
 task v4_mir_sum_rows_are_sensitive(ty: int, definition: word, locals: int, values: int) -> bool {
-    if v4_ty_is_native_scalar_sum(ty, v4_mir_callable_return_type_for_def(ty, definition)) { give back true }
-    -- An instance reads its generic signature's formals with the env applied,
-    -- so ignore<maybe<int>> is sensitive through its maybe<int> parameter.
-    pilot env = v4_mir_generic_def_env(definition)
-    pilot signature = v4_ty_lookup_signature(ty, definition)
-    if env != "" { signature = v4_ty_lookup_signature(ty, v4_mir_generic_def_base(definition)) }
+    if v4_ty_is_native_scalar_sum(ty, v4_mir_sum_return_type(ty, definition)) { give back true }
+    -- An instance reads its generic formals with the env applied, so
+    -- ignore<maybe<int>> is sensitive through its maybe<int> parameter.
     pilot parameter = 0
-    if signature >= 0 {
-        repeat until parameter >= v4_ty_signature_fixed_param_count(ty, signature) {
-            pilot formal_ty = v4_ty_signature_param_type(ty, signature, parameter)
-            if env != "" { formal_ty = v4_ty_canonical_type(ty, v4_ty_apply_generic_env(formal_ty, env)) }
-            if v4_ty_is_native_scalar_sum(ty, formal_ty) { give back true }
-            parameter += 1
-        }
-    } else if env != "" {
-        -- A generic impl method instance has no task signature; its formals
-        -- come from the impl method, with the owner's env applied.
-        pilot base = v4_mir_generic_def_base(definition)
-        pilot item = v4_ty_impl_method_index_for_def(ty, base, 0)
-        pilot method = v4_ty_impl_method_index_for_def(ty, base, 1)
-        if item >= 0 and method >= 0 {
-            repeat until parameter >= v4_ty_impl_method_param_count(ty, item, method) {
-                if v4_ty_is_native_scalar_sum(ty, v4_ty_canonical_type(ty, v4_ty_apply_generic_env(v4_ty_impl_method_param_type(ty, item, method, parameter), env))) { give back true }
-                parameter += 1
-            }
-        }
+    repeat until parameter >= v4_mir_sum_param_count(ty, definition) {
+        if v4_ty_is_native_scalar_sum(ty, v4_mir_sum_param_type(ty, definition, parameter)) { give back true }
+        parameter += 1
     }
     pilot row = 0
     repeat until row >= array_len(locals) {
@@ -8249,7 +8667,7 @@ task v4_mir_sum_rows_are_sensitive(ty: int, definition: word, locals: int, value
         if v4_ty_is_native_scalar_sum(ty, v4_mir_snapshot_field(value, 10)) or v4_mir_snapshot_field(value, 4) == v4_mir_rvalue_sum_take or v4_mir_sum_row_callee_is_sensitive(ty, value) { give back true }
         -- Only a call row's op is an identity (a word literal's op is its text).
         pilot call_row: bool = v4_mir_snapshot_field(value, 4) == v4_mir_rvalue_call
-        if v4_mir_snapshot_field(value, 13).starts_with("builtin::system::") or (call_row and v4_mir_snapshot_field(value, 6).starts_with("builtin::system::")) or v4_mir_snapshot_field(value, 13) == "builtin::word::to_int_maybe" or (call_row and v4_mir_snapshot_field(value, 6) == "builtin::word::to_int_maybe") { give back true }
+        if v4_mir_snapshot_field(value, 13).starts_with("builtin::system::") or (call_row and v4_mir_snapshot_field(value, 6).starts_with("builtin::system::")) or v4_mir_word_parser_identity_kind(v4_mir_snapshot_field(value, 13)) != "" or (call_row and v4_mir_word_parser_identity_kind(v4_mir_snapshot_field(value, 6)) != "") { give back true }
         row += 1
     }
     give back false
@@ -8329,7 +8747,9 @@ task v4_mir_sum_row_shared_error(ty: int, values: int, value: int) -> word {
     -- prelude Weak, borrow_mut and get_mut a prelude Shared.
     pilot family = "Shared"
     if identity == v4_mir_builtin_weak_upgrade { family = "Weak" }
-    if not v4_ty_is_generic_instance_type(owner_ty) or v4_ty_generic_arg_count(owner_ty) != 1 or v4_ty_generic_base_name(owner_ty) != family or v4_ty_type_signature_id_for_name(ty, family) >= 0 { give back "invalid Shared carrier intrinsic receiver" }
+    if identity == v4_mir_builtin_value_clone {
+        if v4_ty_native_scalar_sum_kind(ty, owner_ty) == "" { give back "invalid Shared carrier intrinsic receiver" }
+    } else if not v4_ty_is_generic_instance_type(owner_ty) or v4_ty_generic_arg_count(owner_ty) != 1 or v4_ty_generic_base_name(owner_ty) != family or v4_ty_type_signature_id_for_name(ty, family) >= 0 { give back "invalid Shared carrier intrinsic receiver" }
     -- The loan's operand must be the handle the loan's type names.
     pilot operand = word_to_int(v4_mir_snapshot_field_raw(child_row, 7))
     if operand < 0 or operand >= child or v4_ty_canonical_type(ty, v4_mir_control_row_type(values, operand)) != owner_ty { give back "invalid Shared carrier intrinsic receiver" }
@@ -8361,7 +8781,62 @@ task v4_mir_sum_list_element_place_is_valid(ty: int, places: int, values: int, p
     give back v4_mir_sum_list_holds(ty, v4_mir_snapshot_field(array_get(places, base), 10), v4_mir_snapshot_field(row, 10))
 }
 
--- A sum row that reads a list element: a UsePlace of a valid element place
+-- A carrier slot of an aggregate, as rows: a Field or Index place over a
+-- shape, tuple, fixed array or route payload whose slot has exactly the
+-- carrier's type. Meiya moves the slot out like any other owned field.
+task v4_mir_sum_slot_place_is_valid(ty: int, places: int, values: int, place: int) -> bool {
+    if place < 0 or place >= array_len(places) { give back false }
+    pilot row: word = array_get(places, place)
+    pilot base = word_to_int(v4_mir_snapshot_field_raw(row, 6))
+    if base < 0 or base >= array_len(places) or base == place { give back false }
+    pilot owner = v4_mir_snapshot_field(array_get(places, base), 10)
+    if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
+    owner = v4_ty_canonical_type(ty, owner)
+    pilot slot_ty = v4_ty_unknown
+    if v4_mir_snapshot_field(row, 4) == v4_mir_place_index {
+        pilot index = word_to_int(v4_mir_snapshot_field_raw(row, 8))
+        if index < 0 or index >= array_len(values) or not v4_ty_is_fixed_array_type(owner) { give back false }
+        slot_ty = v4_ty_fixed_array_element_type(owner)
+    } else if v4_mir_snapshot_field(row, 4) == v4_mir_place_field {
+        slot_ty = v4_mir_sum_field_type(ty, owner, v4_mir_snapshot_field(row, 7))
+    }
+    if not v4_ty_is_known(slot_ty) { give back false }
+    give back v4_ty_canonical_type(ty, slot_ty) == v4_ty_canonical_type(ty, v4_mir_snapshot_field(row, 10))
+}
+
+-- The declared type of slot `field` of a canonical aggregate type.
+task v4_mir_sum_field_type(ty: int, owner: word, field: word) -> word {
+    if v4_ty_is_tuple_type(owner) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(owner) {
+            if word_from_int(slot) == field { give back v4_ty_tuple_slot_type(owner, slot) }
+            slot += 1
+        }
+        give back v4_ty_unknown
+    }
+    pilot split = v4_index_of_from(field, ":", 0)
+    if split > 0 { give back v4_ty_route_case_field_type_for_name(ty, owner, v4_slice(field, 0, split), v4_slice(field, split + 2, field.length())) }
+    give back v4_ty_shape_field_type_for_name(ty, owner, field)
+}
+
+-- The payload of a box behind a view (`lend maybe<T>`) or a SharedMut guard
+-- local, as rows: v4_mir_place_is_boxed_carrier checks the same on live MIR.
+task v4_mir_sum_boxed_place_is_valid(ty: int, places: int, place: int) -> bool {
+    if place < 0 or place >= array_len(places) { give back false }
+    pilot row: word = array_get(places, place)
+    if v4_mir_snapshot_field(row, 4) != v4_mir_place_field or v4_mir_snapshot_field(row, 7) != v4_mir_payload_field { give back false }
+    pilot base = word_to_int(v4_mir_snapshot_field_raw(row, 6))
+    if base < 0 or base >= place { give back false }
+    pilot base_row: word = array_get(places, base)
+    if v4_mir_snapshot_field(base_row, 4) != v4_mir_place_local { give back false }
+    pilot holder = v4_mir_snapshot_field(base_row, 10)
+    pilot payload = v4_mir_snapshot_field(row, 10)
+    if v4_ty_is_lend_type(holder) { give back v4_ty_canonical_type(ty, v4_ty_lend_target_type(holder)) == v4_ty_canonical_type(ty, payload) }
+    if not v4_ty_is_generic_instance_type(holder) or v4_ty_generic_base_name(holder) != "SharedMut" or v4_ty_generic_arg_count(holder) != 1 or v4_ty_type_signature_id_for_name(ty, "SharedMut") >= 0 { give back false }
+    give back v4_ty_canonical_type(ty, v4_ty_shared_target_type(holder)) == v4_ty_canonical_type(ty, payload)
+}
+
+-- A sum row that reads a list element or a box payload: a UsePlace of a valid element place
 -- with the place's exact type, or a LoopItem over a shared list loan and an
 -- int index. "" when the row is neither.
 task v4_mir_sum_list_row_error(ty: int, values: int, places: int, value: int) -> word {
@@ -8371,7 +8846,7 @@ task v4_mir_sum_list_row_error(ty: int, values: int, places: int, value: int) ->
     pilot rhs = word_to_int(v4_mir_snapshot_field_raw(row, 8))
     if v4_mir_snapshot_field(row, 11) != "" or v4_mir_snapshot_field(row, 12) != "" or v4_mir_snapshot_field(row, 13) != "" { give back "invalid scalar sum list element row" }
     if kind == v4_mir_rvalue_use_place {
-        if rhs != -1 or not v4_mir_sum_list_element_place_is_valid(ty, places, values, lhs) or v4_mir_snapshot_field(array_get(places, lhs), 10) != v4_mir_snapshot_field(row, 10) { give back "scalar sum projection places are not yet supported" }
+        if rhs != -1 or (not v4_mir_sum_list_element_place_is_valid(ty, places, values, lhs) and not v4_mir_sum_boxed_place_is_valid(ty, places, lhs) and not v4_mir_sum_slot_place_is_valid(ty, places, values, lhs)) or v4_mir_snapshot_field(array_get(places, lhs), 10) != v4_mir_snapshot_field(row, 10) { give back "scalar sum projection places are not yet supported" }
         give back ""
     }
     if kind != v4_mir_rvalue_loop_item { give back "unsupported scalar sum rvalue" }
@@ -8381,25 +8856,45 @@ task v4_mir_sum_list_row_error(ty: int, values: int, places: int, value: int) ->
     give back ""
 }
 
--- A `lend` / `lend mut` argument of a List formal in a call a sum proof
--- checks: a loan row of exactly that mode and list type, over an owner row
--- before it, or an exact local that already holds such a loan. A loan owns
--- nothing, so it moves no carrier.
-task v4_mir_sum_list_loan_arg_is_valid(ty: int, values: int, locals: int, child: int, expected: word, mode: word) -> bool {
+-- A `lend` / `lend mut` argument in a call a sum proof checks: a loan row of
+-- exactly that mode over an owner row before it of the formal's type, or an
+-- exact local that already holds such a loan. A loan owns nothing, so it
+-- moves no carrier, a lent maybe or result included.
+task v4_mir_sum_loan_arg_is_valid(ty: int, values: int, locals: int, child: int, expected: word, mode: word) -> bool {
     if child < 0 or child >= array_len(values) { give back false }
-    pilot list_ty = v4_ty_canonical_type(ty, expected)
-    if v4_ty_is_lend_type(list_ty) or not v4_ty_is_generic_instance_type(list_ty) or v4_ty_generic_base_name(list_ty) != "List" or v4_ty_generic_arg_count(list_ty) != 1 or v4_ty_type_signature_id_for_name(ty, "List") >= 0 { give back false }
+    pilot target = v4_ty_canonical_type(ty, expected)
+    if v4_ty_is_lend_type(target) { target = v4_ty_canonical_type(ty, v4_ty_lend_target_type(target)) }
+    if not v4_ty_is_known(target) { give back false }
     pilot row: word = array_get(values, child)
     pilot loan_ty = v4_mir_snapshot_field(row, 10)
-    if not v4_ty_is_lend_type(loan_ty) or v4_ty_lend_mode(loan_ty) != mode or v4_ty_canonical_type(ty, v4_ty_lend_target_type(loan_ty)) != list_ty { give back false }
-    if v4_mir_snapshot_field(row, 11) != "" or v4_mir_snapshot_field(row, 12) != "" or v4_mir_snapshot_field(row, 13) != "" { give back false }
+    if not v4_ty_is_lend_type(loan_ty) or v4_ty_canonical_type(ty, v4_ty_lend_target_type(loan_ty)) != target { give back false }
     pilot kind = v4_mir_snapshot_field(row, 4)
+    -- A held `lend mut` also lends shared, as a reborrow.
+    if v4_ty_lend_mode(loan_ty) != mode and (kind != v4_mir_rvalue_use_local or mode != v4_ty_param_mode_lend) { give back false }
+    if v4_mir_snapshot_field(row, 11) != "" or v4_mir_snapshot_field(row, 12) != "" or v4_mir_snapshot_field(row, 13) != "" { give back false }
     if kind == v4_mir_rvalue_use_local { give back v4_mir_sum_row_local(values, locals, child) >= 0 }
     pilot wanted = v4_mir_rvalue_lend
     if mode == v4_ty_param_mode_lend_mut { wanted = v4_mir_rvalue_lend_mut }
     if kind != wanted or v4_mir_snapshot_field_raw(row, 8) != "-1" { give back false }
     pilot owner = word_to_int(v4_mir_snapshot_field_raw(row, 7))
-    give back owner >= 0 and owner < child and v4_ty_canonical_type(ty, v4_mir_control_row_type(values, owner)) == list_ty
+    give back owner >= 0 and owner < child and v4_ty_canonical_type(ty, v4_mir_control_row_type(values, owner)) == target
+}
+
+-- `Shared<C>::new(v)` with a carrier v: the closed boxing call, moving one
+-- value of exactly the box's payload type in.
+task v4_mir_sum_shared_new_row_error(ty: int, values: int, locals: int, value: int) -> word {
+    pilot row: word = array_get(values, value)
+    pilot args = v4_mir_snapshot_field(row, 12)
+    pilot owner_ty = v4_ty_canonical_type(ty, v4_mir_snapshot_field(row, 10))
+    if v4_mir_snapshot_field_raw(row, 7) != "-1" or v4_mir_snapshot_field_raw(row, 8) != "-1" or v4_mir_snapshot_field(row, 11) != "" or v4_mir_call_args_payload_count(args) != 1 { give back "invalid Shared::new carrier contract" }
+    if not v4_ty_is_generic_instance_type(owner_ty) or v4_ty_generic_base_name(owner_ty) != "Shared" or v4_ty_generic_arg_count(owner_ty) != 1 or v4_ty_type_signature_id_for_name(ty, "Shared") >= 0 { give back "invalid Shared::new carrier contract" }
+    if not v4_mir_snapshot_field(row, 6).ends_with("::new") { give back "invalid Shared::new carrier contract" }
+    pilot item = v4_mir_call_args_payload_at(args, 0)
+    if item < 0 or item >= value { give back "invalid Shared::new carrier contract" }
+    pilot item_ty = v4_mir_control_row_type(values, item)
+    if not v4_ty_is_native_scalar_sum(ty, item_ty) or v4_ty_canonical_type(ty, item_ty) != v4_ty_canonical_type(ty, v4_ty_shared_target_type(owner_ty)) { give back "scalar sum arguments require exact owning value parameters" }
+    if v4_mir_snapshot_field(array_get(values, item), 4) == v4_mir_rvalue_use_local and v4_mir_sum_row_local(values, locals, item) < 0 { give back "invalid scalar sum task argument local identity" }
+    give back ""
 }
 
 -- `xs.push(item)` with a carrier item: the closed list call over a
@@ -8441,6 +8936,39 @@ task v4_mir_sum_list_pop_row_error(ty: int, values: int, locals: int, value: int
     give back ""
 }
 
+-- The callee row of a call through a closure value, or -1.
+task v4_mir_sum_row_closure_callee(values: int, row: word) -> int {
+    if v4_mir_snapshot_field(row, 4) != v4_mir_rvalue_call or v4_mir_snapshot_field(row, 13) != "" { give back 0 - 1 }
+    pilot callee = word_to_int(v4_mir_snapshot_field_raw(row, 7))
+    if callee < 0 or callee >= array_len(values) or not v4_ty_is_closure_type(v4_mir_control_row_type(values, callee)) { give back 0 - 1 }
+    give back callee
+}
+
+-- A closure call passes its declared parameters by value and gives back the
+-- closure type's result.
+task v4_mir_sum_closure_call_error(ty: int, values: int, locals: int, value: int, callee: int) -> word {
+    pilot row: word = array_get(values, value)
+    pilot closure_ty = v4_mir_control_row_type(values, callee)
+    if callee >= value or v4_mir_snapshot_field_raw(row, 8) != "-1" or v4_mir_snapshot_field(row, 11) != "" { give back "invalid scalar sum closure call" }
+    if v4_ty_canonical_type(ty, v4_mir_snapshot_field(row, 10)) != v4_ty_canonical_type(ty, v4_ty_closure_return_type(closure_ty)) { give back "invalid scalar sum closure call result" }
+    pilot args = v4_mir_snapshot_field(row, 12)
+    pilot parameter = 0
+    pilot arg = 0
+    repeat until arg >= v4_mir_call_args_payload_count(args) {
+        pilot child = v4_mir_call_args_payload_at(args, arg)
+        if child != callee {
+            if child < 0 or child >= value or parameter >= v4_ty_closure_param_count(closure_ty) { give back "invalid scalar sum closure call argument" }
+            pilot expected = v4_ty_canonical_type(ty, v4_ty_closure_param_type(closure_ty, parameter))
+            pilot actual = v4_mir_control_row_type(values, child)
+            if (v4_ty_is_native_scalar_sum(ty, actual) or v4_ty_is_native_scalar_sum(ty, expected)) and v4_ty_canonical_type(ty, actual) != expected { give back "scalar sum arguments require exact owning value parameters" }
+            parameter += 1
+        }
+        arg += 1
+    }
+    if parameter != v4_ty_closure_param_count(closure_ty) { give back "invalid scalar sum closure call argument" }
+    give back ""
+}
+
 task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) -> word {
     pilot row: word = array_get(values, value)
     if v4_mir_snapshot_field(row, 4) != v4_mir_rvalue_call { give back "" }
@@ -8455,8 +8983,10 @@ task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) ->
     }
     if v4_mir_sum_row_callee_is_sensitive(ty, row) { required = true }
     if not required { give back "" }
+    pilot closure_callee = v4_mir_sum_row_closure_callee(values, row)
+    if closure_callee >= 0 { give back v4_mir_sum_closure_call_error(ty, values, locals, value, closure_callee) }
     pilot identity = v4_mir_snapshot_field(row, 13)
-    if v4_mir_builtin_system_identity_kind(identity) != "" or identity == "builtin::word::to_int_maybe" { give back v4_mir_sum_row_intrinsic_error(ty, values, locals, value) }
+    if v4_mir_builtin_system_identity_kind(identity) != "" or v4_mir_word_parser_identity_kind(identity) != "" { give back v4_mir_sum_row_intrinsic_error(ty, values, locals, value) }
     -- A native map get gives back a fresh maybe<V> copy of the entry's value.
     -- Its rows are checked as v4_mir_rvalue_is_builtin_map checks live MIR.
     if v4_mir_builtin_map_identity_kind(identity) == "map_get" {
@@ -8464,31 +8994,41 @@ task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) ->
         if not v4_mir_map_get_row_is_valid(ty, values, locals, value) { give back "invalid native map get contract" }
         give back ""
     }
-    if identity == v4_mir_builtin_weak_upgrade or identity == v4_mir_builtin_shared_borrow_mut or identity == v4_mir_builtin_shared_get_mut { give back v4_mir_sum_row_shared_error(ty, values, value) }
+    if identity == v4_mir_builtin_weak_upgrade or identity == v4_mir_builtin_value_clone or identity == v4_mir_builtin_shared_borrow_mut or identity == v4_mir_builtin_shared_get_mut { give back v4_mir_sum_row_shared_error(ty, values, value) }
+    if identity == v4_mir_builtin_shared_new { give back v4_mir_sum_shared_new_row_error(ty, values, locals, value) }
     if identity == "builtin::list::push" { give back v4_mir_sum_list_push_row_error(ty, values, locals, value) }
     if identity == "builtin::list::pop" { give back v4_mir_sum_list_pop_row_error(ty, values, locals, value) }
-    if identity != "" or v4_mir_snapshot_field_raw(row, 7) != "-1" or v4_mir_snapshot_field_raw(row, 8) != "-1" { give back "scalar sum calls require a resolved ordinary static task" }
-    -- A generic instance call answers with its substitution applied.
-    pilot signature = v4_mir_task_call_signature(ty, v4_mir_snapshot_field(row, 6))
-    pilot env = v4_mir_task_call_env(ty, v4_mir_snapshot_field(row, 6))
-    if signature < 0 or not v4_ty_signature_is_ordinary_static_task(ty, signature) or (env == "" and v4_ty_signature_type_generic_count(ty, signature) != 0) or v4_ty_signature_is_variadic(ty, signature) { give back "scalar sum calls require a resolved ordinary static task" }
-    if returned_type != v4_ty_canonical_type(ty, v4_ty_apply_generic_env(v4_ty_signature_return_type(ty, signature), env)) or v4_mir_snapshot_field(row, 11) != v4_ty_signature_call_abi(ty, signature) or count != v4_ty_signature_fixed_param_count(ty, signature) { give back "invalid scalar sum task call contract" }
+    if identity != "" or v4_mir_snapshot_field_raw(row, 8) != "-1" { give back "scalar sum calls require a resolved ordinary static task" }
+    -- A task by its signature, or a method of a concrete owner by its impl; a
+    -- generic instance answers with its substitution applied.
+    pilot op = v4_mir_snapshot_field(row, 6)
+    pilot definition = v4_mir_static_call_def(ty, op)
+    if definition == "" { give back "scalar sum calls require a resolved ordinary static task" }
+    pilot signature = v4_ty_lookup_signature(ty, v4_mir_callable_def_base(definition))
+    pilot abi = ""
+    if signature >= 0 {
+        if v4_mir_snapshot_field_raw(row, 7) != "-1" or not v4_ty_signature_is_ordinary_static_task(ty, signature) or v4_ty_signature_is_variadic(ty, signature) { give back "scalar sum calls require a resolved ordinary static task" }
+        if not v4_mir_def_is_generic_instance(definition) and v4_ty_signature_type_generic_count(ty, signature) != 0 { give back "scalar sum calls require a resolved ordinary static task" }
+        abi = v4_ty_signature_call_abi(ty, signature)
+    } else if v4_mir_snapshot_field_raw(row, 7) != "-1" and (count == 0 or word_to_int(v4_mir_snapshot_field_raw(row, 7)) != v4_mir_call_args_payload_at(args, 0)) { give back "invalid scalar sum method receiver" }
+    if returned_type != v4_ty_canonical_type(ty, v4_mir_callable_return_type_for_def(ty, definition)) or v4_mir_snapshot_field(row, 11) != abi or count != v4_mir_callable_param_count_for_def(ty, definition) { give back "invalid scalar sum task call contract" }
     arg = 0
     repeat until arg >= count {
         pilot child = v4_mir_call_args_payload_at(args, arg)
         if child < 0 or child >= value { give back "invalid scalar sum task argument reference" }
         pilot actual = v4_mir_control_row_type(values, child)
-        pilot expected = v4_ty_signature_param_type(ty, signature, arg)
-        if env != "" { expected = v4_ty_canonical_type(ty, v4_ty_apply_generic_env(expected, env)) }
-        pilot mode = v4_ty_signature_param_mode(ty, signature, arg)
+        pilot expected = v4_mir_callable_param_type_for_def(ty, definition, arg)
+        pilot mode = v4_mir_callable_param_mode_for_def(ty, definition, arg)
         pilot child_row: word = array_get(values, child)
-        if v4_ty_is_native_scalar_sum(ty, actual) or v4_ty_is_native_scalar_sum(ty, expected) {
+        pilot lent: bool = mode == v4_ty_param_mode_lend or mode == v4_ty_param_mode_lend_mut
+        if v4_ty_is_native_scalar_sum(ty, actual) or (v4_ty_is_native_scalar_sum(ty, expected) and not lent) {
             if actual != expected or mode != v4_ty_param_mode_value { give back "scalar sum arguments require exact owning value parameters" }
-        } else if (mode == v4_ty_param_mode_lend or mode == v4_ty_param_mode_lend_mut) and v4_mir_sum_list_loan_arg_is_valid(ty, values, locals, child, expected, mode) {
-            actual = expected
-        } else if mode == v4_ty_param_mode_lend {
-            if expected != v4_ty_word or not v4_mir_sum_row_word_loan_is_valid(values, locals, child, value) { give back "invalid scalar sum task word loan argument" }
+        } else if mode == v4_ty_param_mode_lend and expected == v4_ty_word {
+            if not v4_mir_sum_row_word_loan_is_valid(values, locals, child, value) and not v4_mir_sum_loan_arg_is_valid(ty, values, locals, child, expected, mode) { give back "invalid scalar sum task word loan argument" }
             actual = v4_ty_word
+        } else if mode == v4_ty_param_mode_lend or mode == v4_ty_param_mode_lend_mut {
+            if not v4_mir_sum_loan_arg_is_valid(ty, values, locals, child, expected, mode) { give back "invalid scalar sum task loan argument" }
+            actual = expected
         } else if mode != v4_ty_param_mode_value { give back "unsupported scalar sum task parameter mode" }
         if not v4_ty_types_compatible_in_signature(ty, signature, expected, actual) { give back "invalid scalar sum task argument type" }
         if v4_mir_snapshot_field(child_row, 4) == v4_mir_rvalue_use_local and v4_mir_sum_row_local(values, locals, child) < 0 { give back "invalid scalar sum task argument local identity" }
@@ -8498,7 +9038,7 @@ task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) ->
 }
 
 task v4_mir_sum_return_rows_error(ty: int, definition: word, blocks: int, statements: int, values: int) -> word {
-    pilot returned_type = v4_mir_callable_return_type_for_def(ty, definition)
+    pilot returned_type = v4_mir_sum_return_type(ty, definition)
     if not v4_ty_is_native_scalar_sum(ty, returned_type) { give back "" }
     pilot queue = array_new()
     pilot seen = array_new()
@@ -8557,8 +9097,9 @@ task v4_mir_sum_return_rows_error(ty: int, definition: word, blocks: int, statem
 }
 
 -- The caller has authenticated an ordinary body/signature. Formal names
--- come from that signature; mutable MIR anchors cannot hide a parameter.
-task v4_mir_system_intrinsic_formal_rows_error(ty: int, signature: int, values: int) -> word {
+-- come from that signature; mutable MIR anchors cannot hide a parameter. A
+-- closure's formals and captures are its first locals.
+task v4_mir_system_intrinsic_formal_rows_error(ty: int, definition: word, locals: int, arrivals: int, values: int) -> word {
     pilot row = 0
     repeat until row >= array_len(values) {
         pilot value: word = array_get(values, row)
@@ -8566,8 +9107,10 @@ task v4_mir_system_intrinsic_formal_rows_error(ty: int, signature: int, values: 
         pilot kind = v4_mir_builtin_system_identity_kind(identity)
         if kind != "" and v4_mir_snapshot_field(value, 4) == v4_mir_rvalue_call and v4_mir_snapshot_field(value, 6) == identity and v4_mir_snapshot_field_raw(value, 7) == "-1" and v4_mir_snapshot_field_raw(value, 8) == "-1" and v4_mir_snapshot_field(value, 11) == "" {
             pilot parameter = 0
-            repeat until parameter >= v4_ty_signature_fixed_param_count(ty, signature) {
-                if v4_mir_system_intrinsic_name_is_shadow(kind, v4_ty_signature_param_name(ty, signature, parameter)) { give back "scalar sum system intrinsic has a shadowed or invalid binding origin" }
+            repeat until parameter >= arrivals {
+                pilot formal = ""
+                if v4_mir_sum_closure_type != "" { formal = v4_mir_snapshot_field(array_get(locals, parameter), 4) } else { formal = v4_mir_callable_param_name_for_def(ty, definition, parameter) }
+                if v4_mir_system_intrinsic_name_is_shadow(kind, formal) { give back "scalar sum system intrinsic has a shadowed or invalid binding origin" }
                 parameter += 1
             }
         }
@@ -8594,30 +9137,51 @@ task v4_mir_def_is_generic_template(ty: int, definition: word) -> bool {
 task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks: int, locals: int, statements: int, places: int, values: int) -> word {
     pilot definition = v4_mir_snapshot_field(header, 3)
     if v4_mir_def_is_generic_template(ty, definition) { give back "" }
+    v4_mir_sum_closure_type = ""
+    if definition.starts_with(v4_mir_closure_def_prefix) {
+        v4_mir_sum_closure_type = v4_mir_snapshot_field(header, 5)
+        if not v4_ty_is_closure_type(v4_mir_sum_closure_type) { give back "invalid scalar sum closure identity" }
+    }
     if not v4_mir_sum_rows_are_sensitive(ty, definition, locals, values) { give back "" }
     pilot signature = v4_ty_lookup_signature(ty, definition)
     -- A generic instance authenticates against its generic task with the
     -- def's substitution applied; its name must name the same instance.
     pilot env = v4_mir_generic_def_env(definition)
-    if env != "" { signature = v4_ty_lookup_signature(ty, v4_mir_generic_def_base(definition)) }
+    if env != "" { signature = v4_ty_lookup_signature(ty, v4_mir_callable_def_base(definition)) }
     pilot parameters = 0
+    pilot arrivals = 0
     pilot body_span = V4_NO_SPAN
     if definition == v4_mir_module_init_def {
         -- The bootstrap module init has no parameters and spans the file.
         if v4_mir_snapshot_field(header, 4) != v4_mir_module_init_name { give back "invalid scalar sum module init identity" }
     } else {
-        -- A closure body has no TY task signature to authenticate its formals.
-        if definition.starts_with(v4_mir_closure_def_prefix) { give back "native closure bodies with scalar sums or system intrinsics are not yet supported" }
-        if signature < 0 or not v4_ty_signature_is_ordinary_static_task(ty, signature) or (env == "" and v4_ty_signature_type_generic_count(ty, signature) != 0) or v4_ty_signature_is_variadic(ty, signature) { give back "scalar sum body requires an ordinary nongeneric task" }
-        if env != "" {
-            -- The same def, symbol and signature text the staged call targets name.
-            if v4_mir_task_call_def(ty, v4_mir_snapshot_field(header, 4)) != definition or v4_mir_snapshot_field(header, 5) != v4_mir_generic_instance_signature(v4_mir_snapshot_field(header, 4), v4_ty_signature_display(ty, signature)) { give back "invalid scalar sum task body identity" }
-        } else if v4_mir_snapshot_field(header, 4) != v4_ty_signature_name(ty, signature) or v4_mir_snapshot_field(header, 5) != v4_ty_signature_of(ty, definition) { give back "invalid scalar sum task body identity" }
-        parameters = v4_ty_signature_fixed_param_count(ty, signature)
-        if parameters > array_len(locals) { give back "invalid scalar sum task parameter locals" }
-        pilot formal_origin_error = v4_mir_system_intrinsic_formal_rows_error(ty, signature, values)
+        pilot scope_def = definition
+        if v4_mir_sum_closure_type != "" {
+            -- A closure body has no TY task signature: its sealed closure type
+            -- names its formals, and its locals sit in the task around it.
+            scope_def = v4_mir_closure_def_root(definition)
+        } else if signature >= 0 {
+            if not v4_ty_signature_is_ordinary_static_task(ty, signature) or (env == "" and v4_ty_signature_type_generic_count(ty, signature) != 0) or v4_ty_signature_is_variadic(ty, signature) { give back "scalar sum body requires an ordinary nongeneric task" }
+            if env != "" {
+                -- The same def, symbol and signature text the staged call targets name.
+                if v4_mir_task_call_def(ty, v4_mir_snapshot_field(header, 4)) != definition or v4_mir_snapshot_field(header, 5) != v4_mir_generic_instance_signature(v4_mir_snapshot_field(header, 4), v4_ty_signature_display(ty, signature)) { give back "invalid scalar sum task body identity" }
+            } else if v4_mir_snapshot_field(header, 4) != v4_ty_signature_name(ty, signature) or v4_mir_snapshot_field(header, 5) != v4_ty_signature_of(ty, definition) { give back "invalid scalar sum task body identity" }
+        } else {
+            -- An impl method body names owner::method and its impl's display.
+            pilot base = v4_mir_callable_def_base(definition)
+            pilot item = v4_ty_impl_method_index_for_def(ty, base, 0)
+            pilot method = v4_ty_impl_method_index_for_def(ty, base, 1)
+            if item < 0 or method < 0 { give back "scalar sum body requires an ordinary nongeneric task" }
+            pilot display = v4_ty_impl_method_display(ty, item, method)
+            if env != "" { display = v4_mir_generic_instance_signature(v4_mir_snapshot_field(header, 4), display) }
+            if v4_mir_snapshot_field(header, 5) != display { give back "invalid scalar sum task body identity" }
+        }
+        parameters = v4_mir_sum_param_count(ty, definition)
+        arrivals = v4_mir_sum_arrival_count(ty, definition)
+        if arrivals > array_len(locals) { give back "invalid scalar sum task parameter locals" }
+        pilot formal_origin_error = v4_mir_system_intrinsic_formal_rows_error(ty, definition, locals, arrivals, values)
         if formal_origin_error != "" { give back formal_origin_error }
-        body_span = v4_mir_word_source_body_span(ty, definition)
+        body_span = v4_mir_word_source_body_span(ty, scope_def)
         if body_span == (V4_NO_SPAN) { give back "scalar sum task requires authoritative source scope" }
         if v4_span_file(body_span) != word_from_int(file) { give back "scalar sum task source file mismatch" }
     }
@@ -8627,11 +9191,13 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
         pilot type_text = v4_mir_snapshot_field(binding, 5)
         pilot scalar: bool = v4_ty_is_native_scalar_sum(ty, type_text)
         if not v4_mir_word_scope_fact_is_valid(v4_mir_snapshot_field(binding, 8), file, body_span, v4_mir_snapshot_field(binding, 7), scalar) { give back "invalid scalar sum local scope" }
-        if scalar and v4_mir_snapshot_field(binding, 6) != v4_ty_param_mode_value { give back "borrowed scalar sum storage is not yet supported" }
-        if row < parameters {
-            pilot formal_ty = v4_ty_signature_param_type(ty, signature, row)
-            if env != "" { formal_ty = v4_ty_canonical_type(ty, v4_ty_apply_generic_env(formal_ty, env)) }
-            if v4_mir_snapshot_field(binding, 4) != v4_ty_signature_param_name(ty, signature, row) or type_text != formal_ty or v4_mir_snapshot_field(binding, 6) != v4_ty_signature_param_mode(ty, signature, row) { give back "invalid scalar sum task parameter identity" }
+        -- Only a parameter or a capture lends a carrier: its place stays the
+        -- caller's.
+        if scalar and row >= arrivals and v4_mir_snapshot_field(binding, 6) != v4_ty_param_mode_value { give back "borrowed scalar sum storage is not yet supported" }
+        if row < parameters and v4_mir_sum_closure_type != "" {
+            if type_text != v4_mir_sum_param_type(ty, definition, row) or v4_mir_snapshot_field(binding, 6) != v4_ty_param_mode_value { give back "invalid scalar sum closure parameter identity" }
+        } else if row < parameters {
+            if v4_mir_snapshot_field(binding, 4) != v4_mir_callable_param_name_for_def(ty, definition, row) or type_text != v4_mir_callable_param_type_for_def(ty, definition, row) or v4_mir_snapshot_field(binding, 6) != v4_mir_callable_param_mode_for_def(ty, definition, row) { give back "invalid scalar sum task parameter identity" }
         }
         row += 1
     }
@@ -8662,8 +9228,8 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
     repeat until row >= array_len(places) {
         pilot place: word = array_get(places, row)
         if v4_ty_is_native_scalar_sum(ty, v4_mir_snapshot_field(place, 10)) {
-            pilot element: bool = v4_mir_sum_list_element_place_is_valid(ty, places, values, row)
-            if v4_mir_snapshot_field(place, 4) != v4_mir_place_local and v4_mir_snapshot_field(place, 4) != v4_mir_place_return and not element { give back "scalar sum projection places are not yet supported" }
+            pilot element: bool = v4_mir_sum_list_element_place_is_valid(ty, places, values, row) or v4_mir_sum_boxed_place_is_valid(ty, places, row) or v4_mir_sum_slot_place_is_valid(ty, places, values, row)
+            if v4_mir_snapshot_field(place, 4) != v4_mir_place_local and v4_mir_snapshot_field(place, 4) != v4_mir_place_return and not element { give back "scalar sum projection places are not yet supported: " + v4_mir_snapshot_field(place, 5) }
             if v4_mir_snapshot_field(place, 4) == v4_mir_place_local {
                 pilot local = word_to_int(v4_mir_snapshot_field_raw(place, 6))
                 if local < 0 or local >= array_len(locals) { give back "invalid scalar sum place local identity" }
@@ -8684,7 +9250,9 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
             if kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_loop_item {
                 error = v4_mir_sum_list_row_error(ty, values, places, row)
                 if error != "" { give back error }
-            } else if kind != v4_mir_rvalue_use_local and kind != v4_mir_rvalue_call and kind != v4_mir_rvalue_some and kind != v4_mir_rvalue_nobody and kind != v4_mir_rvalue_ok and kind != v4_mir_rvalue_err { give back "unsupported scalar sum rvalue" }
+            } else if v4_mir_capture_mode_for_kind(kind) != "" {
+                if not v4_mir_sum_capture_row_is_valid(locals, value) { give back "invalid scalar sum capture" }
+            } else if kind != v4_mir_rvalue_use_local and kind != v4_mir_rvalue_call and not v4_mir_sum_row_takes_payload(ty, values, value) and kind != v4_mir_rvalue_some and kind != v4_mir_rvalue_nobody and kind != v4_mir_rvalue_ok and kind != v4_mir_rvalue_err { give back "unsupported scalar sum rvalue" }
         }
         row += 1
     }
@@ -8702,8 +9270,35 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
     give back ""
 }
 
+-- A closure's capture of a carrier names a local of exactly that type; the
+-- closure that lists it reads the local (v4_mir_closure_capture_local).
+task v4_mir_sum_capture_row_is_valid(locals: int, row: word) -> bool {
+    if word_to_int(v4_mir_snapshot_field_raw(row, 7)) != -1 or word_to_int(v4_mir_snapshot_field_raw(row, 8)) != -1 { give back false }
+    pilot local = 0
+    repeat until local >= array_len(locals) {
+        pilot binding: word = array_get(locals, local)
+        if v4_mir_snapshot_field(binding, 4) == v4_mir_snapshot_field(row, 5) and v4_mir_snapshot_field(binding, 5) == v4_mir_snapshot_field(row, 10) { give back true }
+        local += 1
+    }
+    give back false
+}
+
+-- A carrier inside a carrier: the inner one is the payload a take, `?` or
+-- `or else` hands on. Its own row is proven as an extraction; `or else`
+-- reads a proven source and an equal fallback.
+task v4_mir_sum_row_takes_payload(ty: int, values: int, row: word) -> bool {
+    pilot kind = v4_mir_snapshot_field(row, 4)
+    pilot lhs = word_to_int(v4_mir_snapshot_field_raw(row, 7))
+    if lhs < 0 or lhs >= array_len(values) or not v4_ty_is_native_scalar_sum(ty, v4_mir_control_row_type(values, lhs)) { give back false }
+    if kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try { give back true }
+    pilot rhs = word_to_int(v4_mir_snapshot_field_raw(row, 8))
+    give back kind == v4_mir_rvalue_or_else and rhs >= 0 and rhs < array_len(values) and v4_mir_control_row_type(values, rhs) == v4_mir_snapshot_field(row, 10)
+}
+
 task v4_mir_sum_row_call_requires_body(ty: int, values: int, row: word) -> bool {
     if v4_mir_snapshot_field(row, 4) != v4_mir_rvalue_call or v4_mir_snapshot_field(row, 13) != "" { give back false }
+    -- A closure value's body is lowered with the closure, not named here.
+    if v4_mir_sum_row_closure_callee(values, row) >= 0 { give back false }
     if v4_ty_is_native_scalar_sum(ty, v4_mir_snapshot_field(row, 10)) or v4_mir_sum_row_callee_is_sensitive(ty, row) { give back true }
     pilot args = v4_mir_snapshot_field(row, 12)
     pilot arg = 0
@@ -8734,7 +9329,7 @@ task v4_mir_body_has_scalar_sum(mir: int, body: int) -> bool {
         -- The same callee rule as the staged selector: a call whose callee
         -- takes or gives back a sum makes the caller owe the row checks.
         if call_row and v4_mir_sum_row_callee_is_sensitive(ty, v4_mir_snapshot_rvalue_line(mir, body, row)) { give back true }
-        if v4_mir_rvalue_builtin_method(mir, body, row).starts_with("builtin::system::") or (call_row and v4_mir_rvalue_op(mir, body, row).starts_with("builtin::system::")) or v4_mir_rvalue_builtin_method(mir, body, row) == "builtin::word::to_int_maybe" or (call_row and v4_mir_rvalue_op(mir, body, row) == "builtin::word::to_int_maybe") { give back true }
+        if v4_mir_rvalue_builtin_method(mir, body, row).starts_with("builtin::system::") or (call_row and v4_mir_rvalue_op(mir, body, row).starts_with("builtin::system::")) or v4_mir_word_parser_identity_kind(v4_mir_rvalue_builtin_method(mir, body, row)) != "" or (call_row and v4_mir_word_parser_identity_kind(v4_mir_rvalue_op(mir, body, row)) != "") { give back true }
         row += 1
     }
     give back false
@@ -8783,12 +9378,22 @@ task v4_mir_scalar_sum_plan_preflight(mir: int) -> word {
             repeat until row >= array_len(values) or error != "" {
                 pilot value: word = array_get(values, row)
                 if v4_mir_sum_row_call_requires_body(v4_mir_ty_id(mir), values, value) {
-                    pilot signature = v4_mir_task_call_signature(v4_mir_ty_id(mir), v4_mir_snapshot_field(value, 6))
-                    pilot target = v4_mir_lookup_body_name(mir, v4_mir_snapshot_field(value, 6))
-                    if signature < 0 or target < 0 { error = "scalar sum task target body is missing" } else if v4_mir_body_is_generic_instance(mir, target) {
-                        if v4_mir_body_def(mir, target) != v4_mir_task_call_def(v4_mir_ty_id(mir), v4_mir_snapshot_field(value, 6)) or v4_mir_body_signature(mir, target) != v4_mir_generic_instance_signature(v4_mir_snapshot_field(value, 6), v4_ty_signature_display(v4_mir_ty_id(mir), signature)) { error = "scalar sum task target body identity mismatch" }
-                    } else {
-                        if v4_mir_body_def(mir, target) != v4_ty_signature_def(v4_mir_ty_id(mir), signature) or v4_mir_body_name(mir, target) != v4_ty_signature_name(v4_mir_ty_id(mir), signature) or v4_mir_body_signature(mir, target) != v4_ty_signature_of(v4_mir_ty_id(mir), v4_ty_signature_def(v4_mir_ty_id(mir), signature)) { error = "scalar sum task target body identity mismatch" }
+                    pilot definition = v4_mir_static_call_def(v4_mir_ty_id(mir), v4_mir_snapshot_field(value, 6))
+                    pilot target = v4_mir_lookup_body(mir, definition)
+                    if definition == "" or target < 0 { error = "scalar sum task target body is missing" } else {
+                        pilot signature = v4_ty_lookup_signature(v4_mir_ty_id(mir), v4_mir_callable_def_base(definition))
+                        pilot name = v4_mir_method_call_body_name(v4_mir_snapshot_field(value, 6))
+                        pilot display = ""
+                        if signature < 0 {
+                            pilot base = v4_mir_callable_def_base(definition)
+                            display = v4_ty_impl_method_display(v4_mir_ty_id(mir), v4_ty_impl_method_index_for_def(v4_mir_ty_id(mir), base, 0), v4_ty_impl_method_index_for_def(v4_mir_ty_id(mir), base, 1))
+                        } else {
+                            name = v4_mir_snapshot_field(value, 6)
+                            display = v4_ty_signature_of(v4_mir_ty_id(mir), definition)
+                            if v4_mir_body_is_generic_instance(mir, target) { display = v4_ty_signature_display(v4_mir_ty_id(mir), signature) } else { name = v4_ty_signature_name(v4_mir_ty_id(mir), signature) }
+                        }
+                        if v4_mir_body_is_generic_instance(mir, target) { display = v4_mir_generic_instance_signature(name, display) }
+                        if v4_mir_body_def(mir, target) != definition or v4_mir_body_name(mir, target) != name or v4_mir_body_signature(mir, target) != display { error = "scalar sum task target body identity mismatch" }
                     }
                 }
                 row += 1
@@ -9405,13 +10010,8 @@ task v4_mir_runtime_store_releases_global_leaves(mir_id: int, body_id: int, stmt
     if v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_assign { give back false }
     pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
     if place < 0 or v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_global { give back false }
-    pilot name = v4_mir_place_text(mir_id, body_id, place)
-    pilot global_id = 0
-    repeat until global_id >= v4_mir_global_count(mir_id) {
-        if v4_mir_global_name(mir_id, global_id) == name { give back v4_mir_runtime_global_releases_leaves(mir_id, global_id) }
-        global_id += 1
-    }
-    give back false
+    pilot global_id = v4_mir_global_id_for_name(mir_id, v4_mir_place_text(mir_id, body_id, place))
+    give back global_id >= 0 and v4_mir_runtime_global_releases_leaves(mir_id, global_id)
 }
 
 -- A Project or ProjectIndex whose operand is a call result in place.
@@ -9465,12 +10065,20 @@ task v4_mir_runtime_rvalue_is_fresh_result(mir_id: int, body_id: int, rvalue_id:
     give back kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try or kind == v4_mir_rvalue_or_else
 }
 
+-- An explicit owned erasure: a value boxed into `dyn D`, or a Shared or
+-- Weak handle that gains the vtable of its payload.
+task v4_mir_rvalue_erases_to_owned_dyn(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_unary { give back false }
+    pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
+    give back op == v4_mir_unary_dyn_box or op == v4_mir_unary_shared_dyn
+}
+
 -- A freshly built aggregate the reader owns: a call's return, a shape,
 -- tuple, array, list or map literal, or a value boxed into `dyn`.
 task v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-    if kind == v4_mir_rvalue_unary { give back v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_dyn_box }
+    if kind == v4_mir_rvalue_unary { give back v4_mir_rvalue_erases_to_owned_dyn(mir_id, body_id, rvalue_id) }
     give back kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_construct or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_map
 }
 

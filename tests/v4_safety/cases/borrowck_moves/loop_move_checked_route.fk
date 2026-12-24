@@ -1,0 +1,23 @@
+-- An arm that binds an owned payload moves it, in a loop as in a straight
+-- line.
+-- expect: reject borrowck
+-- error: Meiya refuses a move that a loop repeats
+-- error: signal.name is moved at statement
+
+
+route Signal {
+    Go { name: word }
+    Stop
+}
+task main() -> int {
+    pilot signal: Signal = Signal::Go { name: "a" + "b" }
+    pilot count = 0
+    while count < 2 {
+        count += 1
+        check route signal {
+            Signal::Go { name } -> say name
+            Signal::Stop -> break
+        }
+    }
+    give back count
+}

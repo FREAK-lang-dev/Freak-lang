@@ -1,0 +1,26 @@
+-- A loan local lends its referent again for each call, so it stays usable.
+-- bible: 4.2
+-- expect: run
+-- stdout: 2
+-- stdout: 2
+-- stdout: 2
+
+shape Ship { hp: int, name: word }
+impl Ship {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+task ship(hp: int) -> Ship { give back Ship { hp: hp, name: "s" + word_from_int(hp) } }
+task power_of(lend s: Ship) -> int { give back s.hp }
+
+task main() -> int {
+    pilot mut t = ship(4)
+    pilot m = lend mut t
+    m.hit(1)
+    m.hit(1)
+    say m.power()
+    say power_of(lend m)
+    pilot q = lend t
+    say q.power()
+    give back 0
+}

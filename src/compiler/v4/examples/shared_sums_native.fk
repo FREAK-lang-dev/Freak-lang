@@ -1,0 +1,109 @@
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, tag: tiny }
+
+task parse(w: word) -> result<int, word> { if w == "7" { give back ok(7) } give back err("bad " + w) }
+
+task ints() -> void {
+    pilot s = Shared<maybe<int>>::new(some(3))
+    pilot twin = s.clone()
+    check result s.borrow_mut() {
+        ok(g) -> {
+            say g or else 0
+            g = some(9)
+            check g {
+                got n -> say "now {n}"
+                nobody -> say "none"
+            }
+            g = nobody
+        }
+        err(e) -> say "busy"
+    }
+    pilot v = twin.borrow()
+    check v {
+        got n -> say "seen {n}"
+        nobody -> say "empty"
+    }
+    say v or else 5
+}
+
+task words() -> void {
+    pilot first: maybe<word> = some("nick" + "!")
+    pilot s = Shared::new(first)
+    pilot v = s.borrow()
+    check v {
+        got w -> say w
+        nobody -> say "none"
+    }
+    check v {
+        got w -> say w + "?"
+        nobody -> say "none"
+    }
+    pilot kept: maybe<word> = v
+    say kept or else "-"
+}
+
+task swap() -> void {
+    pilot s = Shared<maybe<word>>::new(nobody)
+    pilot t = s.clone()
+    check result t.borrow_mut() {
+        ok(g) -> {
+            g = some("a" + "b")
+            g = some("c" + "d")
+        }
+        err(e) -> say "busy"
+    }
+    pilot v = s.borrow()
+    say v or else "none"
+}
+
+task results() -> void {
+    pilot s = Shared::new(parse("7"))
+    pilot b = Shared::new(parse("x"))
+    pilot v = s.borrow()
+    pilot w = b.borrow()
+    check result v {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+    check result w {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+}
+
+task add(lend s: Shared<result<int, word>>) -> result<int, word> {
+    pilot v = s.borrow()
+    pilot n = v?
+    give back ok(n + 1)
+}
+
+shape Slot { held: Shared<maybe<Ship>>, id: int }
+
+task main() {
+    ints()
+    words()
+    swap()
+    results()
+    pilot q = Shared::new(parse("7"))
+    pilot r = Shared::new(parse("zz"))
+    check result add(lend q) {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+    check result add(lend r) {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+    pilot ship: maybe<Ship> = some(Ship { hp: 4, tag: 1 })
+    pilot slot = Slot { held: Shared::new(ship), id: 1 }
+    pilot v = slot.held.borrow()
+    check v {
+        got it -> say it.hp
+        nobody -> say "no ship"
+    }
+    pilot all: List<Shared<maybe<int>>> = [Shared<maybe<int>>::new(some(1)), Shared<maybe<int>>::new(nobody)]
+    for each h in all {
+        pilot x = h.borrow()
+        say x or else 0 - 1
+    }
+}

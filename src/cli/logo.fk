@@ -1,0 +1,953 @@
+-- ===================================================================
+-- FREAK CLI — Logos
+-- ===================================================================
+-- Plain `freak` opens with one of sixteen logos, picked at random. Each is its
+-- own little gag, not a new coat of paint: a cat holds the logo, somebody stole
+-- it, a UFO wants the A. The small wordmark in the live header varies too.
+--
+-- FREAK_LOGO=<number> pins one: number % 16 is the gag (0 is the classic logo)
+-- and number / 16 its variant (the shop sign hangs upside down in odd ones).
+-- ===================================================================
+
+pilot CLI_LOGO_CLASSIC = 0
+pilot CLI_LOGO_CAT = 1
+pilot CLI_LOGO_SIGN = 2
+pilot CLI_LOGO_UPSIDE = 3
+pilot CLI_LOGO_INSIDE = 4
+pilot CLI_LOGO_QUANTUM = 5
+pilot CLI_LOGO_MISSING = 6
+pilot CLI_LOGO_SKULL = 7
+pilot CLI_LOGO_UFO = 8
+pilot CLI_LOGO_LEGS = 9
+pilot CLI_LOGO_DOMINO = 10
+pilot CLI_LOGO_MELT = 11
+pilot CLI_LOGO_CLOSE = 12
+pilot CLI_LOGO_BUDGET = 13
+pilot CLI_LOGO_POND = 14
+-- Captain Tomoshi is off unless asked for; without her the cat steps in.
+pilot CLI_LOGO_TOMOSHI = 15
+pilot CLI_LOGO_KINDS = 16
+
+pilot cli_logo_dice = -1
+
+task cli_logo_roll() -> int {
+    if cli_logo_dice >= 0 { give back cli_logo_dice }
+    pilot wanted = process::env("FREAK_LOGO")
+    if cli_fx_decimal(wanted) { cli_logo_dice = wanted.to_int() }
+    else { cli_logo_dice = cli_fx_hash(time::now_ms() % 1000003, 29) }
+    give back cli_logo_dice
+}
+
+-- Wordmark of the live header, at most eleven columns.
+task cli_logo_wordmark() -> word {
+    pilot slot = cli_logo_roll() % 10
+    if slot == 1 { give back "F/R/E/A/K" }
+    if slot == 2 { give back "F\xc2\xb7R\xc2\xb7E\xc2\xb7A\xc2\xb7K" }
+    if slot == 3 { give back "\xc2\xabFREAK\xc2\xbb" }
+    if slot == 4 { give back "F \xd0\xaf E A K" }
+    if slot == 5 { give back "\xe2\x96\x91\xe2\x96\x92\xe2\x96\x93FREAK" }
+    if slot == 6 { give back "[F][R][EAK]" }
+    if slot == 7 { give back "FREAK!!" }
+    if slot == 8 { give back "F R \xce\x9e A K" }
+    if slot == 9 { give back "F>R>E>A>K" }
+    give back "F R E A K"
+}
+
+task cli_logo_kind() -> int {
+    pilot kind = cli_logo_roll() % CLI_LOGO_KINDS
+    if kind == CLI_LOGO_TOMOSHI and not cli_waifu_on { give back CLI_LOGO_CAT }
+    give back kind
+}
+
+-- ── Canvas ───────────────────────────────────────────
+
+-- Two columns of margin keep it inside the 74 every scene uses.
+pilot CLI_LOGO_WIDTH = 72
+pilot mut cli_logo_cells: List<int> = []
+pilot cli_logo_height = 0
+pilot cli_logo_clock = 0
+
+-- Plain text laid over one row of the canvas.
+pilot cli_logo_note = ""
+pilot cli_logo_note_row = -1
+pilot cli_logo_note_x = 0
+
+-- Inks below zero are paints, worked out per pixel.
+pilot CLI_LOGO_NEON = -1
+pilot CLI_LOGO_LAVA = -2
+-- Half there: every other pixel, dim or bright.
+pilot CLI_LOGO_GHOST = -3
+pilot CLI_LOGO_ECHO = -4
+pilot CLI_LOGO_WHITE = 112
+pilot CLI_LOGO_SHADE = 161
+
+task cli_logo_put(x: int, y: int, ink: int) -> void {
+    if x < 0 or y < 0 or x >= CLI_LOGO_WIDTH or y >= cli_logo_height { give back }
+    pilot shown = ink
+    if ink == CLI_LOGO_NEON { shown = CLI_FX_NEON + (x + y * 2 + 640 - cli_logo_clock / 20) % 64 }
+    if ink == CLI_LOGO_LAVA {
+        pilot heat = 8 + y + cli_fx_hash(x / 2, y + cli_logo_clock / 60) % 7
+        if heat > 30 { heat = 30 }
+        shown = CLI_FX_FIRE + heat
+    }
+    if ink == CLI_LOGO_GHOST or ink == CLI_LOGO_ECHO {
+        if (x + y) % 2 == 0 { give back }
+        shown = CLI_FX_DIM + (x + y) / 2 % 32
+        if ink == CLI_LOGO_GHOST { shown = CLI_FX_NEON + (x + y) % 64 }
+    }
+    cli_logo_cells[y * CLI_LOGO_WIDTH + x] = shown
+}
+
+task cli_logo_box(x: int, y: int, w: int, h: int, ink: int) -> void {
+    pilot row = 0
+    repeat until row >= h {
+        pilot col = 0
+        repeat until col >= w {
+            cli_logo_put(x + col, y + row, ink)
+            col += 1
+        }
+        row += 1
+    }
+}
+
+-- ── Letters ──────────────────────────────────────────
+
+-- F R E A K and a spare P, five by seven dots each, one column apart.
+pilot CLI_LOGO_DOTS = "#####.####..#####..###..#...#.####.#.....#...#.#.....#...#.#..#..#...##.....#...#.#.....#...#.#.#...#...#####..####..####..#####.##....####.#.....#.#...#.....#...#.#.#...#....#.....#..#..#.....#...#.#..#..#....#.....#...#.#####.#...#.#...#.#...."
+pilot CLI_LOGO_DOTS_W = 35
+-- The word at two pixels a dot, and where it starts when centred.
+pilot CLI_LOGO_WORD_W = 58
+pilot CLI_LOGO_WORD_X = 7
+
+task cli_logo_dot(which: int, x: int, y: int) -> bool {
+    if x < 0 or y < 0 or x >= 5 or y >= 7 { give back false }
+    give back CLI_LOGO_DOTS.byte_at(y * CLI_LOGO_DOTS_W + which * 6 + x) == 35
+}
+
+-- `turned` stands it on its head.
+task cli_logo_letter(which: int, x: int, y: int, wide: int, high: int, turned: bool, ink: int) -> void {
+    pilot row = 0
+    repeat until row >= 7 {
+        pilot col = 0
+        repeat until col >= 5 {
+            pilot lit = false
+            if turned { lit = cli_logo_dot(which, 4 - col, 6 - row) }
+            else { lit = cli_logo_dot(which, col, row) }
+            if lit { cli_logo_box(x + col * wide, y + row * high, wide, high, ink) }
+            col += 1
+        }
+        row += 1
+    }
+}
+
+-- A letter of the word in its usual size, pushed forward by a shadow.
+task cli_logo_solid(which: int, x: int, y: int, ink: int) -> void {
+    cli_logo_letter(which, x + 1, y + 1, 2, 2, false, CLI_LOGO_SHADE)
+    cli_logo_letter(which, x, y, 2, 2, false, ink)
+}
+
+task cli_logo_word(x: int, y: int, ink: int) -> void {
+    pilot which = 0
+    repeat until which >= 5 {
+        cli_logo_solid(which, x + which * 12, y, ink)
+        which += 1
+    }
+}
+
+-- The letter turned clockwise about its centre; 256 is a full turn.
+task cli_logo_tilt(which: int, cx: int, cy: int, angle: int, ink: int) -> void {
+    pilot down = cli_fx_wave(angle)
+    pilot along = cli_fx_wave(angle + 64)
+    pilot dy = -9
+    repeat until dy > 9 {
+        pilot dx = -9
+        repeat until dx > 9 {
+            -- Half a pixel and the letter's own half size keep these positive.
+            pilot across = dx * along + dy * down + 5 * 128
+            pilot below = dy * along - dx * down + 7 * 128
+            if across >= 0 and below >= 0 and cli_logo_dot(which, across / 256, below / 256) { cli_logo_put(cx + dx, cy + dy, ink) }
+            dx += 1
+        }
+        dy += 1
+    }
+}
+
+-- The whole word as one plate: turned by `angle`, `squash` of 128 wide (below
+-- zero shows its back).
+task cli_logo_plate(cx: int, cy: int, angle: int, squash: int, ink: int) -> void {
+    if squash == 0 { give back }
+    pilot down = cli_fx_wave(angle)
+    pilot along = cli_fx_wave(angle + 64)
+    pilot y = 0
+    repeat until y >= cli_logo_height {
+        pilot x = 0
+        repeat until x >= CLI_LOGO_WIDTH {
+            pilot dx = (x - cx) * 128 / squash
+            pilot across = dx * along + (y - cy) * down + 29 * 128
+            pilot below = (y - cy) * along - dx * down + 7 * 128
+            if across >= 0 and below >= 0 and across < CLI_LOGO_WORD_W * 128 {
+                pilot dot = across / 256
+                if cli_logo_dot(dot / 6, dot % 6, below / 256) { cli_logo_put(x, y, ink) }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+-- 0..256 between two moments.
+task cli_logo_part(t: int, from: int, upto: int) -> int {
+    if t <= from { give back 0 }
+    if t >= upto { give back 256 }
+    give back (t - from) * 256 / (upto - from)
+}
+
+-- The same, slowing down at the end.
+task cli_logo_ease(t: int, from: int, upto: int) -> int {
+    pilot rest = 256 - cli_logo_part(t, from, upto)
+    give back 256 - rest * rest / 256
+}
+
+-- ── The cat ──────────────────────────────────────────
+
+task cli_logo_cat_row(y: int) -> word {
+    if y == 0 { give back ".....d........................d....." }
+    if y == 1 { give back ".....obd....................dbo....." }
+    if y == 2 { give back ".....oloodk...kddddddk...kdoolo....." }
+    if y == 3 { give back ".....opqpoobbbolobbolobbboopqpo....." }
+    if y == 4 { give back ".....blqqlllobolobbolobolllqqlb....." }
+    if y == 5 { give back ".....bllllllooolobbolooollllllb....." }
+    if y == 6 { give back ".....dollllllllllllllllllllllod....." }
+    if y == 7 { give back ".....dlllkkkllllllllllllkkkllld....." }
+    if y == 8 { give back ".....bllkwkgkllllllllllkwkgkllb....." }
+    if y == 9 { give back "....klllkgkgkllllllllllkgkgklllk...." }
+    if y == 10 { give back "....dlllkgkgkllllllllllkgkgkllld...." }
+    if y == 11 { give back "....booolkkkllllppppllllkkklooob...." }
+    if y == 12 { give back "....bdddlllllllccppccllllllldddb...." }
+    if y == 13 { give back "....olllllllllcccddccclllllllllo...." }
+    if y == 14 { give back "....bdddlllllcdcdccdcdcllllldddb...." }
+    if y == 15 { give back "....blllllllcccddccddccclllllllb...." }
+    if y == 16 { give back "....blllllllcccccccccccclllllllb...." }
+    if y == 17 { give back "....blllllllcccccccccccclllllllb...." }
+    give back ""
+}
+
+task cli_logo_fur(code: int) -> int {
+    if code == 100 { give back CLI_FX_FIRE + 5 }
+    if code == 98 { give back CLI_FX_FIRE + 13 }
+    if code == 111 { give back CLI_FX_FIRE + 17 }
+    if code == 108 { give back CLI_FX_FIRE + 20 }
+    if code == 99 { give back CLI_FX_BONE + 15 }
+    if code == 112 or code == 113 { give back CLI_FX_NEON + 62 }
+    if code == 103 { give back CLI_FX_HULL + 6 }
+    if code == 107 { give back CLI_FX_STAR }
+    if code == 119 { give back CLI_LOGO_WHITE }
+    give back 0
+}
+
+task cli_logo_cat(t: int) -> void {
+    pilot rise = 19 - cli_logo_ease(t, 150, 700) * 19 / 256
+    -- The tail has its own opinion.
+    pilot along = 0
+    repeat until along >= 16 {
+        pilot sway = cli_fx_wave(along * 9 + t / 5) * along / 420
+        cli_logo_box(61 + sway, 18 + rise - along, 3, 1, cli_logo_fur(108 + along / 4 % 2 * 3))
+        along += 1
+    }
+    pilot nap = t > 1150 and t < 1330 or t > 1430 and t < 1560
+    pilot y = 0
+    repeat until y >= 18 {
+        pilot row = cli_logo_cat_row(y)
+        if nap and y == 7 { row = ".....dlllllllllllllllllllllllld....." }
+        if nap and y == 8 { row = ".....bllllllllllllllllllllllllb....." }
+        if nap and y == 9 { row = "....klllklllkllllllllllklllklllk...." }
+        if nap and y == 10 { row = "....dllllkkkllllllllllllkkklllld...." }
+        if nap and y == 11 { row = "....booollllllllppppllllllllooob...." }
+        pilot x = 0
+        repeat until x >= 36 {
+            pilot ink = cli_logo_fur(row.byte_at(x))
+            if ink > 0 { cli_logo_put(18 + x, y + rise, ink) }
+            x += 1
+        }
+        y += 1
+    }
+    cli_logo_box(2, 18, 68, 18, CLI_FX_FIRE + 13)
+    cli_logo_box(3, 19, 66, 16, CLI_FX_HULL + 7)
+    cli_logo_word(CLI_LOGO_WORD_X, 20, CLI_LOGO_NEON)
+    if t > 620 {
+        pilot side = 0
+        repeat until side >= 2 {
+            pilot left = 13 + side * 36
+            pilot knead = 0
+            if (t / 160 + side) % 2 == 0 and t < 1900 { knead = 1 }
+            cli_logo_box(left + 1, 15 - knead, 8, 1, cli_logo_fur(108))
+            cli_logo_box(left, 16 - knead, 10, 4, cli_logo_fur(108))
+            cli_logo_box(left + 1, 20 - knead, 8, 1, cli_logo_fur(99))
+            cli_logo_box(left + 3, 18 - knead, 1, 3, cli_logo_fur(100))
+            cli_logo_box(left + 6, 18 - knead, 1, 3, cli_logo_fur(100))
+            side += 1
+        }
+    }
+}
+
+-- ── The shop sign ────────────────────────────────────
+
+task cli_logo_sign(t: int, turned: bool) -> void {
+    -- Night, and a town that is mostly asleep.
+    pilot x = 0
+    repeat until x >= CLI_LOGO_WIDTH {
+        pilot house = x / 9
+        pilot roof = 14 + cli_fx_hash(house, 3) % 15
+        pilot y = 0
+        repeat until y >= cli_logo_height {
+            if y >= roof {
+                pilot ink = CLI_FX_HULL + 7
+                if x % 9 % 3 == 1 and y % 4 == 2 and y > roof + 1 and x % 9 < 8 and cli_fx_hash(x, y) % 5 < 2 { ink = CLI_FX_SUN + 1 }
+                if x % 9 == 8 { ink = 0 }
+                cli_logo_put(x, y, ink)
+            } else if cli_fx_hash(x, y) % 61 == 0 { cli_logo_put(x, y, CLI_FX_STAR + 3 + cli_fx_hash(x, y + t / 300) % 7) }
+            y += 1
+        }
+        x += 1
+    }
+    -- A moon, minus the part a second circle bites off.
+    pilot moon = 0
+    repeat until moon >= 81 {
+        pilot dx = moon % 9 - 4
+        pilot dy = moon / 9 - 4
+        if dx * dx + dy * dy < 19 and (dx + 3) * (dx + 3) + (dy + 1) * (dy + 1) >= 14 { cli_logo_put(60 + dx, 6 + dy, CLI_FX_SUN) }
+        moon += 1
+    }
+    -- The post it hangs from, then the box.
+    cli_logo_box(26, 0, 20, 42, CLI_FX_HULL + 2)
+    cli_logo_box(27, 1, 18, 40, CLI_FX_STAR)
+    pilot which = 0
+    repeat until which >= 5 {
+        pilot slot = which
+        if turned { slot = 4 - which }
+        -- Tubes strike one after the other; the E never quite made it.
+        pilot since = t - 250 - slot * 170
+        pilot lit = since > 260 or since > 0 and cli_fx_hash(since / 40, slot) % 2 == 0
+        if which == 2 and t < 2300 and cli_fx_hash(t / 60, 9) % 3 == 0 { lit = false }
+        pilot ink = CLI_FX_DIM + 5
+        if lit { ink = CLI_FX_NEON + which * 11 % 64 }
+        cli_logo_letter(which, 31, 1 + slot * 8, 2, 1, turned, ink)
+        which += 1
+    }
+    if t > 1100 {
+        pilot bulb = 0
+        repeat until bulb >= 40 {
+            if (bulb / 2 + t / 120) % 3 == 0 {
+                cli_logo_put(28, 1 + bulb, CLI_FX_HULL + 5)
+                cli_logo_put(43, 1 + bulb, CLI_FX_HULL + 5)
+            }
+            bulb += 1
+        }
+    }
+}
+
+-- ── Turned the wrong way ─────────────────────────────
+
+task cli_logo_upside(t: int) -> void {
+    -- One nail gives, and it swings until it is happy.
+    pilot angle = 0
+    if t > 500 { angle = cli_logo_ease(t, 500, 1200) * 128 / 256 }
+    if t > 1000 { angle += cli_fx_wave((t - 1000) / 3) * (2100 - t) / 9000 }
+    if t >= 2100 {
+        -- Settled: whole pixels, no rounding.
+        pilot which = 0
+        repeat until which >= 5 {
+            cli_logo_letter(which, 56 - which * 12, 5, 2, 2, true, CLI_LOGO_SHADE)
+            cli_logo_letter(which, 55 - which * 12, 4, 2, 2, true, CLI_LOGO_NEON)
+            which += 1
+        }
+        cli_logo_put(36, 11, CLI_FX_HULL + 5)
+        give back
+    }
+    pilot lean = angle * 2 / 128
+    cli_logo_plate(36 + 1 - lean, 11 + 1, angle, 128, CLI_LOGO_SHADE)
+    cli_logo_plate(36, 11, angle, 128, CLI_LOGO_NEON)
+    cli_logo_box(36, 11, 1, 1, CLI_FX_HULL + 5)
+}
+
+task cli_logo_inside(t: int) -> void {
+    pilot squash = 128
+    if t > 450 { squash = cli_fx_wave(64 + cli_logo_ease(t, 450, 1250) * 384 / 256) }
+    if t >= 1250 { squash = -128 }
+    -- The back of the glass: phosphor lines, and somebody's reading lamp.
+    pilot y = 0
+    repeat until y >= cli_logo_height {
+        pilot x = 0
+        if y == 0 or y == cli_logo_height - 1 { cli_logo_box(1, y, 70, 1, CLI_FX_HULL + 2) }
+        else {
+            cli_logo_put(0, y, CLI_FX_HULL + 2)
+            cli_logo_put(71, y, CLI_FX_HULL + 2)
+            repeat until x >= 70 {
+                if t > 900 and y % 2 == 1 { cli_logo_put(1 + x, y, CLI_FX_HULL + 7) }
+                if t > 900 and (x + y - 60 == 0 or x + y - 63 == 0 or x + y - 64 == 0) { cli_logo_put(1 + x, y, CLI_FX_STAR + 3) }
+                x += 1
+            }
+        }
+        y += 1
+    }
+    cli_logo_plate(36, 11, 0, squash, CLI_FX_HULL + 6)
+}
+
+-- ── Superposition ────────────────────────────────────
+
+task cli_logo_quantum(t: int) -> void {
+    -- Looking at it helps for a third of a second.
+    pilot spread = cli_logo_ease(t, 0, 500)
+    if t > 1150 { spread = 256 - cli_logo_ease(t, 1150, 1300) }
+    if t > 1650 { spread = cli_logo_ease(t, 1650, 2100) }
+    pilot copy_at = 0
+    repeat until copy_at >= 25 {
+        pilot which = copy_at % 5
+        pilot dx = (cli_fx_hash(copy_at, 5) % 61 - 30 + cli_fx_wave(t / 7 + copy_at * 40) / 24) * spread / 256
+        pilot dy = (cli_fx_hash(copy_at, 8) % 27 - 13 + cli_fx_wave(t / 9 + copy_at * 70) / 40) * spread / 256
+        pilot ink = CLI_LOGO_GHOST
+        if copy_at >= 20 { ink = CLI_LOGO_NEON }
+        if spread < 20 { ink = CLI_LOGO_WHITE }
+        pilot x = CLI_LOGO_WORD_X + which * 12 + dx
+        if x < 0 { x += 62 }
+        if x > 62 { x -= 62 }
+        pilot y = 7 + dy
+        if y < 0 { y = 0 - y }
+        if y > 14 { y = 28 - y }
+        if copy_at < 10 and ink == CLI_LOGO_GHOST { ink = CLI_LOGO_ECHO }
+        cli_logo_letter(which, x, y, 2, 2, spread > 128 and cli_fx_hash(copy_at, 2) % 4 == 0, ink)
+        copy_at += 1
+    }
+}
+
+-- ── Missing ──────────────────────────────────────────
+
+task cli_logo_missing(t: int) -> void {
+    -- A torch looks for it, then finds the marks it left on the wall.
+    pilot found = cli_logo_ease(t, 1700, 2100)
+    pilot lamp_x = 36 + cli_fx_wave(t * 256 / 1250) / 4
+    pilot lamp_y = 11 + cli_fx_wave(t * 256 / 800) / 24
+    if t > 1250 { lamp_x = 36 }
+    pilot reach = 90 + found * 6
+    pilot y = 0
+    repeat until y >= cli_logo_height {
+        pilot x = 0
+        repeat until x >= CLI_LOGO_WIDTH {
+            pilot dx = x - lamp_x
+            pilot dy = y - lamp_y
+            pilot far = dx * dx * 2 / 3 + dy * dy
+            if t > 1700 { far = dx * dx * 256 / (256 + found * 3) + dy * dy }
+            if far < reach {
+                pilot light = 7 - far * 5 / reach
+                if y % 5 == 4 or (x + y / 5 % 2 * 5) % 10 == 9 { light -= 2 }
+                if light < 0 { light = 0 }
+                pilot ink = CLI_FX_BONE + light
+                pilot dot_x = x - CLI_LOGO_WORD_X
+                if dot_x >= 0 and dot_x < 60 and y >= 4 and y < 18 and cli_logo_dot(dot_x / 12, dot_x % 12 / 2, (y - 4) / 2) { ink = CLI_FX_BONE + light / 3 }
+                cli_logo_put(x, y, ink)
+            }
+            x += 1
+        }
+        y += 1
+    }
+    -- The nails are still there.
+    if t > 1900 {
+        pilot nail = 0
+        repeat until nail >= 5 {
+            cli_logo_box(CLI_LOGO_WORD_X + 4 + nail * 12, 2, 2, 1, CLI_FX_HULL + 1)
+            nail += 1
+        }
+    }
+}
+
+-- ── Bitten ───────────────────────────────────────────
+
+task cli_logo_bite(t: int) -> void {
+    pilot step = cli_logo_part(t, 350, 1750)
+    pilot left = 74 - step * 36 / 256
+    pilot jaw = 0
+    if t < 2150 and t > 350 and t / 115 % 2 == 0 { jaw = 3 }
+    cli_logo_word(CLI_LOGO_WORD_X, 7, CLI_LOGO_NEON)
+    -- Everything right of the teeth is gone.
+    cli_logo_box(left + 3, 0, 72, cli_logo_height, 0)
+    pilot y = 0
+    repeat until y >= CLI_SKULL_H + jaw {
+        pilot at = y
+        if y >= 21 { at = y - jaw }
+        pilot x = 0
+        repeat until x >= CLI_SKULL_W {
+            if at < 21 and y >= 21 {
+                if x > 8 and x < 23 { cli_logo_put(left + x, y, CLI_FX_FIRE + 2) }
+            } else {
+                pilot code = cli_skull_art(at).byte_at(x)
+                if code != 46 {
+                    pilot ink = CLI_FX_BONE + code - 97
+                    if at >= 9 and at <= 13 and code <= 99 and x > 4 and x < 27 { ink = CLI_FX_FIRE + 14 + cli_fx_hash(x / 2, t / 90) % 12 }
+                    cli_logo_put(left + x, y, ink)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+    -- Crumbs, most of them still falling at the end of the meal.
+    pilot crumb = 0
+    repeat until crumb >= 26 {
+        pilot born = 480 + crumb * 50
+        pilot age = t - born
+        if age > 0 {
+            pilot mouth = 74 - cli_logo_part(born, 350, 1750) * 36 / 256 + 8
+            pilot fall = 18 + age * age / 22000
+            if fall > 26 { fall = 27 - crumb % 2 }
+            else { mouth -= age * (cli_fx_hash(crumb, 6) % 9) / 160 }
+            cli_logo_put(mouth, fall, CLI_FX_NEON + crumb * 5 % 64)
+        }
+        crumb += 1
+    }
+}
+
+-- ── Abducted ─────────────────────────────────────────
+
+task cli_logo_ufo(t: int) -> void {
+    pilot x = 0
+    repeat until x >= CLI_LOGO_WIDTH {
+        pilot row = cli_fx_hash(x, 41) % 40
+        if row < 15 { cli_logo_put(x, row, CLI_FX_STAR + 2 + cli_fx_hash(x, t / 260) % 9) }
+        x += 1
+    }
+    -- It parks right over the A.
+    pilot hull = -20 + cli_logo_ease(t, 0, 550) * 68 / 256
+    pilot hover = 5 + cli_fx_wave(t / 4) / 100
+    if t > 1650 {
+        pilot leave = cli_logo_part(t, 1650, 2050)
+        hull += leave * leave / 1700
+        hover -= leave * leave / 5000
+    }
+    pilot lift = cli_logo_part(t, 750, 1500) * 15 / 256
+    pilot which = 0
+    repeat until which >= 5 {
+        if which != 3 { cli_logo_solid(which, CLI_LOGO_WORD_X + which * 12, 17, CLI_LOGO_NEON) }
+        which += 1
+    }
+    if t > 550 and t < 1650 {
+        pilot y = hover + 4
+        repeat until y >= 32 {
+            pilot half = 3 + (y - hover) / 4
+            pilot dx = 0 - half
+            repeat until dx > half {
+                if (y + t / 45) % 4 != 0 or cli_fx_abs(dx) == half { cli_logo_put(hull + dx, y, CLI_FX_DIM + 19 + (y + t / 60) % 5) }
+                dx += 1
+            }
+            y += 1
+        }
+    }
+    if t < 1500 { cli_logo_letter(3, CLI_LOGO_WORD_X + 36 + cli_fx_wave(t / 2) * lift / 1400, 17 - lift, 2, 2, false, CLI_LOGO_WHITE) }
+    cli_logo_box(hull - 4, hover - 4, 9, 1, CLI_FX_HULL + 3)
+    cli_logo_box(hull - 5, hover - 3, 11, 2, CLI_FX_HULL + 3)
+    cli_logo_box(hull - 3, hover - 3, 2, 1, CLI_LOGO_WHITE)
+    cli_logo_box(hull - 10, hover - 1, 21, 1, CLI_FX_HULL)
+    cli_logo_box(hull - 13, hover, 27, 2, CLI_FX_HULL + 1)
+    cli_logo_box(hull - 9, hover + 2, 19, 1, CLI_FX_HULL + 2)
+    pilot lamp = 0
+    repeat until lamp >= 5 {
+        cli_logo_box(hull - 10 + lamp * 5, hover, 2, 1, CLI_FX_RAINBOW + (lamp * 6 + t / 30) % 32)
+        lamp += 1
+    }
+    -- What is left: a warm spot, and one light far away.
+    if t > 1650 {
+        cli_logo_box(CLI_LOGO_WORD_X + 37, 31, 9, 1, CLI_FX_FIRE + 12)
+        cli_logo_box(CLI_LOGO_WORD_X + 39, 30, 5, 1, CLI_FX_FIRE + 6)
+    }
+    if t > 2050 {
+        cli_logo_box(66, 1, 2, 1, CLI_FX_HULL + 3)
+        cli_logo_box(65, 2, 4, 1, CLI_FX_HULL)
+    }
+}
+
+-- ── On foot ──────────────────────────────────────────
+
+task cli_logo_legs(t: int) -> void {
+    cli_logo_box(0, 22, CLI_LOGO_WIDTH, 1, CLI_FX_DIM + 12)
+    pilot which = 0
+    repeat until which >= 5 {
+        -- Four of them march in together. The F overslept.
+        pilot walked = cli_logo_part(t, 0, 1100)
+        if which == 0 { walked = cli_logo_part(t, 1350, 1850) }
+        pilot away = 72
+        if which == 0 { away = 20 }
+        pilot x = CLI_LOGO_WORD_X + which * 12 - (256 - walked) * away / 256
+        pilot moving = walked < 256
+        pilot bob = 0
+        if moving and (t / 90 + which) % 2 == 0 { bob = 1 }
+        pilot stride = 0
+        if moving { stride = cli_fx_wave(t * 256 / 260 + which * 60) * 3 / 128 }
+        cli_logo_box(x + 2 + stride, 17, 2, 4, CLI_FX_STAR + 11)
+        cli_logo_box(x + 7 - stride, 17, 2, 4, CLI_FX_STAR + 9)
+        cli_logo_box(x + 2 + stride, 21, 3, 1, CLI_FX_HULL + 4)
+        cli_logo_box(x + 7 - stride, 21, 3, 1, CLI_FX_HULL + 4)
+        cli_logo_solid(which, x, 3 - bob, CLI_LOGO_NEON)
+        -- Eyes on whoever is late.
+        pilot look = 1
+        if which > 0 and t > 1100 and t < 2100 { look = 0 }
+        cli_logo_box(x, 2 - bob, 4, 4, CLI_LOGO_WHITE)
+        cli_logo_box(x + 6, 2 - bob, 4, 4, CLI_LOGO_WHITE)
+        cli_logo_box(x + look, 3 - bob, 2, 2, CLI_FX_STAR)
+        cli_logo_box(x + 6 + look, 3 - bob, 2, 2, CLI_FX_STAR)
+        which += 1
+    }
+}
+
+-- ── Dominoes ─────────────────────────────────────────
+
+task cli_logo_domino(t: int) -> void {
+    pilot which = 0
+    repeat until which >= 5 {
+        pilot fell = cli_logo_part(t, 650 + which * 190, 1000 + which * 190)
+        fell = fell * fell / 256
+        pilot most = 34
+        if which == 4 { most = 64 }
+        pilot angle = fell * most / 256
+        pilot sink = 0
+        if angle > 20 { sink = (angle - 20) / 14 }
+        cli_logo_tilt(which, 10 + which * 12 + angle / 12, 14 + sink, angle, CLI_LOGO_NEON)
+        if fell == 256 and t < 1130 + which * 190 { cli_logo_box(17 + which * 12, 19, 4, 1, CLI_FX_STAR + 9) }
+        which += 1
+    }
+    cli_logo_box(0, 21, CLI_LOGO_WIDTH, 1, CLI_FX_HULL + 1)
+    cli_logo_box(0, 22, CLI_LOGO_WIDTH, 2, CLI_FX_HULL + 7)
+    -- One finger is enough.
+    pilot poke = cli_logo_ease(t, 250, 650) - cli_logo_ease(t, 900, 1300)
+    if poke > 0 {
+        pilot tip = poke * 8 / 256 - 1
+        cli_logo_box(tip - 8, 9, 9, 3, CLI_FX_FIRE + 24)
+        cli_logo_box(tip - 1, 9, 2, 1, CLI_LOGO_WHITE)
+        cli_logo_box(tip - 8, 12, 5, 4, CLI_FX_FIRE + 22)
+    }
+}
+
+-- ── Too warm ─────────────────────────────────────────
+
+task cli_logo_melt(t: int) -> void {
+    pilot heat = cli_logo_part(t, 500, 2300)
+    pilot x = 0
+    repeat until x >= 60 {
+        pilot run = (cli_fx_hash(x / 2, 17) % 7 + 2) * heat / 256
+        pilot drip = 0
+        if cli_fx_hash(x / 2, 23) % 3 == 0 { drip = heat * (5 + cli_fx_hash(x / 2, 31) % 8) / 256 }
+        pilot last = -1
+        pilot y = 0
+        repeat until y >= 14 {
+            if cli_logo_dot(x / 12, x % 12 / 2, y / 2) {
+                pilot at = 2 + y + run * (y + 3) / 16
+                cli_logo_box(CLI_LOGO_WORD_X + x, at, 1, 2, CLI_LOGO_LAVA)
+                last = at
+            }
+            y += 1
+        }
+        if last > 0 and drip > 0 { cli_logo_box(CLI_LOGO_WORD_X + x, last + 1, 1, drip, CLI_LOGO_LAVA) }
+        x += 1
+    }
+    -- The part of the logo that is now floor.
+    pilot half = heat * 34 / 256
+    if half > 2 {
+        pilot wide = 36 + cli_fx_wave(t / 6) / 64
+        cli_logo_box(wide - half + 2, 25, half * 2 - 4, 1, CLI_FX_FIRE + 27)
+        cli_logo_box(36 - half, 26, half * 2, 1, CLI_FX_FIRE + 22)
+        cli_logo_box(37 - half, 27, half * 2 - 2, 1, CLI_FX_FIRE + 13)
+    }
+}
+
+-- ── Too close ────────────────────────────────────────
+
+task cli_logo_close(t: int) -> void {
+    -- Size of a dot in 1/64 pixel: two pixels, then rather more.
+    pilot near = cli_logo_part(t, 400, 1150)
+    pilot size = 128 + near * near / 256 * 330 / 256
+    if t > 1150 { size -= cli_fx_wave((t - 1150) / 2) * (1700 - t) / 5000 }
+    if t >= 1700 { size = 458 }
+    pilot y = 0
+    repeat until y >= cli_logo_height {
+        pilot x = 0
+        repeat until x >= CLI_LOGO_WIDTH {
+            -- It comes at you nose first, and its nose is the A.
+            pilot aim = 14 * 64 + 32 + near * 3 / 2
+            pilot across = (x - 36) * 4096 / size + aim
+            pilot below = (y - 14) * 4096 / size + 224
+            if across >= 0 and below >= 0 and across < 29 * 64 {
+                pilot dot = across / 64
+                if cli_logo_dot(dot / 6, dot % 6, below / 64) {
+                    pilot ink = CLI_LOGO_NEON
+                    if near > 200 and (across % 64 < 9 or below % 64 < 9) { ink = CLI_LOGO_WHITE }
+                    cli_logo_put(x, y, ink)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+-- ── The budget ran out ───────────────────────────────
+
+task cli_logo_budget(t: int) -> void {
+    pilot open = cli_logo_ease(t, 900, 1600) * 25 / 256
+    pilot x = 0
+    repeat until x >= CLI_LOGO_WIDTH {
+        pilot side = cli_fx_abs(x * 2 - 71) / 2
+        pilot y = 0
+        repeat until y >= cli_logo_height {
+            if y < 2 { cli_logo_put(x, y, CLI_FX_HULL + 5) }
+            else if side >= open {
+                -- Folds of a red curtain that swing while it moves.
+                pilot fold = (side - open) * 256 / (11 - open / 5) + y * 3
+                pilot ink = CLI_FX_FIRE + 6 + (cli_fx_wave(fold) + 128) / 52
+                if t < 900 {
+                    -- Drum roll: two spotlights that cannot agree.
+                    pilot sway = cli_fx_wave(t / 3) / 5
+                    pilot high = (y - 9) * (y - 9)
+                    if (x - 36 - sway) * (x - 36 - sway) + high < 50 or (x - 36 + sway) * (x - 36 + sway) + high < 50 { ink += 12 }
+                }
+                cli_logo_put(x, y, ink)
+            }
+            y += 1
+        }
+        x += 1
+    }
+    if t > 1750 {
+        cli_logo_note = C_DIM + "freak" + C_RESET
+        cli_logo_note_row = 5
+        cli_logo_note_x = 33
+    }
+}
+
+-- ── The other language in the water ──────────────────
+
+task cli_logo_pond(t: int) -> void {
+    pilot x = 0
+    repeat until x >= CLI_LOGO_WIDTH {
+        pilot row = cli_fx_hash(x, 77) % 60
+        if row < 15 { cli_logo_put(x, row, CLI_FX_STAR + 2 + cli_fx_hash(x, t / 300) % 8) }
+        x += 1
+    }
+    cli_logo_word(CLI_LOGO_WORD_X, 1, CLI_LOGO_NEON)
+    -- PEAK is FREAK's sibling language. It lives down there.
+    pilot swap = cli_logo_part(t, 900, 1700)
+    pilot y = 17
+    repeat until y >= cli_logo_height {
+        pilot deep = y - 17
+        pilot shift = cli_fx_wave(deep * 38 + t / 4) * (deep + 6) / 2400
+        if t > 900 and t < 1700 { shift += cli_fx_wave(deep * 60 + t) / 24 }
+        x = 0
+        repeat until x >= CLI_LOGO_WIDTH {
+            pilot ink = CLI_FX_HULL + 7
+            if cli_fx_hash(x / 5, deep * 7 + t / 400) % 17 == 0 { ink = CLI_FX_DIM + 20 }
+            pilot at = x + shift
+            pilot row = 6 - deep / 2
+            pilot lit = false
+            if row >= 0 {
+                if cli_fx_hash(x / 3, deep) % 256 >= swap {
+                    pilot spot = at - CLI_LOGO_WORD_X
+                    if spot >= 0 and spot < 60 { lit = cli_logo_dot(spot / 12, spot % 12 / 2, row) }
+                } else {
+                    pilot spot = at - 13
+                    if spot >= 0 and spot < 48 {
+                        pilot which = spot / 12 + 1
+                        if which == 1 { which = 5 }
+                        lit = cli_logo_dot(which, spot % 12 / 2, row)
+                    }
+                }
+            }
+            if lit { ink = CLI_FX_NEON + (30 + deep + x / 6) % 64 }
+            cli_logo_put(x, y, ink)
+            x += 1
+        }
+        y += 1
+    }
+}
+
+-- ── On the Captain's head ────────────────────────────
+
+task cli_logo_tomoshi(t: int) -> void {
+    -- She is waiting for the logo. It arrives.
+    pilot fall = cli_logo_part(t, 800, 1050)
+    pilot top = -16 + fall * fall / 256 * 21 / 256
+    pilot hit = t - 1050
+    if hit > 0 and hit < 240 { top -= hit * (240 - hit) / 3600 }
+    pilot duck = 0
+    if hit > 0 and hit < 200 { duck = 2 }
+    pilot mood = CLI_WAIFU_IDLE
+    if t > 450 and t < 800 { mood = CLI_WAIFU_TALK }
+    if hit > 0 { mood = CLI_WAIFU_BLINK }
+    if hit > 350 { mood = CLI_WAIFU_JUDGE }
+    if hit > 900 { mood = CLI_WAIFU_DERE }
+    pilot y = 0
+    repeat until y >= 28 {
+        pilot row = cli_waifu_pixels(mood, y + 3)
+        pilot x = 0
+        repeat until x >= row.length() {
+            pilot ink = cli_waifu_ink(row, x)
+            if ink > 0 { cli_logo_put(20 + x, y + 10 + duck, ink) }
+            x += 1
+        }
+        y += 1
+    }
+    if t > 800 { cli_logo_word(CLI_LOGO_WORD_X, top, CLI_LOGO_NEON) }
+    if hit > 0 and hit < 700 {
+        pilot star = 0
+        repeat until star >= 6 {
+            pilot turn = star * 43 + hit / 3
+            cli_logo_box(36 + cli_fx_wave(turn) / 5, 22 + cli_fx_wave(turn + 64) / 24, 2, 1, CLI_FX_HULL + 5)
+            star += 1
+        }
+    }
+}
+
+-- ── The show ─────────────────────────────────────────
+
+-- Pixels high (even), and how long until it holds still.
+task cli_logo_rows(kind: int) -> int {
+    if kind == CLI_LOGO_CAT { give back 18 }
+    if kind == CLI_LOGO_SIGN { give back 21 }
+    if kind == CLI_LOGO_UPSIDE or kind == CLI_LOGO_INSIDE or kind == CLI_LOGO_MISSING { give back 11 }
+    if kind == CLI_LOGO_QUANTUM or kind == CLI_LOGO_SKULL or kind == CLI_LOGO_MELT or kind == CLI_LOGO_CLOSE { give back 14 }
+    if kind == CLI_LOGO_UFO or kind == CLI_LOGO_POND { give back 16 }
+    if kind == CLI_LOGO_LEGS or kind == CLI_LOGO_DOMINO { give back 12 }
+    if kind == CLI_LOGO_BUDGET { give back 9 }
+    give back 19
+}
+
+task cli_logo_span(kind: int) -> int {
+    if kind == CLI_LOGO_QUANTUM or kind == CLI_LOGO_UFO or kind == CLI_LOGO_MISSING { give back 2600 }
+    if kind == CLI_LOGO_SIGN or kind == CLI_LOGO_MELT or kind == CLI_LOGO_TOMOSHI { give back 2500 }
+    if kind == CLI_LOGO_CLOSE { give back 2000 }
+    give back 2300
+}
+
+-- What the line under it says at time `t`.
+task cli_logo_line(kind: int, t: int) -> word {
+    if kind == CLI_LOGO_CAT and t > 900 { give back "The cat found it. The cat will not be giving it back." }
+    if kind == CLI_LOGO_SIGN and t > 1100 {
+        if cli_logo_roll() / CLI_LOGO_KINDS % 2 == 1 { give back "The sign guy says he followed the drawing." }
+        give back "Open all night. The E is still in training."
+    }
+    if kind == CLI_LOGO_UPSIDE and t > 1200 { give back "The logo is fine. Please turn your monitor." }
+    if kind == CLI_LOGO_INSIDE and t > 1250 { give back ".won lanimret eht edisni era uoY" }
+    if kind == CLI_LOGO_QUANTUM {
+        if t > 1650 { give back "It is everywhere until you look at it. So stop looking at it." }
+        if t > 1150 { give back "There!" }
+    }
+    if kind == CLI_LOGO_MISSING {
+        if t > 2050 { give back "WHO TOOK THE LOGO?" }
+        if t > 1500 { give back "It was right here yesterday..." }
+        if t > 1000 { give back "...what?" }
+        if t > 450 { give back "Huh?" }
+    }
+    if kind == CLI_LOGO_SKULL and t > 1750 { give back "It ate the AK. Now we are just FRE." }
+    if kind == CLI_LOGO_UFO and t > 1650 { give back "They only wanted the A. Rude." }
+    if kind == CLI_LOGO_LEGS and t > 1250 {
+        if t > 1900 { give back "They have legs now. The F overslept." }
+        give back "...where is the F?"
+    }
+    if kind == CLI_LOGO_DOMINO and t > 1500 { give back "Somebody pushed the F." }
+    if kind == CLI_LOGO_MELT and t > 1200 { give back "We put 1000 percent lava near the logo. This is on us." }
+    if kind == CLI_LOGO_CLOSE and t > 1150 { give back "Too close! Too close! Personal space!" }
+    if kind == CLI_LOGO_BUDGET and t > 1900 { give back "(The logo budget went to the lava.)" }
+    if kind == CLI_LOGO_POND and t > 1500 { give back "The reflection says PEAK. We do not talk about PEAK." }
+    if kind == CLI_LOGO_TOMOSHI {
+        if t > 1950 { give back "\"I-I caught it. Obviously. That was the plan, idiot.\"" }
+        if t > 1050 { give back "*bonk*" }
+        if t > 450 { give back "\"Where is that logo? It had better not be l--\"" }
+    }
+    give back ""
+}
+
+task cli_logo_draw(kind: int, t: int) -> void {
+    if kind == CLI_LOGO_CAT { cli_logo_cat(t) }
+    if kind == CLI_LOGO_SIGN { cli_logo_sign(t, cli_logo_roll() / CLI_LOGO_KINDS % 2 == 1) }
+    if kind == CLI_LOGO_UPSIDE { cli_logo_upside(t) }
+    if kind == CLI_LOGO_INSIDE { cli_logo_inside(t) }
+    if kind == CLI_LOGO_QUANTUM { cli_logo_quantum(t) }
+    if kind == CLI_LOGO_MISSING { cli_logo_missing(t) }
+    if kind == CLI_LOGO_SKULL { cli_logo_bite(t) }
+    if kind == CLI_LOGO_UFO { cli_logo_ufo(t) }
+    if kind == CLI_LOGO_LEGS { cli_logo_legs(t) }
+    if kind == CLI_LOGO_DOMINO { cli_logo_domino(t) }
+    if kind == CLI_LOGO_MELT { cli_logo_melt(t) }
+    if kind == CLI_LOGO_CLOSE { cli_logo_close(t) }
+    if kind == CLI_LOGO_BUDGET { cli_logo_budget(t) }
+    if kind == CLI_LOGO_POND { cli_logo_pond(t) }
+    if kind == CLI_LOGO_TOMOSHI { cli_logo_tomoshi(t) }
+}
+
+task cli_logo_frame(kind: int, t: int) -> word {
+    pilot rows = cli_logo_rows(kind)
+    pilot cells = rows * 2 * CLI_LOGO_WIDTH
+    cli_logo_height = rows * 2
+    cli_logo_clock = t
+    cli_logo_note_row = -1
+    pilot index = 0
+    repeat until index >= cells {
+        if index < cli_logo_cells.length() { cli_logo_cells[index] = 0 }
+        else { cli_logo_cells.push(0) }
+        index += 1
+    }
+    cli_logo_draw(kind, t)
+    pilot builder = word_builder::with_capacity(65536)
+    pilot row = 0
+    repeat until row >= rows {
+        word_builder::append(builder, "  ")
+        pilot x = 0
+        repeat until x >= CLI_LOGO_WIDTH {
+            if row == cli_logo_note_row and x == cli_logo_note_x {
+                word_builder::append(builder, cli_logo_note)
+                x += 5
+            }
+            word_builder::append(builder, cli_fx_cell(cli_logo_cells[row * 2 * CLI_LOGO_WIDTH + x], cli_logo_cells[(row * 2 + 1) * CLI_LOGO_WIDTH + x]))
+            x += 1
+        }
+        word_builder::append(builder, "\x1b[K\n")
+        row += 1
+    }
+    pilot line = cli_logo_line(kind, t)
+    if line != "" {
+        if line == "WHO TOOK THE LOGO?" { line = C_BOLD + cli_fx_ink(CLI_FX_HULL + 4) + line }
+        line = "  " + C_BWHITE + line + C_RESET
+    }
+    word_builder::append(builder, line + "\x1b[K\n")
+    give back word_builder::finish(builder)
+}
+
+-- Show today's logo, two to three seconds.
+task cli_logo_show() -> void {
+    pilot kind = cli_logo_kind()
+    if kind == CLI_LOGO_CLASSIC { cli_fx_show_logo() give back }
+    pilot span = cli_logo_span(kind)
+    cli_fx_palette_ready()
+    say ""
+    pilot started = time::monotonic_ns() / 1000000
+    pilot local = 0
+    pilot up = ""
+    repeat until local >= span {
+        io::write(CLI_FX_BEGIN + up + cli_logo_frame(kind, local) + CLI_FX_END)
+        up = "\x1b[" + word_from_int(cli_logo_rows(kind) + 1) + "A\r"
+        time::sleep(CLI_FX_FRAME_MS)
+        local = time::monotonic_ns() / 1000000 - started
+    }
+    io::write(CLI_FX_BEGIN + up + cli_logo_frame(kind, span) + CLI_FX_END)
+}
+
+task cli_logo_tagline() -> word {
+    pilot slot = cli_fx_hash(cli_logo_roll(), 5) % 12
+    if slot == 0 { give back "Rated E for Excessive Engineering." }
+    if slot == 1 { give back "Compiled with love. And 30 frames a second." }
+    if slot == 2 { give back "The weirdness is load-bearing." }
+    if slot == 3 { give back "Side effects may include plot armor." }
+    if slot == 4 { give back "No beach episode. Only borrow checking." }
+    if slot == 5 { give back "This is not even its final form." }
+    if slot == 6 { give back "Now with 1000 percent more unnecessary lava." }
+    if slot == 7 { give back "Memory-safe? Emotionally? No promises." }
+    if slot == 8 { give back "Your code called. It wants a character arc." }
+    if slot == 9 { give back "Powered by LLVM and unresolved feelings." }
+    if slot == 10 { give back "Self-hosting. Self-aware. Self-conscious." }
+    give back "Side characters compile too."
+}

@@ -87,7 +87,7 @@ Hardcoding is not forbidden. Unexplained hardcoding is. The full rules (maintain
 Key facts:
 - Files use the `.fk` extension
 - The authoritative spec is `freak-full-bible.md` — if code disagrees with the bible, **the bible wins**
-- Version name: **Alternative-4 Edition** — current release **v0.16.1 "Afterburner"**
+- Version name: **Alternative-4 Edition** — current release **v0.16.2 "Afterburner"**
 - The self-hosting compiler (`freakc_self.exe`) is a major credibility milestone and should be prominently featured in public materials
 
 ---
@@ -174,7 +174,6 @@ Freak-lang/
 │   ├── hello.fk               # Canonical hello world
 │   ├── anime.fk
 │   ├── closures.fk
-│   ├── maybe.fk
 │   ├── operator_overload.fk
 │   ├── process.fk
 │   ├── bytes.fk
@@ -488,15 +487,17 @@ freak run file.fk                # build and execute
 freak check file.fk              # type check only
 freak transpile file.fk          # transpile only (emit .c or .ll)
 freak --version                  # show version
-freak help                       # show help
+freak                            # logo and where to start
+freak help                       # every command and flag
 freak flex                       # reel of every CLI scene
 # Motion flags for any command: --motion=1000|full|reduced|off, --reduced-motion,
 # --no-animation (env FREAK_MOTION). Pipes and CI always get plain output.
+# --waifu (env FREAK_WAIFU=1): Captain Tomoshi, off by default. FREAK_LOGO=<n> pins the logo.
 freak test                       # run regression suite (wraps tests/suite/run_tests.py)
 freak doc file.fk -o doc         # HTML docs from --- / --! doc comments (V4 front end, bible §13.1)
 freak doc file.fk --test         # build and run the ```freak examples in those docs
 
-# Hangar package manager (standalone or via freak)
+# Hangar package manager (its own command)
 hangar init                       # create project skeleton + hangar.toml
 hangar add pkg repo               # add dependency
 hangar remove pkg                 # remove dependency
@@ -504,7 +505,6 @@ hangar install                    # install all dependencies
 hangar install freak              # download freak binary
 hangar version                    # show project version
 hangar version patch              # bump patch version
-# Also available as: freak hangar <cmd>
 
 # Legacy Python CLI (still available as bootstrap)
 python -m freakc build file.fk
@@ -545,7 +545,7 @@ freak-ui = { git = "https://github.com/yourname/freak-ui", version = "latest" }
 muvluv   = { git = "https://github.com/FREAK-lang-dev/muvluv", version = "latest" }
 ```
 
-Dependencies install to `hangar_modules/` (or `hangar_cache/` for downloaded deps).
+Dependencies are stored by content hash in the project's `.freak/store/` and pinned in `hangar.lock` (schema 2). `hangar_modules/` is only for projects with an older lock.
 
 **Hangar cannot bootstrap FREAK itself** — an external install script is the necessary distribution entry point. This is a known architectural constraint.
 

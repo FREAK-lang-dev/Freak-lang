@@ -148,7 +148,10 @@ static uint32_t freak_json_add_node(freak_json_document *d, int kind, size_t pos
     if (d->error[0]) return 0;
     if (d->count == FREAK_JSON_NODE_LIMIT) { freak_json_error(d, pos, "node limit exceeded"); return 0; }
     if (d->count == d->capacity) {
-        size_t cap = d->capacity ? d->capacity * 2 : 16;
+        /* Start small: built documents are often a handful of nodes, and a
+           first table over the allocator's small-chunk cache sends every
+           document through the slow allocation path. */
+        size_t cap = d->capacity ? d->capacity * 2 : 4;
         freak_json_node *grown = realloc(d->nodes, cap * sizeof(*grown));
         if (!grown) freak_json_fail("out of memory growing nodes");
         memset(grown + d->capacity, 0, (cap - d->capacity) * sizeof(*grown));

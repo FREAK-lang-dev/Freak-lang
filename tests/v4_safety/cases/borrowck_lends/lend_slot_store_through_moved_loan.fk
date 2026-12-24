@@ -1,0 +1,20 @@
+-- The loan of p moved from o to q: Meiya follows a store through q by q's
+-- text only, so the store that would leave p.r dangling is named.
+-- bible: 4.1
+-- expect: reject codegen
+-- error: native writes that store a loan into storage the task borrows are not yet supported: q . h . r
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+shape Outer { h: lend mut Peek }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    if true {
+        pilot o = Outer { h: lend mut p }
+        pilot q = o
+        pilot t = Ship { hp: 5 }
+        q.h.r = lend t
+    }
+    give back p.r.hp
+}

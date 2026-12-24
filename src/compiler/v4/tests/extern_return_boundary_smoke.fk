@@ -31,7 +31,7 @@ task v4_extern_return_old_parity(hir: int, item: int) -> bool {
         pilot end = v4_parse_extern_member_end_token(tree, node, member)
         if v4_ty_extern_member_return_surface_from_hir(hir, item, member) != v4_ty_task_return_from_tokens(stream, start, end) { valid = false }
         if v4_hir_extern_member_return_span(hir, item, member) != v4_ty_task_return_span_from_tokens(stream, start, end) { valid = false }
-        if v4_hir_extern_member_span(hir, item, member) != v4_ty_span_from_tokens(stream, start, end) { valid = false }
+        if v4_hir_extern_member_span(hir, item, member) != v4_hir_form_trimmed_span(stream, start, end) { valid = false }
         member += 1
     }
     give back valid
@@ -82,7 +82,7 @@ task v4_extern_return_boundary_run() -> void {
     -- member span begins with "task answer"; +6 is inside the answer token.
     pilot hover_offset = v4_span_start(member_span) + 6
     pilot hover_stream = v4_hir_item_stream_id(hir)
-    pilot hover_token = v4_editor_token_at(hover_stream, hover_offset)
+    pilot hover_token = v4_hir_cursor_at(hover_stream, hover_offset)
     pilot hover = v4_hover_text_cached(path, src, hover_offset)
     pilot completion = v4_completion_text_cached(path, src, src.length())
     pilot completion_id = 0

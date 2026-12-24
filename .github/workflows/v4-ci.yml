@@ -552,6 +552,8 @@ jobs:
             llvm: windows-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      FREAK_LTO_CACHE: ${{ github.workspace }}/.lto-cache
 
     steps:
       - uses: actions/checkout@v4
@@ -587,6 +589,18 @@ jobs:
       - name: Fetch and trim the pinned LLVM (checksum-checked)
         run: python -B -u src/compiler/v4/tools/build_llvm_bridge.py --fetch-only
 
+      # LLVM's macOS libraries are ThinLTO bitcode, so each link compiles LLVM
+      # again unless ld finds its earlier work in FREAK_LTO_CACHE. Merge queue
+      # runs can only read caches saved on main, so the nightly run saves it.
+      - name: Restore compiled LLVM for the macOS links
+        id: lto-cache
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@v6
+        with:
+          path: .lto-cache
+          key: lto-bridge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ hashFiles('src/compiler/v4/llvm_bridge/**', 'src/compiler/v4/tools/build_llvm_bridge.py') }}
+          restore-keys: lto-bridge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-
+
       - name: Build the bridge probes and run them at O0 to O3
         run: python -B -u src/compiler/v4/tools/build_llvm_bridge.py --check --v4
 
@@ -607,8 +621,10 @@ jobs:
 
       # B2 measurements per platform (report only: times, peak memory, object
       # sizes, and the binary size LLVM adds). The runner's Clang is not the
-      # pinned LLVM, so the times compare two LLVM versions.
+      # pinned LLVM, so the times compare two LLVM versions. No number here can
+      # fail the job, so the merge queue skips it; nightly and manual runs keep it.
       - name: Measure the in-process route (report only)
+        if: github.event_name != 'merge_group'
         run: python -B -u benchmarks/v4/llvm_inprocess_measure.py --runs 1
 
       # B3: freak's own link plan on arm64 Linux (glibc's loader and
@@ -618,14 +634,26 @@ jobs:
         if: runner.os != 'Windows'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
 
+      - name: Save compiled LLVM for the macOS links
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.lto-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .lto-cache
+          key: lto-bridge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ hashFiles('src/compiler/v4/llvm_bridge/**', 'src/compiler/v4/tools/build_llvm_bridge.py') }}
+
   v4-runtime-helpers:
-    name: V4 native runtime helpers (${{ matrix.os }})
+    name: V4 runtime helpers (${{ matrix.os }}, ${{ matrix.part }})
     if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
         # Pull requests: Linux only; merge queue and manual runs: all three.
         os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        # Word bounds takes about as long as every other helper together, so it
+        # has its own machine, along with the hot loop runs that take timings.
+        # Test and upload steps name their part; tests/test_ci_job_parts.py
+        # checks that none is left without one.
+        part: [helpers, word-bounds]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -648,11 +676,11 @@ jobs:
         run: choco install llvm -y
 
       - name: V4 runtime helper oracle unit tests (parallel)
+        if: matrix.part == 'helpers'
         shell: bash
         run: |
           set -euo pipefail
           tasks=$(cat <<'EOF'
-          [word-bounds-oracle] python -B -u -m unittest discover -s tests -p test_v4_word_bounds_codegen.py -v
           [c-integer-oracle] python -B -u -m unittest discover -s tests -p test_v4_c_integer_oracle.py -v
           [c-integer-runtime] python -B -u -m unittest discover -s tests -p test_v4_c_integer_runtime.py -v
           [fs-read-bridge] python -B -u -m unittest discover -s tests -p test_v4_fs_read_bridge.py -v
@@ -690,11 +718,11 @@ jobs:
           PY
 
       - name: V4 native runtime helper gates (parallel)
+        if: matrix.part == 'helpers'
         shell: bash
         run: |
           set -euo pipefail
           tasks=$(cat <<EOF
-          [word-bounds-plain] python -B -u tests/v4_word_bounds_codegen.py --plain --work "$RUNNER_TEMP/word-bounds-codegen-plain"
           [owned-word-plain] python -B -u tests/v4_owned_word_codegen.py --plain
           [word-lower-plain] python -B -u tests/v4_word_lower_codegen.py --plain --work "$RUNNER_TEMP/word-lower-codegen-plain" --report "$RUNNER_TEMP/word-lower-codegen-plain.json"
           [numeric-codegen-plain] python -B -u tests/v4_checked_numeric_codegen.py --plain --snapshot-control --work "$RUNNER_TEMP/numeric-codegen-plain" --json "$RUNNER_TEMP/numeric-codegen-plain.json"
@@ -716,7 +744,6 @@ jobs:
           )
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             tasks+=$'\n'$(cat <<EOF
-          [word-bounds-sanitized] python -B -u tests/v4_word_bounds_codegen.py --work "$RUNNER_TEMP/word-bounds-codegen-sanitized"
           [owned-word-sanitized] python -B -u tests/v4_owned_word_codegen.py
           [word-lower-sanitized] python -B -u tests/v4_word_lower_codegen.py --work "$RUNNER_TEMP/word-lower-codegen-sanitized" --report "$RUNNER_TEMP/word-lower-codegen-sanitized.json"
           [numeric-codegen-sanitized] python -B -u tests/v4_checked_numeric_codegen.py --snapshot-control --work "$RUNNER_TEMP/numeric-codegen-sanitized" --json "$RUNNER_TEMP/numeric-codegen-sanitized.json"
@@ -743,15 +770,34 @@ jobs:
           fi
           printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
+      - name: V4 Word bounds oracle and native gates (parallel)
+        if: matrix.part == 'word-bounds'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tasks=$(cat <<EOF
+          [word-bounds-oracle] python -B -u -m unittest discover -s tests -p test_v4_word_bounds_codegen.py -v
+          [word-bounds-plain] python -B -u tests/v4_word_bounds_codegen.py --plain --work "$RUNNER_TEMP/word-bounds-codegen-plain"
+          EOF
+          )
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            tasks+=$'\n'$(cat <<EOF
+          [word-bounds-sanitized] python -B -u tests/v4_word_bounds_codegen.py --work "$RUNNER_TEMP/word-bounds-codegen-sanitized"
+          EOF
+            )
+          fi
+          printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
+
       - name: Checked integer hot-loop native portability and measured helper control
+        if: matrix.part == 'word-bounds'
         run: python -B -u tests/v4_int_inline_runtime_bench.py --plain --work "${{ runner.temp }}/int-inline-runtime-plain"
 
       - name: Checked integer hot-loop mandatory sanitizer and ownership gate
-        if: runner.os == 'Linux'
+        if: matrix.part == 'word-bounds' && runner.os == 'Linux'
         run: python -B -u tests/v4_int_inline_runtime_bench.py --work "${{ runner.temp }}/int-inline-runtime-sanitized"
 
       - name: Preserve checked integer runtime source, LLVM, native and timing evidence
-        if: always()
+        if: always() && matrix.part == 'word-bounds'
         uses: actions/upload-artifact@v4
         with:
           name: v4-int-inline-runtime-${{ matrix.os }}
@@ -759,7 +805,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve Word bounds compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'word-bounds'
         uses: actions/upload-artifact@v4
         with:
           name: v4-word-bounds-codegen-${{ matrix.os }}
@@ -767,7 +813,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve closed scalar Sum compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-scalar-sum-codegen-${{ matrix.os }}
@@ -775,7 +821,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve training and conditional compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-training-if-native-${{ matrix.os }}
@@ -783,7 +829,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve typed OS and entry source, compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-typed-os-entry-codegen-${{ matrix.os }}
@@ -791,7 +837,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve target C integer oracle evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-c-integer-oracle-${{ matrix.os }}
@@ -799,7 +845,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve checked32 C helper source, compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-checked32-runtime-${{ matrix.os }}
@@ -807,7 +853,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve filesystem read bridge source, compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-fs-read-bridge-${{ matrix.os }}
@@ -815,7 +861,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve private compiler array source, compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-compiler-arrays-${{ matrix.os }}
@@ -823,7 +869,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve checked word integer parser evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-word-parse-${{ matrix.os }}
@@ -831,7 +877,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve Unicode lowercase generated-code evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-word-lower-codegen-${{ matrix.os }}
@@ -839,7 +885,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve panic abort compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-panic-abort-codegen-${{ matrix.os }}
@@ -847,7 +893,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve SayErr compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-say-err-codegen-${{ matrix.os }}
@@ -855,7 +901,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve Unicode runtime evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-unicode-runtime-${{ matrix.os }}
@@ -863,7 +909,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve cold admission source and fault evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-cold-init-admission-${{ matrix.os }}
@@ -871,12 +917,28 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve checked numeric compiler and native evidence
-        if: always()
+        if: always() && matrix.part == 'helpers'
         uses: actions/upload-artifact@v4
         with:
           name: v4-numeric-codegen-${{ matrix.os }}
           path: ${{ runner.temp }}/numeric-codegen-*.json
           if-no-files-found: warn
+
+  # The ruleset requires "V4 native runtime helpers (ubuntu-latest)". This gate
+  # reports under that name, and passes only when every part did.
+  v4-runtime-helpers-gate:
+    name: V4 native runtime helpers (ubuntu-latest)
+    needs: v4-runtime-helpers
+    if: always() && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check every part
+        env:
+          RESULT: ${{ needs.v4-runtime-helpers.result }}
+        run: |
+          echo "v4-runtime-helpers=$RESULT"
+          [[ "$RESULT" == "success" ]]
 
   v4-benchmark:
     name: V4 benchmark instrumentation
@@ -921,9 +983,8 @@ jobs:
     name: V4 self-host (fixed point, build checks on stage 1)
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    # Stage 2 (the self-built stage 1 compiling the compiler) takes 60-65 min
-    # on a hosted runner as of 2026-12-20 and the job ~85 min in all, so 90
-    # cancelled runs. Revisit when V4's own compile speed (perf lab) improves.
+    # ~8 min on a hosted runner since Overdrive II (2026-12-23); it was ~85
+    # before, so the limit is far above what a normal run needs.
     timeout-minutes: 150
 
     steps:

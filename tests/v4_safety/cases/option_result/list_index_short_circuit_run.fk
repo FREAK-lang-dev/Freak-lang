@@ -1,0 +1,19 @@
+-- An `and` inside a list index operand skips its right side like anywhere
+-- else.
+-- expect: run
+-- exit: 10
+
+task probe() -> bool {
+    say "probe ran"
+    give back true
+}
+
+task pick(b: bool) -> int {
+    if b { give back 1 }
+    give back 0
+}
+
+task main() -> int {
+    pilot xs: List<int> = [10, 20]
+    give back xs[pick(false and probe())]
+}

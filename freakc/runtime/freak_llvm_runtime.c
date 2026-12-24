@@ -74,6 +74,22 @@ int64_t freak_llvm_fs_delete_native(int64_t path) {
 }
 
 int64_t freak_llvm_word_compare(int64_t left,int64_t right) {
+    /* Words end in a zero byte at their length: the first differing byte
+       before either word shows a zero byte decides the byte order without
+       the registry lookups for both lengths. */
+    const unsigned char* a = left ? (const unsigned char*)left : (const unsigned char*)"";
+    const unsigned char* b = right ? (const unsigned char*)right : (const unsigned char*)"";
+    if (a != b) {
+        for (;;) {
+            unsigned char ca = *a, cb = *b;
+            if (ca != cb) {
+                if (ca && cb) return ca < cb ? -1 : 1;
+                break;
+            }
+            if (!ca) break;
+            a++; b++;
+        }
+    }
     return freak_word_compare(freak_llvm_word_view(left),freak_llvm_word_view(right));
 }
 
@@ -413,11 +429,9 @@ void freak_llvm_array_set_owned(int64_t handle, int64_t index, int64_t item) {
     a->data[index] = item;
 }
 
-void freak_llvm_array_release(int64_t handle) {
-    int64_t slot = freak_llvm_array_slot_for_handle(handle);
-    if (slot < 0) return;
+static void freak_llvm_array_release_slot(int64_t slot) {
     freak_llvm_dyn_array* a = &freak_llvm_arrays[slot];
-    free(a->data);
+    if (a->data) free(a->data);
     a->data = NULL;
     a->length = 0;
     a->capacity = 0;
@@ -430,6 +444,12 @@ void freak_llvm_array_release(int64_t handle) {
     freak_llvm_array_free_head = slot;
 }
 
+void freak_llvm_array_release(int64_t handle) {
+    int64_t slot = freak_llvm_array_slot_for_handle(handle);
+    if (slot < 0) return;
+    freak_llvm_array_release_slot(slot);
+}
+
 void freak_llvm_array_release_owned(int64_t handle) {
     int64_t slot = freak_llvm_array_slot_for_handle(handle);
     if (slot < 0) return;
@@ -437,7 +457,8 @@ void freak_llvm_array_release_owned(int64_t handle) {
     for (int64_t i = 0; i < a->length; ++i) {
         freak_llvm_word_release_replaced(a->data[i], 0);
     }
-    freak_llvm_array_release(handle);
+    /* Word releases never touch the array table, so the slot is still ours. */
+    freak_llvm_array_release_slot(slot);
 }
 
 static int64_t freak_llvm_word_join_impl(int64_t handle, bool release_elements) {

@@ -1,5 +1,8 @@
 -- Source admission and immutable source-only graph publication. Package roots
 -- are held directory tickets; diagnostic paths never authorize reads/cleanup.
+-- Offline Git index hash-domain identity; the URL/commit/prefix encoding
+-- and meaning must move together with a domain revision.
+pilot package_git_index_domain = "FREAK-git-source-index-v2"
 pilot package_source_roots = 0
 -- An explicit `hangar update <name>` found an edge or package with that name.
 pilot package_update_matched = false
@@ -1352,7 +1355,7 @@ task package_git_object_path(prefix: word, relative: word) -> word {
 
 task package_git_index_name(url: word, commit: word, prefix: word) -> word {
     pilot bytes: ByteBuffer = ByteBuffer::new()
-    bytes.write_word("FREAK-git-source-index-v2\n" + url + "\n" + commit + "\n" + prefix + "\n")
+    bytes.write_word(package_git_index_domain + "\n" + url + "\n" + commit + "\n" + prefix + "\n")
     pilot name = fs::sha256_bytes(bytes) + ".toml"
     bytes.release()
     give back name

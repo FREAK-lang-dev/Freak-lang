@@ -6264,8 +6264,8 @@ task v4_hir_extern_param_matching_paren(stream_id: int, open_token: int, end_tok
     give back 0 - 1
 }
 
-task v4_hir_extern_param_count_from_tokens(stream_id: int, open_token: int, close_token: int) -> int {
-    if open_token < 0 or close_token <= open_token { give back 0 }
+task v4_hir_form_param_count(stream_id: int, open_token: int, close_token: int) -> int {
+    if stream_id < 0 or open_token < 0 or close_token <= open_token { give back 0 }
     if v4_hir_method_skip_trivia(stream_id, open_token + 1) >= close_token { give back 0 }
     pilot count = 1
     pilot depth = 0
@@ -6284,8 +6284,8 @@ task v4_hir_extern_param_count_from_tokens(stream_id: int, open_token: int, clos
     give back count
 }
 
-task v4_hir_extern_param_segment_start(stream_id: int, open_token: int, close_token: int, param_id: int) -> int {
-    if open_token < 0 or close_token <= open_token or param_id < 0 { give back 0 - 1 }
+task v4_hir_form_param_first(stream_id: int, open_token: int, close_token: int, param_id: int) -> int {
+    if stream_id < 0 or open_token < 0 or close_token <= open_token or param_id < 0 { give back 0 - 1 }
     pilot current = 0
     pilot segment_start = v4_hir_method_skip_trivia(stream_id, open_token + 1)
     pilot depth = 0
@@ -6307,8 +6307,8 @@ task v4_hir_extern_param_segment_start(stream_id: int, open_token: int, close_to
     give back 0 - 1
 }
 
-task v4_hir_extern_param_segment_end(stream_id: int, start_token: int, close_token: int) -> int {
-    if start_token < 0 or close_token <= start_token { give back 0 - 1 }
+task v4_hir_form_param_end(stream_id: int, start_token: int, close_token: int) -> int {
+    if stream_id < 0 or start_token < 0 or close_token <= start_token { give back 0 - 1 }
     pilot depth = 0
     pilot idx = start_token
     repeat until idx >= close_token {
@@ -6334,8 +6334,8 @@ task v4_hir_extern_param_lifetime_token(stream_id: int, start_token: int, end_to
     give back 0 - 1
 }
 
-task v4_hir_extern_param_name_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
-    if start_token < 0 or end_token <= start_token { give back "" }
+task v4_hir_form_param_name(stream_id: int, start_token: int, end_token: int) -> word {
+    if stream_id < 0 or start_token < 0 or end_token <= start_token { give back "" }
     pilot first = v4_hir_method_skip_trivia(stream_id, start_token)
     if first >= end_token { give back "" }
     if v4_lex_token_syntax_value(stream_id, first) == "lend" {
@@ -6353,8 +6353,8 @@ task v4_hir_extern_param_name_from_tokens(stream_id: int, start_token: int, end_
     give back param_name
 }
 
-task v4_hir_extern_param_mode_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
-    if start_token < 0 or end_token <= start_token { give back v4_hir_task_param_mode_value }
+task v4_hir_form_param_mode(stream_id: int, start_token: int, end_token: int) -> word {
+    if stream_id < 0 or start_token < 0 or end_token <= start_token { give back v4_hir_task_param_mode_value }
     pilot first = v4_hir_method_skip_trivia(stream_id, start_token)
     if first >= end_token or v4_lex_token_syntax_value(stream_id, first) != "lend" { give back v4_hir_task_param_mode_value }
     pilot after_lend = v4_hir_method_skip_trivia(stream_id, first + 1)
@@ -6382,15 +6382,15 @@ task v4_hir_lower_extern_member_params(hir_id: int, stream: int, start: int, end
     pilot open_token = v4_hir_method_find_token_value(stream, start, end, "(")
     pilot close_token = 0 - 1
     if open_token >= 0 { close_token = v4_hir_extern_param_matching_paren(stream, open_token, end) }
-    pilot count = v4_hir_extern_param_count_from_tokens(stream, open_token, close_token)
+    pilot count = v4_hir_form_param_count(stream, open_token, close_token)
     if count <= 0 { give back 0 }
     pilot params = v4_hir_signature_slot_writable(hir_id, v4_hir_signature_extern_params)
     if params < 0 { give back 0 }
     pilot param_id = 0
     repeat until param_id >= count {
-        pilot segment_start = v4_hir_extern_param_segment_start(stream, open_token, close_token, param_id)
-        pilot segment_end = v4_hir_extern_param_segment_end(stream, segment_start, close_token)
-        pilot name = v4_hir_extern_param_name_from_tokens(stream, segment_start, segment_end)
+        pilot segment_start = v4_hir_form_param_first(stream, open_token, close_token, param_id)
+        pilot segment_end = v4_hir_form_param_end(stream, segment_start, close_token)
+        pilot name = v4_hir_form_param_name(stream, segment_start, segment_end)
         pilot lifetime = ""
         pilot lifetime_span = V4_NO_SPAN
         pilot lifetime_token = v4_hir_extern_param_lifetime_token(stream, segment_start, segment_end)
@@ -6404,7 +6404,7 @@ task v4_hir_lower_extern_member_params(hir_id: int, stream: int, start: int, end
         pilot name_token = v4_hir_method_find_token_value(stream, segment_start, segment_end, name)
         if segment_start >= 0 and name_token >= 0 and name_token < segment_end { name_span = v4_lex_token_span(stream, name_token) }
         array_push(params, name)
-        array_push(params, v4_hir_extern_param_mode_from_tokens(stream, segment_start, segment_end))
+        array_push(params, v4_hir_form_param_mode(stream, segment_start, segment_end))
         array_push(params, lifetime)
         array_push(params, lifetime_span)
         array_push(params, v4_hir_extern_param_type_from_tokens(stream, segment_start, segment_end))
@@ -7773,7 +7773,7 @@ task v4_hir_shape_type_text_suffix_is_keyword(out: word, keyword: word) -> bool 
         give back true
     }
     pilot before = out.char_at(out.length() - keyword.length() - 1)
-    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":"
+    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":" or before == ">"
 }
 
 
@@ -8953,4 +8953,3692 @@ task v4_hir_word_constant_is_single_literal(hir: int, item: int) -> bool {
         index += 1
     }
     give back saw_literal
+}
+
+-- Source forms (architecture lane A1). HIR owns how a source region reads as
+-- a constructor, call, place, pattern or statement; TY and MIR Build ask for
+-- the form and its parts and never look at tokens. A region is a pair of
+-- source positions of one stream. Positions are opaque outside HIR: they
+-- only bound a region or name a part an earlier answer returned.
+
+-- The type spelled by a region, in TY's compact spelling: no spaces except
+-- after lend, mut, dyn and where a lifetime needs one.
+task v4_hir_form_type_text(stream: int, start: int, end: int) -> word {
+    pilot out = ""
+    pilot after_lifetime = false
+    pilot after_lend_lifetime = false
+    pilot idx = start
+    repeat until idx >= end {
+        pilot kind = v4_lex_token_type(stream, idx)
+        if kind != v4_tok_trivia {
+            pilot value = v4_lex_token_value(stream, idx)
+            pilot after_lend: bool = v4_hir_form_text_ends_with_word(out, "lend")
+            pilot after_lend_mut: bool = v4_hir_form_text_ends_with_word(out, "lend mut")
+            pilot spaced = after_lend or after_lend_mut or after_lend_lifetime
+            if v4_hir_form_text_ends_with_word(out, "dyn") { spaced = true }
+            if after_lifetime and value != ":" and value != "+" and value != "," and value != ">" and value != ")" and value != "]" and value != ";" { spaced = true }
+            if spaced { out = out + " " }
+            out = out + value
+            after_lifetime = kind == v4_tok_lifetime
+            after_lend_lifetime = after_lifetime and (after_lend or after_lend_mut)
+        }
+        idx += 1
+    }
+    give back out
+}
+
+-- Text ends with keyword as a word of its own, not as the tail of a name.
+task v4_hir_form_text_ends_with_word(text: word, keyword: word) -> bool {
+    if not text.ends_with(keyword) { give back false }
+    if text.length() == keyword.length() { give back true }
+    pilot before = text.char_at(text.length() - keyword.length() - 1)
+    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":" or before == ">"
+}
+
+-- Nesting depth after a token where `<` and `>` also nest (type arguments).
+task v4_hir_form_depth(depth: int, value: word) -> int {
+    if value == "(" or value == "[" or value == "{" or value == "<" { give back depth + 1 }
+    if depth > 0 and (value == ")" or value == "]" or value == "}" or value == ">") { give back depth - 1 }
+    give back depth
+}
+
+-- The `}` that closes the `{` at open, or end when it is not before end.
+task v4_hir_form_brace_close(stream: int, open: int, end: int) -> int {
+    pilot depth = 0
+    pilot idx = open
+    repeat until idx >= end {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if value == "{" { depth += 1 }
+        if value == "}" {
+            depth -= 1
+            if depth == 0 { give back idx }
+        }
+        idx += 1
+    }
+    give back end
+}
+
+-- Comma lists: constructor fields, call arguments, tuple slots, elements.
+
+-- The first item after position (the opening bracket or the `,` that ended
+-- the item before), or close when there is none.
+task v4_hir_form_item_after(stream: int, position: int, close: int) -> int {
+    give back v4_hir_skip_trivia(stream, position + 1, close)
+}
+
+-- Where the item that starts at item ends: its `,` or close.
+task v4_hir_form_item_end(stream: int, item: int, close: int) -> int {
+    pilot depth = 0
+    pilot idx = item
+    repeat until idx >= close {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if depth == 0 and value == "," { give back idx }
+        depth = v4_hir_form_depth(depth, value)
+        idx += 1
+    }
+    give back close
+}
+
+-- Constructor forms: `Head { field: value, ... }`. The head names a shape or
+-- a route case, type arguments included.
+
+-- The type or case name spelled by [start, end), or "" when the region holds
+-- anything a constructor head cannot.
+task v4_hir_ctor_head_name(stream: int, start: int, end: int) -> word {
+    pilot depth = 0
+    pilot seen = false
+    pilot idx = start
+    repeat until idx >= end {
+        pilot kind = v4_lex_token_type(stream, idx)
+        if kind != v4_tok_trivia {
+            seen = true
+            pilot value = v4_lex_token_syntax_value(stream, idx)
+            pilot named: bool = kind == v4_tok_ident or kind == v4_tok_keyword or kind == v4_tok_lifetime or kind == v4_tok_int or kind == v4_tok_float
+            if not named and value != "::" and value != "<" and value != ">" and value != "," and value != "(" and value != ")" and value != "[" and value != "]" and value != ";" {
+                give back ""
+            }
+            depth = v4_hir_form_depth(depth, value)
+        }
+        idx += 1
+    }
+    if not seen or depth != 0 { give back "" }
+    give back v4_hir_form_type_text(stream, start, end)
+}
+
+-- The `{` of the constructor that [first, last] spells as a whole, or -1.
+task v4_hir_ctor_open(stream: int, first: int, last: int) -> int {
+    if v4_lex_token_syntax_value(stream, last) != "}" { give back 0 - 1 }
+    pilot open = first
+    repeat until open > last or v4_lex_token_syntax_value(stream, open) == "{" { open += 1 }
+    if open <= first or open > last { give back 0 - 1 }
+    if v4_hir_form_brace_close(stream, open, last + 1) != last { give back 0 - 1 }
+    if v4_hir_ctor_head_name(stream, first, open) == "" { give back 0 - 1 }
+    give back open
+}
+
+-- Walk the heads that could own the `{` at open, nearest first: the next name
+-- before `before` and at or after start that begins a head, or -1.
+task v4_hir_ctor_head_before(stream: int, start: int, before: int, open: int) -> int {
+    pilot idx = before - 1
+    repeat until idx < start {
+        pilot kind = v4_lex_token_type(stream, idx)
+        if (kind == v4_tok_ident or kind == v4_tok_keyword) and v4_hir_ctor_head_name(stream, idx, open) != "" { give back idx }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+-- The name a field sets, or "" for a malformed field.
+task v4_hir_ctor_field_name(stream: int, field: int, end: int) -> word {
+    if field >= end { give back "" }
+    give back v4_lex_token_syntax_value(stream, field)
+}
+
+-- Where a field's value starts (after its `:`), or -1 for a malformed field.
+task v4_hir_ctor_field_value(stream: int, field: int, end: int) -> int {
+    pilot depth = 0
+    pilot idx = field
+    repeat until idx >= end {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if depth == 0 and value == ":" { give back idx + 1 }
+        depth = v4_hir_form_depth(depth, value)
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- The file whose bodies are being read. Method type arguments are facts of
+-- that file's HIR, so the operator readers below need its id. The body
+-- lowering binds it once per file; -1 means none is bound.
+pilot v4_hir_form_hir_id: int = 0 - 1
+
+task v4_hir_form_bind(hir_id: int) -> void {
+    v4_hir_form_hir_id = hir_id
+}
+
+task v4_hir_form_type_arg_hir(stream_id: int) -> int {
+    pilot hir_id = v4_hir_form_hir_id
+    if hir_id < 0 or v4_hir_source_stream(hir_id) != stream_id {
+        give back 0 - 1
+    }
+    give back hir_id
+}
+
+-- Binary precedence tiers, loosest first. Bitwise operators sit between
+-- comparisons and `+ -` with Rust's order (bible 1.16), so `x & 1 == 0` is
+-- `(x & 1) == 0` and `1 + 2 << 1` is `(1 + 2) << 1`. The shift tier's `>>`
+-- is two touching `>` tokens (v4_hir_expr_shift_at).
+pilot v4_hir_expr_tier_shift = 7
+-- The number of tiers v4_hir_expr_tier_matches knows; every tier loop
+-- runs 1..this. It changes only when a precedence level is added.
+pilot v4_hir_expr_tier_count = 9
+
+task v4_hir_form_next(stream_id: int, token_id: int) -> int {
+    pilot idx = token_id
+    pilot count = v4_lex_token_count(stream_id)
+    repeat until idx >= count or v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+        idx += 1
+    }
+    give back idx
+}
+
+task v4_hir_form_first(stream_id: int, token_id: int, end_token: int) -> int {
+    pilot idx = token_id
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            give back idx
+        }
+        idx += 1
+    }
+    give back end_token
+}
+
+task v4_hir_form_last(stream_id: int, end_token: int) -> int {
+    pilot idx = end_token - 1
+    repeat until idx < 0 {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            give back idx
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_previous(stream_id: int, token_id: int, start_token: int) -> int {
+    pilot idx = token_id
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            give back idx
+        }
+        idx -= 1
+    }
+    give back start_token - 1
+}
+
+task v4_hir_form_span(stream_id: int, start_token: int, end_token: int) -> word {
+    pilot count = v4_lex_token_count(stream_id)
+    if count == 0 {
+        give back V4_NO_SPAN
+    }
+
+    pilot first = start_token
+    if first < 0 { first = 0 }
+    if first >= count { first = count - 1 }
+
+    pilot last = end_token - 1
+    if last < first { last = first }
+    if last >= count { last = count - 1 }
+
+    pilot first_span = v4_lex_token_span(stream_id, first)
+    pilot last_span = v4_lex_token_span(stream_id, last)
+    give back v4_span_new(v4_span_file(first_span), v4_span_start(first_span), v4_span_end(last_span))
+}
+
+task v4_hir_form_text(stream_id: int, start_token: int, end_token: int) -> word {
+    pilot out = ""
+    pilot idx = start_token
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            if out != "" {
+                out = out + " "
+            }
+            out = out + v4_lex_token_value(stream_id, idx)
+        }
+        idx += 1
+    }
+    give back out
+}
+
+-- No newline between tokens a < b.
+task v4_hir_form_same_line(stream_id: int, a: int, b: int) -> bool {
+    pilot at = a + 1
+    repeat until at >= b {
+        if v4_lex_token_type(stream_id, at) == v4_tok_trivia and v4_index_of_from(v4_lex_token_value(stream_id, at), "\n", 0) >= 0 { give back false }
+        at += 1
+    }
+    give back true
+}
+
+task v4_hir_form_paren_close(stream_id: int, open_token: int, end_token: int) -> int {
+    pilot idx = open_token
+    pilot depth = 0
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia and v4_lex_token_type(stream_id, idx) != v4_tok_string and v4_lex_token_type(stream_id, idx) != v4_tok_char {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == "(" {
+                depth += 1
+            } else if val == ")" {
+                depth -= 1
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_paren_open(stream_id: int, start_token: int, close_token: int) -> int {
+    pilot idx = close_token
+    pilot depth = 0
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia and v4_lex_token_type(stream_id, idx) != v4_tok_string and v4_lex_token_type(stream_id, idx) != v4_tok_char {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == ")" {
+                depth += 1
+            } else if val == "(" {
+                depth -= 1
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_brace_open(stream_id: int, start_token: int, close_token: int) -> int {
+    pilot idx = close_token
+    pilot depth = 0
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia and v4_lex_token_type(stream_id, idx) != v4_tok_string and v4_lex_token_type(stream_id, idx) != v4_tok_char {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == "}" {
+                depth += 1
+            } else if val == "{" {
+                depth -= 1
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_bracket_close(stream_id: int, open_token: int, end_token: int) -> int {
+    pilot idx = open_token
+    pilot depth = 0
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == "[" {
+                depth += 1
+            } else if val == "]" {
+                depth -= 1
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- The `>` closing a free intrinsic's `name<...>`, or -1. These are not
+-- method calls, so HIR keeps no method type argument row for them; the walk
+-- stays inside the one call expression that ends at end_token.
+task v4_hir_form_angle_close(stream_id: int, type_open: int, end_token: int) -> int {
+    pilot idx = type_open
+    pilot depth = 0
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot value = v4_lex_token_syntax_value(stream_id, idx)
+            if value == "<" {
+                depth += 1
+            } else if value == ">" {
+                depth -= 1
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_starts_type(stream_id: int, target_start: int) -> bool {
+    pilot token_type = v4_lex_token_type(stream_id, target_start)
+    if token_type == v4_tok_ident or token_type == v4_tok_keyword or token_type == v4_tok_lifetime {
+        give back true
+    }
+    pilot token_value = v4_lex_token_syntax_value(stream_id, target_start)
+    give back token_value == "*" or token_value == "(" or token_value == "["
+}
+
+-- A route case path holds no literals. Without this, the joined token
+-- text of "a" + "::" + b would read as a path with a "::" inside a string.
+task v4_hir_form_has_literal_text(stream_id: int, first: int, last: int) -> bool {
+    pilot idx = first
+    repeat until idx > last {
+        pilot kind = v4_lex_token_type(stream_id, idx)
+        if kind == v4_tok_string or kind == v4_tok_char {
+            give back true
+        }
+        idx += 1
+    }
+    give back false
+}
+
+task v4_hir_form_item_count(stream_id: int, open_token: int, close_token: int) -> int {
+    if open_token < 0 or close_token <= open_token {
+        give back 0
+    }
+    pilot first = v4_hir_form_next(stream_id, open_token + 1)
+    if first >= close_token {
+        give back 0
+    }
+
+    pilot count = 1
+    pilot depth = 0
+    pilot idx = open_token + 1
+    repeat until idx >= close_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if depth == 0 and val == "," {
+                count += 1
+            } else {
+                depth = v4_hir_form_depth(depth, val)
+            }
+        }
+        idx += 1
+    }
+    give back count
+}
+
+-- A `<` inside a literal element opens generic arguments only after `::`,
+-- a `:` annotation, `->` or `as`, or after `maybe`/`result` or a capitalized
+-- type name that is followed by a type (`Map<int, word>`). Any other `<` is a
+-- comparison, so `[1 < 2, false]` and `[a < b, c > d]` keep two elements.
+task v4_hir_form_angle_opens_type_args(stream_id: int, first: int, idx: int) -> bool {
+    pilot prev = idx - 1
+    repeat until prev < first or v4_lex_token_type(stream_id, prev) != v4_tok_trivia { prev -= 1 }
+    if prev < first { give back false }
+    pilot before = v4_lex_token_syntax_value(stream_id, prev)
+    if before == "::" or before == ":" or before == "->" or before == "as" or before == "maybe" or before == "result" { give back true }
+    if v4_lex_token_type(stream_id, prev) != v4_tok_ident or before == "" { give back false }
+    if not "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(before.substring(0, 1)) { give back false }
+    pilot next = v4_hir_form_next(stream_id, idx + 1)
+    pilot next_type = v4_lex_token_type(stream_id, next)
+    pilot after = v4_lex_token_syntax_value(stream_id, next)
+    if not (next_type == v4_tok_ident or next_type == v4_tok_keyword or next_type == v4_tok_lifetime or after == "(" or after == "[" or after == "*") { give back false }
+    give back v4_hir_form_angle_closes_type_args(stream_id, idx)
+}
+
+-- A capitalized name before `<` may still be a value (`MAX < n`), so the
+-- `<` opens generic arguments only when its matching `>` comes before any
+-- token a type cannot contain, or before the element's enclosing `)`/`]`.
+-- `[MAX < n, true]` stays two elements; `[A < b, c > d]` stays ambiguous.
+task v4_hir_form_angle_closes_type_args(stream_id: int, idx: int) -> bool {
+    pilot angles = 1
+    pilot depth = 0
+    pilot scan = idx + 1
+    pilot steps = 0
+    repeat until steps > 256 {
+        if scan >= v4_lex_token_count(stream_id) { give back false }
+        pilot scan_type = v4_lex_token_type(stream_id, scan)
+        pilot scan_val = v4_lex_token_syntax_value(stream_id, scan)
+        if scan_type == v4_tok_string or scan_type == v4_tok_char or scan_type == v4_tok_float or scan_type == v4_tok_bool { give back false }
+        if scan_type != v4_tok_trivia and scan_type != v4_tok_ident and scan_type != v4_tok_lifetime and scan_type != v4_tok_int {
+            if scan_val == "<" {
+                angles += 1
+            } else if scan_val == ">" {
+                angles -= 1
+                if angles == 0 { give back true }
+            } else if scan_val == "(" or scan_val == "[" {
+                depth += 1
+            } else if scan_val == ")" or scan_val == "]" {
+                if depth == 0 { give back false }
+                depth -= 1
+            } else if scan_type == v4_tok_keyword {
+                if scan_val == "and" or scan_val == "or" or scan_val == "not" or scan_val == "true" or scan_val == "false" { give back false }
+            } else if not (scan_val == "," or scan_val == "::" or scan_val == ":" or scan_val == ";" or scan_val == "->" or scan_val == "*") {
+                give back false
+            }
+        }
+        scan += 1
+        steps += 1
+    }
+    give back false
+}
+
+task v4_hir_form_element_end(stream_id: int, start_token: int, close_token: int) -> int {
+    pilot depth = 0
+    pilot angles = 0
+    pilot idx = start_token
+    repeat until idx >= close_token {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        pilot val = v4_lex_token_syntax_value(stream_id, idx)
+        if tok_type != v4_tok_trivia {
+            if depth == 0 and angles == 0 and val == "," {
+                give back idx
+            }
+            if val == "<" {
+                if v4_hir_form_angle_opens_type_args(stream_id, start_token, idx) { angles += 1 }
+            } else if val == ">" {
+                if angles > 0 { angles -= 1 }
+            } else {
+                depth = v4_hir_form_depth(depth, val)
+            }
+        }
+        idx += 1
+    }
+    give back close_token
+}
+
+task v4_hir_call_arg_colon(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot idx = v4_hir_form_next(stream_id, start_token)
+    pilot depth = 0
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if depth == 0 and val == ":" {
+                give back idx
+            }
+            depth = v4_hir_form_depth(depth, val)
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_call_arg_label(stream_id: int, start_token: int, end_token: int) -> word {
+    pilot first = v4_hir_form_next(stream_id, start_token)
+    pilot colon = v4_hir_call_arg_colon(stream_id, start_token, end_token)
+    if first >= end_token or colon <= first or colon >= end_token {
+        give back ""
+    }
+
+    pilot tok_type = v4_lex_token_type(stream_id, first)
+    if tok_type != v4_tok_ident and tok_type != v4_tok_keyword {
+        give back ""
+    }
+
+    pilot idx = first + 1
+    repeat until idx >= colon {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            give back ""
+        }
+        idx += 1
+    }
+    give back v4_lex_token_syntax_value(stream_id, first)
+}
+
+task v4_hir_call_arg_value(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot colon = v4_hir_call_arg_colon(stream_id, start_token, end_token)
+    if colon < 0 {
+        give back v4_hir_form_next(stream_id, start_token)
+    }
+    give back v4_hir_form_next(stream_id, colon + 1)
+}
+
+task v4_hir_call_path_end(stream_id: int, start_token: int, open_token: int) -> int {
+    pilot idx = start_token
+    pilot last_name = 0 - 1
+    repeat until idx >= open_token {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        pilot val = v4_lex_token_syntax_value(stream_id, idx)
+        if tok_type != v4_tok_trivia {
+            if tok_type == v4_tok_ident or tok_type == v4_tok_keyword {
+                last_name = idx
+            } else if val == "::" {
+                -- continue
+            } else {
+                give back 0 - 1
+            }
+        }
+        idx += 1
+    }
+    give back last_name
+}
+
+task v4_hir_call_path(stream_id: int, start_token: int, open_token: int) -> word {
+    pilot end_name = v4_hir_call_path_end(stream_id, start_token, open_token)
+    if end_name < start_token {
+        give back ""
+    }
+    give back v4_hir_form_type_text(stream_id, start_token, end_name + 1)
+}
+
+task v4_hir_form_offset(stream_id: int, token: int) -> int {
+    give back v4_span_start(v4_lex_token_span(stream_id, token))
+}
+
+-- The HIR row of the `<` list right after method_token, or -1.
+task v4_hir_call_method_type_arg_row(stream_id: int, method_token: int) -> int {
+    pilot hir_id = v4_hir_form_type_arg_hir(stream_id)
+    if hir_id < 0 or method_token < 0 {
+        give back 0 - 1
+    }
+    give back v4_hir_method_type_arg_after_method(hir_id, v4_hir_form_offset(stream_id, method_token))
+}
+
+-- The `<` right after method_token when it comes before the call's `(`.
+task v4_hir_call_method_type_arg_open(stream_id: int, method_token: int, open_token: int) -> int {
+    pilot row = v4_hir_call_method_type_arg_row(stream_id, method_token)
+    if row < 0 {
+        give back 0 - 1
+    }
+    pilot type_open = v4_hir_first_token_at_or_after(stream_id, v4_span_start(v4_hir_method_type_arg_open_span(v4_hir_form_hir_id, row)))
+    if type_open < open_token {
+        give back type_open
+    }
+    give back 0 - 1
+}
+
+-- The `<` of a named method's type argument list closed by close_token, when
+-- the whole `.name<...>` / `::name<...>` lies at or after start_token.
+task v4_hir_call_method_type_arg_open_for_close(stream_id: int, start_token: int, close_token: int, end_token: int) -> int {
+    pilot hir_id = v4_hir_form_type_arg_hir(stream_id)
+    if hir_id < 0 {
+        give back 0 - 1
+    }
+    pilot row = v4_hir_method_type_arg_closing_at(hir_id, v4_hir_form_offset(stream_id, close_token))
+    if row < 0 or not v4_hir_method_type_arg_is_named(hir_id, row) {
+        give back 0 - 1
+    }
+    if v4_span_start(v4_hir_method_type_arg_separator_span(hir_id, row)) < v4_hir_form_offset(stream_id, start_token) {
+        give back 0 - 1
+    }
+    give back v4_hir_first_token_at_or_after(stream_id, v4_span_start(v4_hir_method_type_arg_open_span(hir_id, row)))
+}
+
+task v4_hir_call_is_typed_builtin(name: word) -> bool {
+    give back name == "null" or name == "size_of" or name == "align_of" or name == "zeroed" or name == "copy_nonoverlapping"
+}
+
+-- `name<T>(`: the `<` that opens the type argument of a raw memory builtin
+-- whose `>` is close_token, so the binary operator scan skips it.
+task v4_hir_call_typed_builtin_open_for_close(stream_id: int, start_token: int, close_token: int, end_token: int) -> int {
+    pilot after = v4_hir_form_first(stream_id, close_token + 1, end_token)
+    if after >= end_token or v4_lex_token_syntax_value(stream_id, after) != "(" { give back 0 - 1 }
+    pilot idx = close_token
+    pilot depth = 0
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == ">" {
+                depth += 1
+            } else if val == "<" {
+                depth -= 1
+                if depth == 0 {
+                    pilot name_token = v4_hir_form_previous(stream_id, idx - 1, start_token)
+                    if name_token < start_token or v4_lex_token_type(stream_id, name_token) != v4_tok_ident { give back 0 - 1 }
+                    if not v4_hir_call_is_typed_builtin(v4_lex_token_syntax_value(stream_id, name_token)) { give back 0 - 1 }
+                    pilot before = v4_hir_form_previous(stream_id, name_token - 1, start_token)
+                    if before >= start_token and (v4_hir_expr_operand_ends_at(stream_id, before) or v4_lex_token_syntax_value(stream_id, before) == "." or v4_lex_token_syntax_value(stream_id, before) == "::") { give back 0 - 1 }
+                    give back idx
+                }
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_call_is_generic_method(stream_id: int, first: int, last: int) -> bool {
+    if v4_lex_token_syntax_value(stream_id, last) != ")" {
+        give back false
+    }
+    pilot open_token = v4_hir_form_paren_open(stream_id, first, last)
+    if open_token <= first or open_token > last {
+        give back false
+    }
+    pilot dot_token = v4_hir_form_last_dot(stream_id, first, open_token)
+    if dot_token <= first {
+        give back false
+    }
+    if v4_hir_expr_has_binary(stream_id, first, dot_token) {
+        give back false
+    }
+    pilot method_token = v4_hir_form_next(stream_id, dot_token + 1)
+    if method_token >= open_token {
+        give back false
+    }
+    give back v4_hir_call_method_type_arg_open(stream_id, method_token, open_token) >= 0
+}
+
+task v4_hir_expr_operand_ends_at(stream_id: int, token_id: int) -> bool {
+    pilot tok_type = v4_lex_token_type(stream_id, token_id)
+    pilot val = v4_lex_token_syntax_value(stream_id, token_id)
+    if tok_type == v4_tok_ident or tok_type == v4_tok_int or tok_type == v4_tok_float or tok_type == v4_tok_string or tok_type == v4_tok_bool or tok_type == v4_tok_char {
+        give back true
+    }
+    -- sessions is already admitted as a local name. Its keyword token must
+    -- remain an operand when scanning comparisons and other binary operators.
+    if val == "?" or val == "nobody" or val == "sessions" {
+        give back true
+    }
+    -- A postfix TSUNDERE (bible 5.4) ends its operand.
+    if val == "TSUNDERE" and tok_type == v4_tok_keyword {
+        give back true
+    }
+    give back val == ")" or val == "]"
+}
+
+-- The infix anime operators are identifier tokens, so a sign written right
+-- after `NAKAMA` or `PLUS ULTRA` belongs to the right operand: `3 PLUS ULTRA
+-- -2` is 3 PLUS ULTRA (-2), not (3 PLUS ULTRA) - 2.
+task v4_hir_expr_anime_infix_ends_at(stream_id: int, start_token: int, token_id: int) -> bool {
+    if v4_lex_token_type(stream_id, token_id) != v4_tok_ident { give back false }
+    pilot val = v4_lex_token_syntax_value(stream_id, token_id)
+    if val == "NAKAMA" { give back true }
+    if val != "ULTRA" { give back false }
+    pilot plus = v4_hir_form_previous(stream_id, token_id - 1, start_token)
+    if plus < start_token { give back false }
+    pilot ultra: int = v4_hir_expr_plus_ultra_end(stream_id, plus)
+    give back ultra == token_id
+}
+
+task v4_hir_expr_has_left_operand(stream_id: int, start_token: int, op_token: int) -> bool {
+    pilot prev = v4_hir_form_previous(stream_id, op_token - 1, start_token)
+    if prev < start_token {
+        give back false
+    }
+    if v4_hir_expr_anime_infix_ends_at(stream_id, start_token, prev) {
+        give back false
+    }
+    give back v4_hir_expr_operand_ends_at(stream_id, prev)
+}
+
+task v4_hir_expr_tier_matches(op: word, tier: int) -> bool {
+    if tier == 1 {
+        -- A double pipe after a left operand is a C-family OR; lowering names 'or'.
+        give back op == "or" or op == "||"
+    }
+    if tier == 2 {
+        give back op == "and"
+    }
+    if tier == 3 {
+        give back op == "==" or op == "!=" or op == ">" or op == "<" or op == ">=" or op == "<="
+    }
+    if tier == 4 {
+        give back op == "|"
+    }
+    if tier == 5 {
+        give back op == "^"
+    }
+    if tier == 6 {
+        give back op == "&"
+    }
+    if tier == v4_hir_expr_tier_shift {
+        give back op == "<<" or op == ">>"
+    }
+    if tier == 8 {
+        -- The binary anime operators (bible 5.4) chain left to right with `+`.
+        give back op == "+" or op == "-" or op == "NAKAMA"
+    }
+    if tier == 9 {
+        give back op == "*" or op == "/" or op == "%"
+    }
+    give back false
+}
+
+-- Token idx is the first `>` of a `>>` shift: the next token is a `>` that
+-- touches it (the lexer keeps `>>` as two tokens for nested type arguments).
+task v4_hir_expr_shift_at(stream_id: int, idx: int) -> bool {
+    if idx < 0 or idx + 1 >= v4_lex_token_count(stream_id) { give back false }
+    if v4_lex_token_syntax_value(stream_id, idx) != ">" or v4_lex_token_syntax_value(stream_id, idx + 1) != ">" { give back false }
+    give back v4_span_end(v4_lex_token_span(stream_id, idx)) == v4_span_start(v4_lex_token_span(stream_id, idx + 1))
+}
+
+-- The operator spelled at op_token, as v4_hir_expr_binary_at found it.
+task v4_hir_expr_operator(stream_id: int, op_token: int) -> word {
+    if v4_hir_expr_shift_at(stream_id, op_token) { give back ">>" }
+    if v4_hir_expr_plus_ultra_end(stream_id, op_token) > op_token { give back "PLUS ULTRA" }
+    give back v4_lex_token_syntax_value(stream_id, op_token)
+}
+
+-- Tokens the operator at op_token spans (2 for a `>>` pair; `PLUS ULTRA`
+-- spans its two words and the trivia between them).
+task v4_hir_expr_operator_width(stream_id: int, op_token: int) -> int {
+    if v4_hir_expr_shift_at(stream_id, op_token) { give back 2 }
+    pilot ultra = v4_hir_expr_plus_ultra_end(stream_id, op_token)
+    if ultra > op_token { give back ultra - op_token + 1 }
+    give back 1
+}
+
+-- Token idx is the PLUS of `PLUS ULTRA` (two identifiers on one line):
+-- answer the ULTRA token, or -1.
+task v4_hir_expr_plus_ultra_end(stream_id: int, idx: int) -> int {
+    if idx < 0 or v4_lex_token_type(stream_id, idx) != v4_tok_ident or v4_lex_token_syntax_value(stream_id, idx) != "PLUS" { give back 0 - 1 }
+    pilot at = idx + 1
+    pilot count = v4_lex_token_count(stream_id)
+    repeat until at >= count or v4_lex_token_type(stream_id, at) != v4_tok_trivia {
+        if v4_index_of_from(v4_lex_token_value(stream_id, at), "\n", 0) >= 0 { give back 0 - 1 }
+        at += 1
+    }
+    if at >= count or v4_lex_token_type(stream_id, at) != v4_tok_ident or v4_lex_token_syntax_value(stream_id, at) != "ULTRA" { give back 0 - 1 }
+    give back at
+}
+
+task v4_hir_expr_binary_at(stream_id: int, start_token: int, end_token: int, tier: int) -> int {
+    pilot idx = end_token - 1
+    pilot depth = 0
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == ")" or val == "]" or val == "}" {
+                depth += 1
+            } else if val == "(" or val == "[" or val == "{" {
+                if depth > 0 {
+                    depth -= 1
+                }
+            } else if depth == 0 and val == ">" {
+                pilot type_open = v4_hir_call_method_type_arg_open_for_close(stream_id, start_token, idx, end_token)
+                if type_open < start_token { type_open = v4_hir_call_typed_builtin_open_for_close(stream_id, start_token, idx, end_token) }
+                if type_open >= start_token {
+                    idx = type_open
+                } else if idx - 1 >= start_token and v4_hir_expr_shift_at(stream_id, idx - 1) {
+                    -- The second `>` of a `>>` shift: never a comparison.
+                    idx -= 1
+                    if tier == v4_hir_expr_tier_shift and v4_hir_expr_has_left_operand(stream_id, start_token, idx) {
+                        give back idx
+                    }
+                } else if v4_hir_expr_tier_matches(val, tier) and v4_hir_expr_has_left_operand(stream_id, start_token, idx) {
+                    give back idx
+                }
+            } else if depth == 0 and tier == 8 and val == "ULTRA" {
+                -- `PLUS ULTRA` is one operator: answer its PLUS token.
+                pilot plus = v4_hir_form_previous(stream_id, idx - 1, start_token)
+                if plus >= start_token and v4_hir_expr_plus_ultra_end(stream_id, plus) == idx {
+                    if v4_hir_expr_has_left_operand(stream_id, start_token, plus) { give back plus }
+                    idx = plus
+                }
+            } else if depth == 0 and v4_hir_expr_tier_matches(val, tier) and v4_hir_expr_has_left_operand(stream_id, start_token, idx) {
+                give back idx
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_expr_has_binary(stream_id: int, start_token: int, end_token: int) -> bool {
+    pilot tier = 1
+    repeat until tier > v4_hir_expr_tier_count {
+        if v4_hir_expr_binary_at(stream_id, start_token, end_token, tier) >= start_token {
+            give back true
+        }
+
+        tier += 1
+    }
+    give back false
+}
+
+task v4_hir_expr_or_else_at(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot idx = end_token - 1
+    pilot depth = 0
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == ")" or val == "]" or val == "}" {
+                depth += 1
+            } else if val == "(" or val == "[" or val == "{" {
+                if depth > 0 {
+                    depth -= 1
+                }
+            } else if depth == 0 and val == "else" {
+                pilot maybe_or = v4_hir_form_previous(stream_id, idx - 1, start_token)
+                if maybe_or >= start_token and v4_lex_token_syntax_value(stream_id, maybe_or) == "or" and v4_hir_expr_has_left_operand(stream_id, start_token, maybe_or) {
+                    give back maybe_or
+                }
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+-- The last top-level `|>` in [first, last], or -1. Pipes bind loosest and
+-- associate left, so `a |> f |> g` splits as `(a |> f) |> g`.
+task v4_hir_expr_pipe_at(stream_id: int, first: int, last: int) -> int {
+    pilot idx = last
+    pilot depth = 0
+    repeat until idx < first {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == ")" or val == "]" or val == "}" {
+                depth += 1
+            } else if val == "(" or val == "[" or val == "{" {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 and val == "|>" {
+                give back idx
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+-- The signed minimum is one literal, not a negation of an out-of-range positive int.
+task v4_hir_expr_is_min_int_magnitude(stream_id: int, start_token: int, end_token: int) -> bool {
+    pilot first = v4_hir_form_first(stream_id, start_token, end_token)
+    pilot last = v4_hir_form_last(stream_id, end_token)
+    repeat until first < 0 or last < first or v4_lex_token_syntax_value(stream_id, first) != "(" {
+        if v4_hir_form_paren_close(stream_id, first, last + 1) != last { give back false }
+        first = v4_hir_form_first(stream_id, first + 1, last)
+        last = v4_hir_form_last(stream_id, last)
+    }
+    if first < 0 or first != last or v4_lex_token_type(stream_id, first) != v4_tok_int { give back false }
+    pilot magnitude = v4_lex_token_value(stream_id, first)
+    pilot index = 0
+    repeat until index >= magnitude.length() or magnitude.char_at(index) != "0" { index += 1 }
+    give back magnitude.substring(index, magnitude.length() - index) == "9223372036854775808"
+}
+
+task v4_hir_place_index_open(stream_id: int, start_token: int, close_token: int) -> int {
+    pilot idx = close_token
+    pilot depth = 0
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == "]" {
+                depth += 1
+            } else if val == "[" {
+                depth -= 1
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_place_tuple_slot_end(slot_text: word, start_pos: int) -> int {
+    pilot pos = start_pos
+    repeat until pos >= slot_text.length() {
+        if slot_text.char_at(pos) == "." {
+            give back pos
+        }
+        pos += 1
+    }
+    give back slot_text.length()
+}
+
+task v4_hir_place_is_tuple_slot(slot_text: word) -> bool {
+    if slot_text == "" {
+        give back false
+    }
+
+    pilot segment_start = 0
+    repeat until segment_start >= slot_text.length() {
+        pilot segment_end = v4_hir_place_tuple_slot_end(slot_text, segment_start)
+        if segment_end <= segment_start {
+            give back false
+        }
+
+        pilot idx = segment_start
+        repeat until idx >= segment_end {
+            pilot ch = slot_text.char_at(idx)
+            if not v4_lex_is_digit(ch) {
+                give back false
+            }
+            idx += 1
+        }
+
+        if segment_end >= slot_text.length() {
+            give back true
+        }
+        segment_start = segment_end + 1
+    }
+    give back true
+}
+
+-- True for `f(x).y`, `f(x).0.1`, `a.m(x)[i]`, `P { x: 1 }.x`, `(a, b).0`,
+-- `[a, b][i]` and chains of them: one or more field, tuple-slot or index
+-- projections whose root is a call result, a literal or a parenthesized
+-- group, never a bare place.
+task v4_hir_place_is_call_rooted(stream_id: int, first: int, last: int) -> bool {
+    pilot end_token = last
+    pilot projections = 0
+    pilot steps = 0
+    repeat until end_token <= first or steps > 256 {
+        pilot val = v4_lex_token_syntax_value(stream_id, end_token)
+        if val == ")" {
+            pilot open = v4_hir_form_paren_open(stream_id, first, end_token)
+            give back projections > 0 and open >= first
+        }
+        if val == "}" { give back projections > 0 and v4_hir_form_brace_open(stream_id, first, end_token) > first }
+        if val == "]" {
+            pilot open_index = v4_hir_place_index_open(stream_id, first, end_token)
+            if open_index == first { give back projections > 0 }
+            if open_index <= first { give back false }
+            end_token = v4_hir_form_previous(stream_id, open_index - 1, first)
+        } else {
+            pilot tok_type = v4_lex_token_type(stream_id, end_token)
+            if tok_type != v4_tok_ident and tok_type != v4_tok_int and tok_type != v4_tok_float { give back false }
+            pilot dot = v4_hir_form_previous(stream_id, end_token - 1, first)
+            if dot <= first or v4_lex_token_syntax_value(stream_id, dot) != "." { give back false }
+            end_token = v4_hir_form_previous(stream_id, dot - 1, first)
+        }
+        projections += 1
+        steps += 1
+    }
+    give back false
+}
+
+task v4_hir_form_is_space(ch: word) -> bool {
+    give back ch == " " or ch == "\n" or ch == "\t" or ch == "\r"
+}
+
+task v4_hir_form_can_precede_type_keyword(ch: word) -> bool {
+    give back ch == " " or ch == "\n" or ch == "\t" or ch == "\r" or ch == "<" or ch == "," or ch == "(" or ch == "[" or ch == ":"
+}
+
+task v4_hir_form_dyn_at(type_text: word, idx: int) -> bool {
+    if idx < 0 or idx + 3 > type_text.length() {
+        give back false
+    }
+    if v4_slice(type_text, idx, idx + 3) != "dyn" {
+        give back false
+    }
+    if idx > 0 and not v4_hir_form_can_precede_type_keyword(type_text.char_at(idx - 1)) {
+        give back false
+    }
+    if idx + 3 >= type_text.length() {
+        give back false
+    }
+    give back v4_hir_form_is_space(type_text.char_at(idx + 3))
+}
+
+task v4_hir_form_lend_at(type_text: word, idx: int) -> bool {
+    if idx < 0 or idx + 4 > type_text.length() {
+        give back false
+    }
+    if v4_slice(type_text, idx, idx + 4) != "lend" {
+        give back false
+    }
+    if idx > 0 and not v4_hir_form_can_precede_type_keyword(type_text.char_at(idx - 1)) {
+        give back false
+    }
+    if idx + 4 >= type_text.length() {
+        give back false
+    }
+    give back v4_hir_form_is_space(type_text.char_at(idx + 4))
+}
+
+task v4_hir_form_compact_text(type_text: word) -> word {
+    pilot out = ""
+    pilot idx = 0
+    repeat until idx >= type_text.length() {
+        pilot ch = type_text.char_at(idx)
+        if v4_hir_form_dyn_at(type_text, idx) {
+            out = out + "dyn "
+            idx += 3
+            repeat until idx >= type_text.length() or not v4_hir_form_is_space(type_text.char_at(idx)) {
+                idx += 1
+            }
+        } else if v4_hir_form_lend_at(type_text, idx) {
+            out = out + "lend "
+            idx += 4
+
+            repeat until idx >= type_text.length() or not v4_hir_form_is_space(type_text.char_at(idx)) {
+                idx += 1
+            }
+            if idx + 3 < type_text.length() and v4_slice(type_text, idx, idx + 3) == "mut" and v4_hir_form_is_space(type_text.char_at(idx + 3)) {
+                out = out + "mut "
+                idx += 3
+                repeat until idx >= type_text.length() or not v4_hir_form_is_space(type_text.char_at(idx)) {
+                    idx += 1
+                }
+            }
+            if idx < type_text.length() and type_text.char_at(idx) == "'" {
+                repeat until idx >= type_text.length() or v4_hir_form_is_space(type_text.char_at(idx)) {
+                    out = out + type_text.char_at(idx)
+                    idx += 1
+                }
+                if idx < type_text.length() and v4_hir_form_is_space(type_text.char_at(idx)) {
+                    out = out + " "
+                    repeat until idx >= type_text.length() or not v4_hir_form_is_space(type_text.char_at(idx)) {
+                        idx += 1
+                    }
+                }
+            }
+        } else if not v4_hir_form_is_space(ch) {
+            out = out + ch
+            idx += 1
+        } else {
+            idx += 1
+        }
+    }
+    give back out
+}
+
+-- Compound assignments change a place in place. MIR maps each spelling to its
+-- operator; this list only says which operators assign.
+task v4_hir_stmt_is_compound_assignment(value: word) -> bool {
+    if value == "+=" or value == "-=" or value == "*=" or value == "/=" or value == "%=" { give back true }
+    give back value == "&=" or value == "|=" or value == "^=" or value == "<<=" or value == ">>="
+}
+
+task v4_hir_stmt_is_assignment(value: word) -> bool {
+    give back value == "=" or v4_hir_stmt_is_compound_assignment(value)
+}
+
+task v4_hir_expr_is_unary(value: word) -> bool {
+    give back value == "-" or value == "not" or value == "!" or value == "~" or value == "*"
+}
+
+task v4_hir_stmt_assignment_at(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot idx = start_token
+    pilot depth = 0
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if depth == 0 and v4_hir_stmt_is_assignment(val) {
+                give back idx
+            }
+            depth = v4_hir_form_depth(depth, val)
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_arc_condition_boundary(value: word) -> bool {
+    give back value == "==" or value == "!=" or value == "<" or value == "<=" or value == ">" or value == ">=" or value == "and" or value == "or" or value == "&&" or value == "||"
+}
+
+task v4_hir_arc_place_prefix_matches(lhs_text: word, wanted_text: word) -> bool {
+    lhs_text = v4_hir_form_compact_text(lhs_text)
+    wanted_text = v4_hir_form_compact_text(wanted_text)
+    if lhs_text == "" or wanted_text == "" {
+        give back false
+    }
+    if lhs_text == wanted_text {
+        give back true
+    }
+    if lhs_text.length() >= wanted_text.length() {
+        give back false
+    }
+    if wanted_text.starts_with(lhs_text) == false {
+        give back false
+    }
+
+    pilot next = wanted_text.char_at(lhs_text.length())
+    give back next == "." or next == "["
+}
+
+task v4_hir_arc_place_prefix_end(stream_id: int, first_token: int, condition_end: int) -> int {
+    pilot first_type = v4_lex_token_type(stream_id, first_token)
+    if first_type != v4_tok_ident and first_type != v4_tok_keyword {
+        give back first_token + 1
+    }
+
+    pilot idx = first_token + 1
+    pilot keep_going = true
+    repeat until keep_going == false {
+        pilot next_token = v4_hir_form_next(stream_id, idx)
+        if next_token >= condition_end {
+            give back condition_end
+        }
+        pilot next_val = v4_lex_token_syntax_value(stream_id, next_token)
+        if next_val == "." or next_val == "::" {
+            pilot member_token = v4_hir_form_next(stream_id, next_token + 1)
+            if member_token >= condition_end {
+                give back idx
+            }
+            pilot member_type = v4_lex_token_type(stream_id, member_token)
+            if member_type != v4_tok_ident and member_type != v4_tok_keyword {
+                give back idx
+            }
+            idx = member_token + 1
+        } else if next_val == "[" {
+            pilot close_token = v4_hir_form_bracket_close(stream_id, next_token, condition_end)
+            if close_token < 0 {
+                give back idx
+            }
+            idx = close_token + 1
+        } else {
+            keep_going = false
+        }
+    }
+    give back idx
+}
+
+task v4_hir_arc_subject_place(stream_id: int, condition_start: int, condition_end: int) -> word {
+    pilot first = v4_hir_form_next(stream_id, condition_start)
+    if first >= condition_end {
+        give back ""
+    }
+    if v4_lex_token_syntax_value(stream_id, first) == "(" {
+        pilot close_paren = v4_hir_form_paren_close(stream_id, first, condition_end)
+        if close_paren > first {
+            give back v4_hir_arc_subject_place(stream_id, first + 1, close_paren)
+        }
+    }
+    pilot place_end = v4_hir_arc_place_prefix_end(stream_id, first, condition_end)
+    if place_end > first {
+        give back v4_hir_form_compact_text(v4_hir_form_text(stream_id, first, place_end))
+    }
+    pilot idx = first
+    pilot depth = 0
+    repeat until idx >= condition_end {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if depth == 0 and v4_hir_arc_condition_boundary(val) {
+                give back v4_hir_form_compact_text(v4_hir_form_text(stream_id, first, idx))
+            }
+            depth = v4_hir_form_depth(depth, val)
+        }
+        idx += 1
+    }
+    give back v4_hir_form_compact_text(v4_hir_form_text(stream_id, first, condition_end))
+}
+
+task v4_hir_arc_assignment_start(stream_id: int, lower_bound: int, op_token: int) -> int {
+    pilot idx = op_token - 1
+    repeat until idx < lower_bound {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        pilot val = v4_lex_token_syntax_value(stream_id, idx)
+        if tok_type == v4_tok_trivia {
+            if v4_lex_token_value(stream_id, idx) == "\n" {
+                give back idx + 1
+            }
+        } else if val == ";" or val == "{" or val == "}" or val == "=>" or val == "->" {
+            give back idx + 1
+        }
+        idx -= 1
+    }
+    give back lower_bound
+}
+
+task v4_hir_arc_body_mutates_place(stream_id: int, open_token: int, close_token: int, place_text: word) -> bool {
+    pilot wanted = v4_hir_form_compact_text(place_text)
+    if wanted == "" {
+        give back false
+    }
+
+    pilot idx = open_token + 1
+    repeat until idx >= close_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia and v4_hir_stmt_is_assignment(v4_lex_token_syntax_value(stream_id, idx)) {
+            pilot lhs_start = v4_hir_arc_assignment_start(stream_id, open_token + 1, idx)
+            pilot lhs_text = v4_hir_form_compact_text(v4_hir_form_text(stream_id, lhs_start, idx))
+            if v4_hir_arc_place_prefix_matches(lhs_text, wanted) {
+                give back true
+            }
+        }
+        idx += 1
+    }
+    give back false
+}
+
+-- `for each x in xs` over a fixed array `[T; N]` (V3 parity): the same
+-- shape as the list loop, decision 3 included. The loop lends a place
+-- source (`_for_each_source = lend xs`) or owns a temporary one and lends
+-- that, so Meiya refuses a write to xs while the loop runs. The header tests
+-- `_for_each_index < N` (N is the array's length, known statically); the
+-- body reads `_for_each_source[_for_each_index]` into the item and steps
+-- the index before the user body, so `continue` re-enters the header. An
+-- item is a copy: Copy elements are read as they are and a word element is
+-- cloned from a borrow of the slot. Elements that own other storage (shapes,
+-- lists, handles) would move out through the loan and are refused by name.
+-- Does the token range write `name` directly: `name = ...`, `name[i] += ...`,
+-- `name.f = ...` or `lend mut name`? A loop over a global array cannot lend
+-- it (Meiya does not track globals), so this scan is what refuses a write to
+-- the iterated global inside its own loop body.
+task v4_hir_form_writes_name(stream_id: int, start: int, end_token: int, name: word) -> bool {
+    pilot prev = ""
+    pilot prev2 = ""
+    pilot idx = start
+    -- Brace depth of the scan, and the depth of the block where a local of
+    -- the same name shadows the global (-1: no shadow). The shadow ends when
+    -- that block closes, and later writes name the global again.
+    pilot brace_depth = 0
+    pilot shadow_depth = 0 - 1
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot text = v4_lex_token_syntax_value(stream_id, idx)
+            if text == "{" { brace_depth += 1 }
+            if text == "}" or text == "done" {
+                brace_depth = brace_depth - 1
+                if shadow_depth >= 0 and brace_depth < shadow_depth { shadow_depth = 0 - 1 }
+            }
+            pilot declares: bool = prev == "pilot" or (prev == "mut" and prev2 == "pilot")
+            if text == name and prev != "." and prev != "::" and shadow_depth < 0 and declares { shadow_depth = brace_depth }
+            if text == name and prev != "." and prev != "::" and shadow_depth < 0 and not declares {
+                if prev == "mut" and prev2 == "lend" { give back true }
+                pilot depth = 0
+                pilot scan = v4_hir_form_next(stream_id, idx + 1)
+                pilot target_end = false
+                repeat until scan >= end_token or target_end {
+                    pilot next = v4_lex_token_syntax_value(stream_id, scan)
+                    if next == "[" { depth += 1 }
+                    if depth > 0 {
+                        if next == "]" { depth = depth - 1 }
+                        scan = v4_hir_form_next(stream_id, scan + 1)
+                    } else if next == "." {
+                        scan = v4_hir_form_next(stream_id, v4_hir_form_next(stream_id, scan + 1) + 1)
+                    } else {
+                        if next == "=" or v4_hir_stmt_is_compound_assignment(next) { give back true }
+                        target_end = true
+                    }
+                }
+            }
+            prev2 = prev
+            prev = text
+        }
+        idx += 1
+    }
+    give back false
+}
+
+task v4_hir_stmt_local_decl_name(stream_id: int, token_id: int, body_end: int) -> int {
+    if token_id < 0 or token_id >= body_end { give back -1 }
+    pilot pilot_token = token_id
+    pilot modifier = v4_lex_token_syntax_value(stream_id, token_id)
+    if modifier == "fixed" or modifier == "grounded" {
+        if modifier == "grounded" and not v4_hir_stream_is_fixed_pilot_keyword(stream_id, token_id) { give back -1 }
+        pilot_token = v4_hir_form_first(stream_id, token_id + 1, body_end)
+        pilot trivia = token_id + 1
+        repeat until trivia >= pilot_token {
+            if v4_lex_token_type(stream_id, trivia) == v4_tok_trivia and v4_lex_token_value(stream_id, trivia) == "\n" { give back -1 }
+            trivia += 1
+        }
+    }
+    if pilot_token >= body_end or v4_lex_token_syntax_value(stream_id, pilot_token) != "pilot" { give back -1 }
+    pilot name_token = v4_hir_form_first(stream_id, pilot_token + 1, body_end)
+    if name_token < body_end and v4_lex_token_syntax_value(stream_id, name_token) == "mut" {
+        name_token = v4_hir_form_first(stream_id, name_token + 1, body_end)
+    }
+    if name_token >= body_end { give back -1 }
+    pilot token_type = v4_lex_token_type(stream_id, name_token)
+    if token_type != v4_tok_ident and token_type != v4_tok_keyword { give back -1 }
+    give back name_token
+}
+
+task v4_hir_place_is_member_name(stream_id: int, token_id: int, body_start: int) -> bool {
+    pilot previous = v4_hir_form_previous(stream_id, token_id - 1, body_start)
+    if previous < body_start {
+        give back false
+    }
+    pilot previous_value = v4_lex_token_syntax_value(stream_id, previous)
+    give back previous_value == "." or previous_value == "::"
+}
+
+-- The token a scan resumes at inside nested closure `closure_id` starting at
+-- idx: its `{` for a block body (the scan's brace depth then scopes its
+-- parameters), the first body token for an arrow body, or -1.
+task v4_hir_closure_nested_body(stream_id: int, idx: int, body_end: int) -> int {
+    pilot open_token = idx
+    if v4_lex_token_syntax_value(stream_id, idx) != "|" { open_token = v4_hir_form_first(stream_id, idx + 1, body_end) }
+    if open_token >= body_end or v4_lex_token_syntax_value(stream_id, open_token) != "|" { give back 0 - 1 }
+    pilot close_token = v4_expand_closure_close_pipe(stream_id, open_token, body_end)
+    if close_token < 0 { give back 0 - 1 }
+    pilot marker = v4_hir_form_first(stream_id, close_token + 1, body_end)
+    if marker >= body_end { give back 0 - 1 }
+    if v4_lex_token_syntax_value(stream_id, marker) == "{" { give back marker }
+    if v4_lex_token_syntax_value(stream_id, marker) != "=>" { give back 0 - 1 }
+    give back marker + 1
+}
+
+task v4_hir_stmt_line_continues_pipe(stream_id: int, newline_token: int, end_token: int) -> bool {
+    pilot next = v4_hir_form_first(stream_id, newline_token + 1, end_token)
+    give back next < end_token and v4_lex_token_syntax_value(stream_id, next) == "|>"
+}
+
+task v4_hir_stmt_region_end(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot idx = start_token
+    pilot depth = 0
+    repeat until idx >= end_token {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        pilot val = v4_lex_token_syntax_value(stream_id, idx)
+
+        if tok_type != v4_tok_trivia and tok_type != v4_tok_string and tok_type != v4_tok_char {
+            if val == "(" or val == "[" or val == "{" {
+                depth += 1
+            } else if val == ")" or val == "]" {
+                if depth > 0 { depth -= 1 }
+            } else if val == "}" {
+                if depth == 0 {
+                    give back idx
+                }
+                depth -= 1
+            } else if val == ";" {
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        } else if tok_type == v4_tok_trivia and v4_lex_token_value(stream_id, idx) == "\n" {
+            -- A line that starts with |> continues the pipe chain above it.
+            if depth == 0 and not v4_hir_stmt_line_continues_pipe(stream_id, idx, end_token) {
+                give back idx
+            }
+        }
+        idx += 1
+    }
+    give back end_token
+}
+
+task v4_hir_stmt_task_body_at(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot idx = start_token
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia and v4_lex_token_type(stream_id, idx) != v4_tok_string and v4_lex_token_type(stream_id, idx) != v4_tok_char {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == "{" or val == "=>" {
+                give back idx
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_stmt_else_at(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot idx = start_token
+    pilot depth = 0
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == "{" {
+                depth += 1
+            } else if val == "}" {
+                if depth > 0 {
+                    depth -= 1
+                }
+            } else if val == "else" {
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- Return the exclusive end of one ordinary conditional chain. Only the next
+-- nontrivia else may attach; a following statement or semicolon ends the chain.
+-- Existing syntax projection excludes quoted braces and matching-brace reads
+-- retain nested bodies. Malformed clauses keep the original recovery path.
+task v4_hir_stmt_if_end(stream_id: int, if_token: int, end_token: int) -> int {
+    pilot clause = if_token
+    repeat until clause >= end_token {
+        -- Do not borrow a later statement's brace for an incomplete header.
+        pilot header_end = v4_hir_stmt_region_end(stream_id, clause, end_token)
+        pilot open_token = v4_hir_form_body_open(stream_id, clause + 1, header_end)
+        if open_token < 0 { give back -1 }
+        pilot close_token = v4_hir_form_brace_close(stream_id, open_token, end_token)
+        if close_token >= end_token { give back -1 }
+        pilot next_token = v4_hir_form_next(stream_id, close_token + 1)
+        if next_token >= end_token { give back close_token + 1 }
+        if v4_lex_token_type(stream_id, next_token) != v4_tok_keyword or v4_lex_token_syntax_value(stream_id, next_token) != "else" { give back close_token + 1 }
+        pilot else_head = v4_hir_form_next(stream_id, next_token + 1)
+        if else_head >= end_token { give back -1 }
+        if v4_lex_token_type(stream_id, else_head) == v4_tok_keyword and v4_lex_token_syntax_value(stream_id, else_head) == "if" {
+            clause = else_head
+        } else {
+            if v4_lex_token_syntax_value(stream_id, else_head) != "{" { give back -1 }
+            pilot else_close = v4_hir_form_brace_close(stream_id, else_head, end_token)
+            if else_close >= end_token { give back -1 }
+            give back else_close + 1
+        }
+    }
+    give back -1
+}
+
+task v4_hir_stmt_range_step_at(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot token = start_token
+    pilot depth = 0
+    repeat until token >= end_token {
+        pilot value = v4_lex_token_syntax_value(stream_id, token)
+        pilot kind = v4_lex_token_type(stream_id, token)
+        if kind != v4_tok_trivia and kind != v4_tok_string and kind != v4_tok_char {
+            if depth == 0 and value == "step" and v4_lex_token_type(stream_id, token) == v4_tok_ident {
+                pilot previous = v4_hir_form_previous(stream_id, token - 1, start_token)
+                pilot next = v4_hir_form_next(stream_id, token + 1)
+                if previous >= start_token and next < end_token {
+                    pilot previous_kind = v4_lex_token_type(stream_id, previous)
+                    pilot previous_value = v4_lex_token_syntax_value(stream_id, previous)
+                    pilot keyword_value: bool = previous_kind == v4_tok_keyword and previous_value != "and" and previous_value != "or" and previous_value != "not" and previous_value != "lend" and previous_value != "mut"
+                    if previous_kind == v4_tok_ident or previous_kind == v4_tok_int or previous_kind == v4_tok_float or keyword_value or previous_value == ")" or previous_value == "]" or previous_value == "true" or previous_value == "false" { give back token }
+                }
+            }
+            -- These are expression delimiters. A comparison in an argument
+            -- must not conceal the explicit step after the closing paren.
+            if value == "(" or value == "[" or value == "{" {
+                depth += 1
+            } else if value == ")" or value == "]" or value == "}" {
+                if depth > 0 { depth -= 1 }
+            }
+        }
+        token += 1
+    }
+    give back -1
+}
+
+-- V3.5's range operator (bible 1.7): `..` and `..=` lex as touching `.`
+-- tokens (and `=`), so a range is two dots with nothing between them. Gives
+-- back the first dot of the leftmost top-level range in [start, end), or -1.
+task v4_hir_stmt_range_at(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot token = start_token
+    pilot depth = 0
+    repeat until token + 1 >= end_token {
+        pilot kind = v4_lex_token_type(stream_id, token)
+        pilot value = v4_lex_token_syntax_value(stream_id, token)
+        if kind != v4_tok_trivia and kind != v4_tok_string and kind != v4_tok_char {
+            if value == "(" or value == "[" or value == "{" {
+                depth += 1
+            } else if value == ")" or value == "]" or value == "}" {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 and value == "." and v4_lex_token_syntax_value(stream_id, token + 1) == "." and v4_lex_token_type(stream_id, token + 1) != v4_tok_trivia {
+                give back token
+            }
+        }
+        token += 1
+    }
+    give back 0 - 1
+}
+
+-- The last token of the range operator at `dot` (the `=` of `..=`).
+task v4_hir_stmt_range_last(stream_id: int, dot: int, end_token: int) -> int {
+    if dot + 2 < end_token and v4_lex_token_syntax_value(stream_id, dot + 2) == "=" and v4_lex_token_type(stream_id, dot + 2) != v4_tok_trivia { give back dot + 2 }
+    give back dot + 1
+}
+
+task v4_hir_stmt_arrow_at(stream_id: int, start: int, end_token: int) -> int {
+    pilot idx = start
+    pilot depth = 0
+    repeat until idx >= end_token {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        pilot val = v4_lex_token_syntax_value(stream_id, idx)
+        if tok_type != v4_tok_trivia {
+            if val == "(" or val == "[" {
+                depth += 1
+            } else if val == ")" or val == "]" {
+                if depth > 0 { depth -= 1 }
+            } else if val == "->" and depth == 0 {
+                give back idx
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_stmt_arm_end(stream_id: int, after_arrow: int, when_close: int) -> int {
+    pilot first = v4_hir_form_next(stream_id, after_arrow)
+    if first >= when_close {
+        give back when_close
+    }
+    if v4_lex_token_syntax_value(stream_id, first) == "{" {
+        give back v4_hir_form_brace_close(stream_id, first, when_close) + 1
+    }
+    pilot idx = after_arrow
+    pilot depth = 0
+    repeat until idx >= when_close {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        pilot val = v4_lex_token_syntax_value(stream_id, idx)
+        if tok_type != v4_tok_trivia {
+            if val == "(" or val == "[" or val == "{" {
+                depth += 1
+            } else if val == ")" or val == "]" {
+                if depth > 0 { depth -= 1 }
+            } else if val == "}" {
+                if depth == 0 { give back idx }
+                depth -= 1
+            }
+        } else if v4_lex_token_value(stream_id, idx) == "\n" {
+            if depth == 0 { give back idx }
+        }
+        idx += 1
+    }
+    give back when_close
+}
+
+-- Bible 5.1: a call may be acknowledged with `knowing this will hurt,`,
+-- `sadly` or `for science,`. Answer the token after the prefix, or -1 when
+-- the statement does not start with one. The comma after `knowing this will
+-- hurt` is optional, as in the parser's scan; `for science` needs its comma.
+task v4_hir_stmt_call_prefix_end(stream_id: int, first: int, stmt_end: int) -> int {
+    pilot value = v4_lex_token_syntax_value(stream_id, first)
+    pilot token_type = v4_lex_token_type(stream_id, first)
+    if value == "sadly" and token_type == v4_tok_keyword { give back first + 1 }
+    if value == "for" and token_type == v4_tok_keyword {
+        pilot science = v4_hir_form_first(stream_id, first + 1, stmt_end)
+        pilot comma = v4_hir_form_first(stream_id, science + 1, stmt_end)
+        if science < stmt_end and comma < stmt_end and v4_lex_token_syntax_value(stream_id, science) == "science" and v4_lex_token_syntax_value(stream_id, comma) == "," { give back comma + 1 }
+        give back 0 - 1
+    }
+    if value == "knowing" and token_type == v4_tok_ident {
+        pilot this_at = v4_hir_form_first(stream_id, first + 1, stmt_end)
+        pilot will_at = v4_hir_form_first(stream_id, this_at + 1, stmt_end)
+        pilot hurt_at = v4_hir_form_first(stream_id, will_at + 1, stmt_end)
+        if hurt_at >= stmt_end or v4_lex_token_syntax_value(stream_id, this_at) != "this" or v4_lex_token_syntax_value(stream_id, will_at) != "will" or v4_lex_token_syntax_value(stream_id, hurt_at) != "hurt" { give back 0 - 1 }
+        pilot comma = v4_hir_form_first(stream_id, hurt_at + 1, stmt_end)
+        if comma < stmt_end and v4_lex_token_syntax_value(stream_id, comma) == "," { give back comma + 1 }
+        give back hurt_at + 1
+    }
+    give back 0 - 1
+}
+
+-- A map has no constructor head. Only an operand position can own its brace:
+-- a completed bool/local condition followed by a typed declaration body must
+-- still select that body. Inspect balanced tokens without lowering expressions.
+task v4_hir_stmt_brace_is_map(stream_id: int, condition_start: int, open_token: int, end_token: int) -> bool {
+    pilot previous = v4_hir_form_previous(stream_id, open_token - 1, condition_start)
+    pilot operand = previous < condition_start
+    if previous >= condition_start {
+        pilot value = v4_lex_token_syntax_value(stream_id, previous)
+        operand = v4_hir_expr_is_unary(value)
+        pilot tier = 1
+        repeat until tier > v4_hir_expr_tier_count {
+            if v4_hir_expr_tier_matches(value, tier) { operand = true }
+            tier += 1
+        }
+    }
+    if not operand { give back false }
+    pilot close_token = v4_hir_form_brace_close(stream_id, open_token, end_token)
+    if close_token >= end_token { give back false }
+    pilot first = v4_hir_form_first(stream_id, open_token + 1, close_token)
+    if first < close_token {
+        pilot kind = v4_lex_token_type(stream_id, first)
+        pilot value = v4_lex_token_syntax_value(stream_id, first)
+        pilot key: bool = kind == v4_tok_ident or kind == v4_tok_string or kind == v4_tok_char or kind == v4_tok_int or kind == v4_tok_float or kind == v4_tok_bool
+        key = key or value == "(" or value == "[" or value == "{" or v4_hir_expr_is_unary(value)
+        if not key { give back false }
+        -- Only the first entry can identify this brace as a map. A later
+        -- typed declaration cannot supply its colon across a body statement.
+        pilot idx = first
+        pilot depth = 0
+        repeat until idx >= close_token {
+            pilot token_kind = v4_lex_token_type(stream_id, idx)
+            if token_kind != v4_tok_trivia and token_kind != v4_tok_string and token_kind != v4_tok_char {
+                pilot token_value = v4_lex_token_syntax_value(stream_id, idx)
+                if depth == 0 {
+                    if token_value == ":" { give back true }
+                    if token_value == ";" or token_value == "," or v4_hir_stmt_is_assignment(token_value) { give back false }
+                    if token_kind == v4_tok_keyword and token_value != "not" and token_value != "and" and token_value != "or" { give back false }
+                }
+                if token_value == "(" or token_value == "[" or token_value == "{" {
+                    depth += 1
+                } else if token_value == ")" or token_value == "]" or token_value == "}" {
+                    if depth > 0 { depth -= 1 }
+                }
+            }
+            idx += 1
+        }
+    }
+    -- Empty or malformed maps followed by an index remain expressions so the
+    -- ordinary map/index diagnostics own the whole header. A lone `while {}`
+    -- remains a missing-condition loop, rather than borrowing a later body.
+    pilot next = v4_hir_form_first(stream_id, close_token + 1, end_token)
+    give back next < end_token and v4_lex_token_syntax_value(stream_id, next) == "["
+}
+
+-- Pattern text crosses a token boundary into the existing compact pattern
+-- readers. Preserve literal quotes so their delimiters remain data there too.
+task v4_hir_pattern_text(stream_id: int, start_token: int, end_token: int) -> word {
+    pilot out = ""
+    pilot idx = start_token
+    repeat until idx >= end_token {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        if tok_type != v4_tok_trivia {
+            if out != "" { out = out + " " }
+            pilot value = v4_lex_token_value(stream_id, idx)
+            if tok_type == v4_tok_string {
+                out = out + "\"" + value + "\""
+            } else if tok_type == v4_tok_char {
+                if value == "'" { value = "\\'" }
+                out = out + "'" + value + "'"
+            } else {
+                out = out + value
+            }
+        }
+        idx += 1
+    }
+    give back out
+}
+
+task v4_hir_pattern_is_bool(pattern: word) -> bool {
+    pilot lower = pattern.to_lower()
+    give back lower == "true" or lower == "false" or lower == "yes" or lower == "no" or lower == "hai" or lower == "iie"
+}
+
+task v4_hir_pattern_is_number(pattern: word) -> bool {
+    if pattern == "" {
+        give back false
+    }
+
+    pilot idx = 0
+    if pattern.char_at(0) == "-" {
+        if pattern.length() == 1 {
+            give back false
+        }
+        idx = 1
+    }
+
+    pilot saw_digit = false
+    pilot saw_dot = false
+    repeat until idx >= pattern.length() {
+        pilot ch = pattern.char_at(idx)
+        if v4_lex_is_digit(ch) {
+            saw_digit = true
+        } else if ch == "." and saw_dot == false {
+            saw_dot = true
+        } else {
+            give back false
+        }
+        idx += 1
+    }
+
+    if saw_digit == false {
+        give back false
+    }
+    if pattern.char_at(pattern.length() - 1) == "." {
+        give back false
+    }
+    give back true
+}
+
+task v4_hir_pattern_is_name(pattern: word) -> bool {
+    pattern = v4_hir_form_trim(pattern)
+    if pattern == "" or pattern == "while" {
+        give back false
+    }
+    if v4_hir_pattern_is_bool(pattern) {
+        give back false
+    }
+    if not v4_lex_is_ident_start(pattern.char_at(0)) {
+        give back false
+    }
+    pilot idx = 1
+    repeat until idx >= pattern.length() {
+        if not v4_lex_is_ident_continue(pattern.char_at(idx)) {
+            give back false
+        }
+        idx += 1
+    }
+    give back true
+}
+
+-- Strip the spaces, tabs and line breaks around an interpolation body.
+-- (V4 words offer no trim method, and the crates must build on V4.)
+task v4_hir_form_trim(text: word) -> word {
+    pilot start = 0
+    pilot end = text.length()
+    repeat until start >= end or not v4_hir_form_is_space(text.char_at(start)) {
+        start += 1
+    }
+    repeat until end <= start or not v4_hir_form_is_space(text.char_at(end - 1)) {
+        end -= 1
+    }
+    give back v4_slice(text, start, end)
+}
+
+-- {expr} interpolation (V3.5 0.16.1, bible 1.4). HIR plans paths only; a
+-- literal piece whose brace body reads like code (V3.5's
+-- parser_interp_expression_like) is lexed on its own token stream, placed at
+-- the body's own source offset, and lowered here as one expression.
+-- Colons in a body may only be `::` between two names; `{a: 1}` stays text.
+task v4_hir_word_interp_colons_ok(text: word) -> bool {
+    pilot n = text.length()
+    pilot i = 0
+    pilot in_quote = false
+    repeat until i >= n {
+        pilot ch = text.char_at(i)
+        if ch == "\"" {
+            in_quote = not in_quote
+            i += 1
+        } else if in_quote {
+            i += 1
+        } else if ch == ":" {
+            if i == 0 or i + 2 >= n { give back false }
+            if text.char_at(i + 1) != ":" { give back false }
+            if not v4_lex_is_ident_continue(text.char_at(i - 1)) { give back false }
+            if not v4_lex_is_ident_start(text.char_at(i + 2)) { give back false }
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    give back true
+}
+
+task v4_hir_word_interp_expression_like(body: word) -> bool {
+    if body.contains(":") and not v4_hir_word_interp_colons_ok(body) { give back false }
+    pilot text = v4_hir_form_trim(body)
+    if text == "" { give back false }
+    pilot first = text.char_at(0)
+    give back v4_lex_is_ident_start(first) or v4_lex_is_digit(first) or first == "(" or first == "+" or first == "-" or first == "!" or first == "~"
+}
+
+-- A missing closing brace is an error when the rest could only be code: a
+-- path or one word or number, or text holding a call, operator or comparison.
+task v4_hir_word_interp_unclosed_expression_like(body: word) -> bool {
+    if not v4_hir_word_interp_expression_like(body) { give back false }
+    pilot text = v4_hir_form_trim(body)
+    if v4_hir_word_literal_path_is_valid(text) { give back true }
+    pilot single = true
+    pilot i = 0
+    repeat until i >= text.length() {
+        if not v4_lex_is_ident_continue(text.char_at(i)) { single = false }
+        i += 1
+    }
+    if single { give back true }
+    pilot ops = "()+-*/%=<>&|^~"
+    pilot j = 0
+    repeat until j >= ops.length() {
+        if text.contains(ops.char_at(j)) { give back true }
+        j += 1
+    }
+    give back false
+}
+
+-- Where a region holds one piece of punctuation or one contextual keyword.
+-- The three scans are private to HIR (check_v4 rejects them elsewhere): a
+-- caller asks for a named part of a form, never for a token spelling.
+task v4_hir_form_scan_any(stream_id: int, start_token: int, end_token: int, wanted: word) -> int {
+    pilot idx = start_token
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            if v4_lex_token_syntax_value(stream_id, idx) == wanted {
+                give back idx
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_scan_first(stream_id: int, start_token: int, end_token: int, wanted: word) -> int {
+    pilot depth = 0
+    pilot idx = start_token
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if depth == 0 and val == wanted {
+                give back idx
+            }
+            depth = v4_hir_form_depth(depth, val)
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_scan_last(stream_id: int, start_token: int, end_token: int, wanted: word) -> int {
+    pilot idx = end_token - 1
+    pilot depth = 0
+    repeat until idx < start_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == ")" or val == "]" or val == "}" {
+                depth += 1
+            } else if val == "(" or val == "[" or val == "{" {
+                if depth > 0 {
+                    depth -= 1
+                }
+            } else if depth == 0 and val == wanted {
+                give back idx
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_body_open(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "{")
+}
+
+task v4_hir_form_arrow_body(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "=>")
+}
+
+task v4_hir_form_params_open(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "(")
+}
+
+task v4_hir_stmt_in_at(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "in")
+}
+
+task v4_hir_stmt_max_at(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "max")
+}
+
+task v4_hir_stmt_times_at(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "times")
+}
+
+task v4_hir_stmt_until_at(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "until")
+}
+
+task v4_hir_stmt_with_at(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "with")
+}
+
+task v4_hir_form_comma(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, ",")
+}
+
+task v4_hir_form_colon(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, ":")
+}
+
+task v4_hir_form_semicolon(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, ";")
+}
+
+task v4_hir_form_call_open(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, "(")
+}
+
+task v4_hir_form_generics_open(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, "<")
+}
+
+task v4_hir_form_return_arrow(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, "->")
+}
+
+task v4_hir_form_equals(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, "=")
+}
+
+task v4_hir_form_for_at(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_first(stream_id, start_token, end_token, "for")
+}
+
+task v4_hir_form_last_comma(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_last(stream_id, start_token, end_token, ",")
+}
+
+task v4_hir_form_last_colon(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_last(stream_id, start_token, end_token, ":")
+}
+
+task v4_hir_form_last_semicolon(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_last(stream_id, start_token, end_token, ";")
+}
+
+task v4_hir_form_last_dot(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_last(stream_id, start_token, end_token, ".")
+}
+
+task v4_hir_form_last_scope(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_last(stream_id, start_token, end_token, "::")
+}
+
+task v4_hir_stmt_from_at(stream_id: int, start_token: int, end_token: int) -> int {
+    give back v4_hir_form_scan_last(stream_id, start_token, end_token, "from")
+}
+
+-- ===================================================================
+-- What an expression, call, place or statement says
+-- ===================================================================
+-- Every task here answers a language question about a source region. The
+-- answer never names a token: MIR Build and TY hold opaque positions, and
+-- only HIR knows how FREAK spells a call, a group or an honor clause.
+
+-- A name written at a position: an identifier, or a keyword in a name's
+-- place. "" when the position holds no name.
+task v4_hir_form_name(stream: int, at: int) -> word {
+    pilot kind = v4_lex_token_type(stream, at)
+    if kind != v4_tok_ident and kind != v4_tok_keyword { give back "" }
+    give back v4_lex_token_value(stream, at)
+}
+
+-- A plain identifier: what can introduce a binding. "" for a keyword.
+task v4_hir_form_binder(stream: int, at: int) -> word {
+    if v4_lex_token_type(stream, at) != v4_tok_ident { give back "" }
+    give back v4_lex_token_value(stream, at)
+}
+
+-- The keyword at a position, "" when it is not one.
+task v4_hir_form_reserved(stream: int, at: int) -> word {
+    if v4_lex_token_type(stream, at) != v4_tok_keyword { give back "" }
+    give back v4_lex_token_value(stream, at)
+}
+
+task v4_hir_form_span_at(stream: int, at: int) -> word {
+    give back v4_lex_token_span(stream, at)
+}
+
+task v4_hir_form_end(stream: int) -> int {
+    give back v4_lex_token_count(stream)
+}
+
+task v4_hir_form_opens_block(stream: int, at: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, at) == "{"
+}
+
+task v4_hir_form_closes_block(stream: int, at: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, at) == "}"
+}
+
+task v4_hir_form_opens_list(stream: int, at: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, at) == "["
+}
+
+task v4_hir_form_separates_items(stream: int, at: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, at) == ","
+}
+
+-- Region shapes, first..last inclusive. These only look at the two ends: a
+-- caller that needs one unbroken pair also asks for the matching close.
+task v4_hir_form_is_parens(stream: int, first: int, last: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, first) == "(" and v4_lex_token_syntax_value(stream, last) == ")"
+}
+
+task v4_hir_form_is_list(stream: int, first: int, last: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, first) == "[" and v4_lex_token_syntax_value(stream, last) == "]"
+}
+
+task v4_hir_form_is_braces(stream: int, first: int, last: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, first) == "{" and v4_lex_token_syntax_value(stream, last) == "}"
+}
+
+-- `(a, b,)`: the last item before the close is missing.
+task v4_hir_form_has_trailing_comma(stream: int, first: int, last: int) -> bool {
+    pilot tail = v4_hir_form_previous(stream, last - 1, first + 1)
+    give back tail > first and v4_lex_token_syntax_value(stream, tail) == ","
+}
+
+-- Literals. Only a char may be followed by more of the region: the caller
+-- has already refused every operator that could follow one.
+task v4_hir_expr_literal_kind(stream: int, first: int, last: int) -> word {
+    pilot kind = v4_lex_token_type(stream, first)
+    if kind == v4_tok_char { give back "char" }
+    if first != last { give back "" }
+    if kind == v4_tok_int { give back "int" }
+    if kind == v4_tok_float { give back "float" }
+    if kind == v4_tok_string { give back "word" }
+    if kind == v4_tok_bool { give back "bool" }
+    give back ""
+}
+
+-- The text of the literal or name an expression starts with.
+task v4_hir_expr_head(stream: int, first: int) -> word {
+    give back v4_lex_token_value(stream, first)
+}
+
+-- The word literal that covers exactly this span, or -1.
+task v4_hir_word_literal_position(stream: int, span: word) -> int {
+    if stream < 0 { give back 0 - 1 }
+    pilot at = v4_hir_first_token_at_or_after(stream, v4_span_start(span))
+    if at < 0 or at >= v4_lex_token_count(stream) or v4_lex_token_type(stream, at) != v4_tok_string { give back 0 - 1 }
+    pilot found: word = v4_lex_token_span(stream, at)
+    if found != span { give back 0 - 1 }
+    give back at
+}
+
+task v4_hir_form_is_word_literal(stream: int, at: int) -> bool {
+    give back v4_lex_token_type(stream, at) == v4_tok_string
+}
+
+-- Operators.
+task v4_hir_expr_unary(stream: int, first: int) -> word {
+    pilot value = v4_lex_token_syntax_value(stream, first)
+    if v4_hir_expr_is_unary(value) { give back value }
+    give back ""
+}
+
+task v4_hir_expr_is_try(stream: int, last: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, last) == "?"
+}
+
+-- `?` binds to the postfix expression before it: in `a + f()?`, `not f()?`,
+-- `lend f()?` and `a or else f()?` it belongs to f(). A pipe is the one
+-- exception, `x |> f()?` tries what the pipe gives back.
+task v4_hir_expr_try_takes_all(stream: int, first: int, last: int) -> bool {
+    if v4_hir_expr_pipe_at(stream, first, last) > first { give back true }
+    pilot head = v4_lex_token_syntax_value(stream, first)
+    if v4_hir_expr_is_unary(head) or head == "lend" or head == "|" { give back false }
+    if v4_hir_expr_or_else_at(stream, first, last + 1) > first { give back false }
+    pilot tier = 1
+    repeat until tier > v4_hir_expr_tier_count {
+        if v4_hir_expr_binary_at(stream, first, last + 1, tier) > first { give back false }
+        tier += 1
+    }
+    give back true
+}
+
+-- The `else` of `a or else b`, given its `or`.
+task v4_hir_expr_or_else_tail(stream: int, or_at: int, last: int) -> int {
+    pilot at = v4_hir_form_first(stream, or_at + 1, last + 1)
+    if at > last or v4_lex_token_syntax_value(stream, at) != "else" { give back 0 - 1 }
+    give back at
+}
+
+task v4_hir_expr_is_lend(stream: int, first: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, first) == "lend"
+}
+
+task v4_hir_expr_is_lend_mut(stream: int, first: int, last: int) -> bool {
+    pilot at = v4_hir_form_first(stream, first + 1, last + 1)
+    give back v4_hir_expr_is_lend(stream, first) and at <= last and v4_lex_token_syntax_value(stream, at) == "mut"
+}
+
+task v4_hir_expr_lend_operand(stream: int, first: int, last: int) -> int {
+    pilot at = v4_hir_form_first(stream, first + 1, last + 1)
+    if v4_hir_expr_is_lend_mut(stream, first, last) { at = v4_hir_form_first(stream, at + 1, last + 1) }
+    give back at
+}
+
+-- `task` or `task(more, args)` after `|>`: 0 for a bare name, the open
+-- parenthesis of a call that ends the pipe, -1 for anything else.
+task v4_hir_expr_pipe_call_open(stream: int, target: int, last: int) -> int {
+    if v4_hir_form_binder(stream, target) == "" { give back 0 - 1 }
+    pilot open = v4_hir_form_first(stream, target + 1, last + 1)
+    if open > last { give back 0 }
+    if v4_lex_token_syntax_value(stream, open) != "(" { give back 0 - 1 }
+    if v4_hir_form_paren_close(stream, open, last + 1) != last { give back 0 - 1 }
+    give back open
+}
+
+-- The anime operators of bible 5.4. `TSUNDERE` is a keyword; `FINAL FORM` is
+-- two contextual names on one line.
+task v4_hir_expr_is_final_form(stream: int, final_at: int, form_at: int) -> bool {
+    if v4_hir_form_binder(stream, final_at) != "FINAL" or v4_hir_form_binder(stream, form_at) != "FORM" { give back false }
+    give back v4_hir_form_same_line(stream, final_at, form_at)
+}
+
+-- Where the operator that ends an expression starts, or -1.
+task v4_hir_expr_anime_postfix_at(stream: int, first: int, last: int) -> int {
+    if v4_hir_form_reserved(stream, last) == "TSUNDERE" { give back last }
+    pilot final_at = v4_hir_form_previous(stream, last - 1, first)
+    if final_at >= first and v4_hir_expr_is_final_form(stream, final_at, last) { give back final_at }
+    give back 0 - 1
+}
+
+-- Where an anime operator wrongly written in front of a value ends, or -1.
+task v4_hir_expr_anime_prefix_end(stream: int, first: int, last: int) -> int {
+    if v4_hir_form_reserved(stream, first) == "TSUNDERE" { give back first }
+    pilot plus_ultra = v4_hir_expr_plus_ultra_end(stream, first)
+    if plus_ultra >= 0 { give back plus_ultra }
+    pilot form_at = v4_hir_form_first(stream, first + 1, last + 1)
+    if form_at <= last and v4_hir_expr_is_final_form(stream, first, form_at) { give back form_at }
+    give back 0 - 1
+}
+
+-- Calls. A call region ends with the parenthesis that closes its arguments.
+task v4_hir_call_open(stream: int, first: int, last: int) -> int {
+    if v4_lex_token_syntax_value(stream, last) != ")" { give back 0 - 1 }
+    give back v4_hir_form_paren_open(stream, first, last)
+}
+
+-- `make()(x)`: the callee is itself a finished call or a group.
+task v4_hir_call_is_computed(stream: int, first: int, open: int) -> bool {
+    pilot callee_end = v4_hir_form_previous(stream, open - 1, first)
+    give back v4_lex_token_syntax_value(stream, callee_end) == ")"
+}
+
+task v4_hir_call_name(stream: int, at: int) -> word {
+    give back v4_lex_token_syntax_value(stream, at)
+}
+
+-- `name (`: the parenthesis right after a head, or -1.
+task v4_hir_call_open_after(stream: int, head: int, last: int) -> int {
+    pilot open = v4_hir_form_first(stream, head + 1, last + 1)
+    if open > last or v4_lex_token_syntax_value(stream, open) != "(" { give back 0 - 1 }
+    give back open
+}
+
+-- The same, when those arguments also end the region.
+task v4_hir_call_args_open(stream: int, head: int, last: int) -> int {
+    pilot open = v4_hir_call_open_after(stream, head, last)
+    if open < 0 or v4_hir_form_paren_close(stream, open, last + 1) != last { give back 0 - 1 }
+    give back open
+}
+
+-- `name(...)` or `name<T>(...)` as a whole region: the identifier it calls.
+task v4_hir_call_plain_name(stream: int, first: int, last: int) -> word {
+    if v4_lex_token_syntax_value(stream, last) != ")" { give back "" }
+    give back v4_hir_form_binder(stream, first)
+}
+
+-- The `<` of type arguments written right after a head, or -1.
+task v4_hir_call_type_args_open(stream: int, head: int, last: int) -> int {
+    pilot open = v4_hir_form_first(stream, head + 1, last + 1)
+    if open > last or v4_lex_token_syntax_value(stream, open) != "<" { give back 0 - 1 }
+    give back open
+}
+
+-- `Owner::name(...)` as a whole region, where the owner ends at owner_end:
+-- the position of the name, or -1.
+task v4_hir_call_member(stream: int, owner_end: int, last: int) -> int {
+    if v4_lex_token_syntax_value(stream, last) != ")" { give back 0 - 1 }
+    pilot scope = v4_hir_form_first(stream, owner_end + 1, last + 1)
+    if scope > last or v4_lex_token_syntax_value(stream, scope) != "::" { give back 0 - 1 }
+    pilot member = v4_hir_form_first(stream, scope + 1, last + 1)
+    if member > last or v4_hir_call_args_open(stream, member, last) < 0 { give back 0 - 1 }
+    give back member
+}
+
+-- `x.method(` where x stands at receiver: the method name, or -1.
+task v4_hir_call_method_after(stream: int, receiver: int, end: int) -> int {
+    pilot dot = v4_hir_form_first(stream, receiver + 1, end)
+    if dot >= end or v4_lex_token_syntax_value(stream, dot) != "." { give back 0 - 1 }
+    pilot method = v4_hir_form_first(stream, dot + 1, end)
+    if method >= end { give back 0 - 1 }
+    pilot open = v4_hir_form_first(stream, method + 1, end)
+    if open >= end or v4_lex_token_syntax_value(stream, open) != "(" { give back 0 - 1 }
+    give back method
+}
+
+-- Places.
+task v4_hir_place_is_deref(stream: int, first: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, first) == "*"
+}
+
+task v4_hir_place_is_index(stream: int, last: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, last) == "]"
+}
+
+-- The local, field or tuple slot named at a position.
+task v4_hir_place_name(stream: int, at: int) -> word {
+    give back v4_lex_token_syntax_value(stream, at)
+}
+
+-- Peel one `.field`, `.0` or `[index]` off the right of first..last: where
+-- the place under it ends, or -1 when that is not how it ends.
+task v4_hir_place_base_end(stream: int, first: int, last: int) -> int {
+    pilot before = 0 - 1
+    if v4_hir_place_is_index(stream, last) {
+        before = v4_hir_place_index_open(stream, first, last)
+    } else {
+        pilot kind = v4_lex_token_type(stream, last)
+        if kind != v4_tok_ident and kind != v4_tok_int and kind != v4_tok_float { give back 0 - 1 }
+        before = v4_hir_form_previous(stream, last - 1, first)
+        if before > first and v4_lex_token_syntax_value(stream, before) != "." { give back 0 - 1 }
+    }
+    if before <= first { give back 0 - 1 }
+    give back v4_hir_form_previous(stream, before - 1, first)
+}
+
+-- Closures.
+task v4_hir_closure_written_mode(stream: int, first: int) -> word {
+    pilot value = v4_lex_token_syntax_value(stream, first)
+    if value == "copy" or value == "move" or value == "mut" { give back value }
+    give back ""
+}
+
+task v4_hir_closure_may_start(stream: int, at: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, at) == "|" or v4_hir_closure_written_mode(stream, at) != ""
+}
+
+-- The `=>` or `{` that starts the body of the closure at first, or -1 when
+-- the region is not a closure.
+task v4_hir_closure_marker(stream: int, first: int, last: int) -> int {
+    pilot open = first
+    if v4_hir_closure_written_mode(stream, first) != "" { open = v4_hir_form_first(stream, first + 1, last + 1) }
+    if open > last or v4_lex_token_syntax_value(stream, open) != "|" { give back 0 - 1 }
+    pilot close = v4_expand_closure_close_pipe(stream, open, last + 1)
+    if close < 0 { give back 0 - 1 }
+    pilot marker = v4_hir_form_first(stream, close + 1, last + 1)
+    if marker > last { give back 0 - 1 }
+    pilot value = v4_lex_token_syntax_value(stream, marker)
+    if value != "=>" and value != "{" { give back 0 - 1 }
+    give back marker
+}
+
+task v4_hir_closure_code_end(stream: int, marker: int, last: int) -> int {
+    if v4_hir_form_is_braces(stream, marker, last) { give back last }
+    give back last + 1
+}
+
+-- Statements.
+-- The kind of the statement that starts at first. Contextual names (say,
+-- foreshadow, payoff, isekai, eventually) count only where the lexer made
+-- them keywords. "" is an assignment or an expression.
+task v4_hir_stmt_kind(stream: int, first: int, end: int) -> word {
+    pilot value = v4_lex_token_syntax_value(stream, first)
+    if value == "say" or value == "foreshadow" or value == "payoff" or value == "isekai" or value == "eventually" {
+        if v4_lex_token_type(stream, first) == v4_tok_keyword { give back value }
+        give back ""
+    }
+    if value == "check" {
+        pilot subject = v4_hir_form_next(stream, first + 1)
+        if subject < end {
+            pilot family = v4_lex_token_syntax_value(stream, subject)
+            if family == "result" or family == "route" { give back "check " + family }
+        }
+        give back "check maybe"
+    }
+    if value == "fixed" or value == "grounded" {
+        if v4_hir_form_next(stream, first + 1) < end and v4_hir_stream_is_fixed_pilot_keyword(stream, first) { give back value + " pilot" }
+        give back ""
+    }
+    if value == "pilot" or value == "give" or value == "break" or value == "continue" or value == "if" { give back value }
+    if value == "repeat" or value == "while" or value == "for" or value == "training" or value == "when" { give back value }
+    if value == "only" or value == "trust" { give back value }
+    give back ""
+}
+
+task v4_hir_stmt_is_if(stream: int, at: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, at) == "if"
+}
+
+task v4_hir_stmt_is_loop(stream: int, at: int) -> bool {
+    pilot value = v4_lex_token_syntax_value(stream, at)
+    give back value == "repeat" or value == "while" or value == "for"
+}
+
+-- The `if` that an `eventually` defers, or -1.
+task v4_hir_stmt_deferred_if(stream: int, first: int, end: int) -> int {
+    if v4_lex_token_syntax_value(stream, first) != "eventually" { give back 0 - 1 }
+    pilot at = v4_hir_form_next(stream, first + 1)
+    if at < end and v4_hir_stmt_is_if(stream, at) { give back at }
+    give back 0 - 1
+}
+
+-- Where an `if` that starts here ends, with its whole else chain and with an
+-- `eventually` in front of it. -1 when the statement is neither.
+task v4_hir_stmt_conditional_end(stream: int, first: int, end: int) -> int {
+    if v4_hir_stmt_is_if(stream, first) { give back v4_hir_stmt_if_end(stream, first, end) }
+    pilot deferred = v4_hir_stmt_deferred_if(stream, first, end)
+    if deferred < 0 { give back 0 - 1 }
+    give back v4_hir_stmt_if_end(stream, deferred, end)
+}
+
+-- The `if` of an `else if`, or -1.
+task v4_hir_stmt_else_if(stream: int, else_at: int, end: int) -> int {
+    pilot at = v4_hir_form_next(stream, else_at + 1)
+    if at < end and v4_hir_stmt_is_if(stream, at) { give back at }
+    give back 0 - 1
+}
+
+-- Where a `pilot`'s name or pattern starts, past an optional `mut`.
+task v4_hir_stmt_binding(stream: int, pilot_at: int, end: int) -> int {
+    pilot at = v4_hir_form_next(stream, pilot_at + 1)
+    if at < end and v4_lex_token_syntax_value(stream, at) == "mut" { give back v4_hir_form_next(stream, at + 1) }
+    give back at
+}
+
+task v4_hir_stmt_is_pilot(stream: int, at: int) -> bool {
+    give back v4_lex_token_syntax_value(stream, at) == "pilot"
+}
+
+-- The operator of the assignment at a position: `=` or a compound one.
+task v4_hir_stmt_assignment_operator(stream: int, at: int) -> word {
+    give back v4_lex_token_syntax_value(stream, at)
+}
+
+task v4_hir_stmt_return_value(stream: int, give_at: int, end: int) -> int {
+    pilot at = v4_hir_form_next(stream, give_at + 1)
+    if at < end and v4_lex_token_syntax_value(stream, at) == "back" { give back at + 1 }
+    give back give_at + 1
+}
+
+task v4_hir_stmt_task_body_kind(stream: int, at: int) -> word {
+    pilot value = v4_lex_token_syntax_value(stream, at)
+    if value == "{" { give back "block" }
+    if value == "=>" { give back "arrow" }
+    give back ""
+}
+
+-- True when the value that starts at a name is written before its statement
+-- ends: the first top-level assignment on the line decides.
+task v4_hir_stmt_writes_after(stream: int, name_at: int, end: int) -> bool {
+    pilot depth = 0
+    pilot idx = name_at + 1
+    repeat until idx >= end {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if v4_lex_token_type(stream, idx) != v4_tok_trivia {
+            if value == "(" or value == "[" {
+                depth += 1
+            } else if value == ")" or value == "]" {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 and v4_hir_stmt_is_assignment(value) {
+                give back true
+            } else if depth == 0 and (value == ";" or value == "}" or value == "{") {
+                give back false
+            }
+        } else if depth == 0 and v4_lex_token_value(stream, idx) == "\n" {
+            give back false
+        }
+        idx += 1
+    }
+    give back false
+}
+
+-- Loops.
+task v4_hir_loop_is_while(stream: int, loop_at: int, end: int) -> bool {
+    pilot value = v4_lex_token_syntax_value(stream, loop_at)
+    if value == "while" { give back true }
+    pilot next = v4_hir_form_next(stream, loop_at + 1)
+    give back value == "repeat" and next < end and v4_lex_token_syntax_value(stream, next) == "while"
+}
+
+-- `repeat until` has a condition, never a count.
+task v4_hir_loop_is_until(stream: int, loop_at: int, end: int) -> bool {
+    pilot next = v4_hir_form_next(stream, loop_at + 1)
+    give back next < end and v4_lex_token_syntax_value(stream, next) == "until"
+}
+
+task v4_hir_loop_condition(stream: int, loop_at: int, end: int) -> int {
+    pilot next = v4_hir_form_next(stream, loop_at + 1)
+    if v4_lex_token_syntax_value(stream, loop_at) == "repeat" and next < end {
+        pilot value = v4_lex_token_syntax_value(stream, next)
+        if value == "until" or value == "while" { give back next + 1 }
+    }
+    give back loop_at + 1
+}
+
+-- The next brace outside brackets that can open a loop's body, or -1 when
+-- the header ends first. A caller that knows a brace belongs to the header's
+-- expression continues after its close.
+task v4_hir_loop_body_candidate(stream: int, start: int, end: int) -> int {
+    pilot depth = 0
+    pilot idx = start
+    repeat until idx >= end {
+        pilot kind = v4_lex_token_type(stream, idx)
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if kind == v4_tok_trivia {
+            if depth == 0 and v4_lex_token_value(stream, idx) == "\n" {
+                pilot next = v4_hir_form_next(stream, idx + 1)
+                if next < end and v4_lex_token_syntax_value(stream, next) == "{" { give back next }
+                give back 0 - 1
+            }
+        } else if depth == 0 and value == "{" {
+            give back idx
+        } else if value == "(" or value == "[" or value == "{" {
+            depth += 1
+        } else if value == ")" or value == "]" or value == "}" {
+            if depth == 0 { give back 0 - 1 }
+            depth -= 1
+        } else if depth == 0 and value == ";" {
+            give back 0 - 1
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- A brace after a name in a loop header reads as a construction when it has
+-- a `field:` payload, or is empty and the expression goes on after it.
+task v4_hir_loop_brace_has_payload(stream: int, open: int, end: int) -> bool {
+    pilot close = v4_hir_form_brace_close(stream, open, end)
+    if close >= end { give back false }
+    pilot field = v4_hir_form_first(stream, open + 1, close)
+    if field < close {
+        pilot colon = v4_hir_form_first(stream, field + 1, close)
+        give back colon < close and v4_lex_token_syntax_value(stream, colon) == ":"
+    }
+    pilot next = v4_hir_form_first(stream, close + 1, end)
+    if next >= end { give back false }
+    pilot value = v4_lex_token_syntax_value(stream, next)
+    if value == "{" or value == "." or value == "::" or value == "[" or value == "(" or value == "?" { give back true }
+    pilot tier = 1
+    repeat until tier > v4_hir_expr_tier_count {
+        if v4_hir_expr_tier_matches(value, tier) { give back true }
+        tier += 1
+    }
+    give back false
+}
+
+-- The name in `with i {` that ends a loop header, or -1.
+task v4_hir_loop_index_binder(stream: int, with_at: int, open: int) -> int {
+    if v4_lex_token_syntax_value(stream, with_at) != "with" { give back 0 - 1 }
+    give back v4_hir_loop_single_binder(stream, with_at, open)
+}
+
+-- The one identifier between two header parts, or -1.
+task v4_hir_loop_single_binder(stream: int, before: int, after: int) -> int {
+    pilot binder = v4_hir_form_next(stream, before + 1)
+    if binder >= after or v4_hir_form_next(stream, binder + 1) != after { give back 0 - 1 }
+    if v4_hir_form_binder(stream, binder) == "" { give back 0 - 1 }
+    give back binder
+}
+
+-- `for (init; condition; step)`: true when a header parenthesis follows.
+task v4_hir_loop_is_counted_for(stream: int, for_at: int, end: int) -> bool {
+    pilot next = v4_hir_form_next(stream, for_at + 1)
+    give back next < end and v4_lex_token_syntax_value(stream, next) == "("
+}
+
+-- The binder of a counted for's `pilot i = ...` initializer, or -1 when the
+-- first clause is not one plain pilot with a value.
+task v4_hir_loop_counted_binder(stream: int, header_open: int, clause_end: int) -> int {
+    pilot pilot_at = v4_hir_form_next(stream, header_open + 1)
+    if v4_hir_form_reserved(stream, pilot_at) != "pilot" { give back 0 - 1 }
+    pilot binder = v4_hir_form_next(stream, pilot_at + 1)
+    if v4_lex_token_syntax_value(stream, binder) == "mut" { binder = v4_hir_form_next(stream, binder + 1) }
+    if binder >= clause_end or v4_hir_form_binder(stream, binder) == "" { give back 0 - 1 }
+    pilot equals = v4_hir_stmt_assignment_at(stream, binder + 1, clause_end)
+    if equals < 0 or v4_lex_token_syntax_value(stream, equals) != "=" { give back 0 - 1 }
+    pilot after = v4_hir_form_next(stream, binder + 1)
+    if after != equals and after != v4_hir_form_last_colon(stream, binder + 1, clause_end) { give back 0 - 1 }
+    give back binder
+}
+
+-- The `each` of `for each`, or -1.
+task v4_hir_loop_each(stream: int, for_at: int, open: int) -> int {
+    pilot at = v4_hir_form_next(stream, for_at + 1)
+    if at >= open or v4_lex_token_syntax_value(stream, at) != "each" { give back 0 - 1 }
+    give back at
+}
+
+-- Training arcs.
+task v4_hir_arc_head(stream: int, training_at: int, open: int) -> int {
+    pilot at = v4_hir_form_next(stream, training_at + 1)
+    if at >= open or v4_lex_token_syntax_value(stream, at) != "arc" { give back 0 - 1 }
+    give back at
+}
+
+-- The `sessions` that ends the header, before an optional `with growth`. A
+-- local named sessions inside the condition is not it.
+task v4_hir_arc_sessions(stream: int, arc_at: int, open: int) -> int {
+    pilot at = v4_hir_form_last(stream, open)
+    if at >= arc_at and v4_lex_token_syntax_value(stream, at) == "growth" {
+        pilot with_at = v4_hir_form_previous(stream, at - 1, arc_at + 1)
+        if with_at >= 0 and v4_lex_token_syntax_value(stream, with_at) == "with" { at = v4_hir_form_previous(stream, with_at - 1, arc_at + 1) }
+    }
+    if at < arc_at or v4_lex_token_syntax_value(stream, at) != "sessions" { give back 0 - 1 }
+    give back at
+}
+
+task v4_hir_arc_has_growth(stream: int, sessions_at: int, open: int) -> bool {
+    pilot with_at = v4_hir_stmt_with_at(stream, sessions_at + 1, open)
+    if with_at < 0 { give back false }
+    pilot at = v4_hir_form_next(stream, with_at + 1)
+    give back at < open and v4_lex_token_syntax_value(stream, at) == "growth"
+}
+
+-- Check arms and `only on`.
+task v4_hir_pattern_head(stream: int, at: int) -> word {
+    give back v4_lex_token_syntax_value(stream, at)
+}
+
+-- `ok(pattern)` / `err(pattern)`: the open parenthesis when the pattern ends
+-- the arm's head, or -1.
+task v4_hir_pattern_payload_open(stream: int, head: int, arrow: int) -> int {
+    pilot open = v4_hir_form_next(stream, head + 1)
+    if open >= arrow or v4_lex_token_syntax_value(stream, open) != "(" { give back 0 - 1 }
+    if v4_hir_form_paren_close(stream, open, arrow) != v4_hir_form_last(stream, arrow) { give back 0 - 1 }
+    give back open
+}
+
+task v4_hir_stmt_only_on(stream: int, only_at: int, end: int) -> int {
+    pilot at = v4_hir_form_next(stream, only_at + 1)
+    if at >= end or v4_lex_token_syntax_value(stream, at) != "on" { give back 0 - 1 }
+    give back at
+}
+
+-- `trust me "reason" on my honor as .level { ... }`.
+task v4_hir_trust_me(stream: int, trust_at: int, end: int) -> int {
+    pilot at = v4_hir_form_next(stream, trust_at + 1)
+    if at >= end or v4_lex_token_syntax_value(stream, at) != "me" { give back 0 - 1 }
+    give back at
+}
+
+task v4_hir_trust_after_reason(stream: int, me_at: int, end: int) -> int {
+    pilot at = v4_hir_form_next(stream, me_at + 1)
+    if at < end and v4_lex_token_type(stream, at) == v4_tok_string { give back v4_hir_form_next(stream, at + 1) }
+    give back at
+}
+
+task v4_hir_trust_has_honor(stream: int, at: int, end: int) -> bool {
+    give back at < end and v4_lex_token_syntax_value(stream, at) == "on"
+}
+
+-- Which part of an honor clause is wrong: "words", "dot", "level", or "".
+task v4_hir_trust_honor_issue(stream: int, on_at: int, end: int) -> word {
+    pilot at = v4_hir_form_next(stream, on_at + 1)
+    if at >= end or v4_lex_token_syntax_value(stream, at) != "my" { give back "words" }
+    at = v4_hir_form_next(stream, at + 1)
+    if at >= end or v4_lex_token_syntax_value(stream, at) != "honor" { give back "words" }
+    at = v4_hir_form_next(stream, at + 1)
+    if at >= end or v4_lex_token_syntax_value(stream, at) != "as" { give back "words" }
+    at = v4_hir_form_next(stream, at + 1)
+    if at >= end or v4_lex_token_syntax_value(stream, at) != "." { give back "dot" }
+    at = v4_hir_form_next(stream, at + 1)
+    if at >= end or v4_hir_form_name(stream, at) == "" { give back "level" }
+    give back ""
+}
+
+-- The level of an honor clause that has no issue: my, honor, as, dot, level.
+task v4_hir_trust_honor_level(stream: int, on_at: int) -> int {
+    pilot at = on_at
+    repeat 5 times { at = v4_hir_form_next(stream, at + 1) }
+    give back at
+}
+
+-- The next opening brace, or end.
+task v4_hir_form_block_from(stream: int, start: int, end: int) -> int {
+    pilot at = start
+    repeat until at >= end or v4_hir_form_opens_block(stream, at) { at += 1 }
+    give back at
+}
+
+-- `direct_order[...]`: where its head ends, or -1 when this is not one.
+task v4_hir_direct_order_end(stream: int, first: int, end: int) -> int {
+    if v4_hir_form_binder(stream, first) != "direct_order" { give back 0 - 1 }
+    pilot at = v4_hir_form_first(stream, first + 1, end)
+    if at >= end or v4_lex_token_syntax_value(stream, at) != "[" { give back 0 - 1 }
+    repeat until at >= end or v4_lex_token_syntax_value(stream, at) == "]" { at += 1 }
+    if at < end { at += 1 }
+    give back at
+}
+
+-- `foreshadow pilot name = value`: the name, or -1.
+task v4_hir_foreshadow_binder(stream: int, first: int, end: int) -> int {
+    pilot pilot_at = v4_hir_form_first(stream, first + 1, end)
+    if pilot_at >= end or not v4_hir_stmt_is_pilot(stream, pilot_at) { give back 0 - 1 }
+    pilot name_at = v4_hir_form_first(stream, pilot_at + 1, end)
+    if name_at < end and v4_lex_token_syntax_value(stream, name_at) == "mut" { name_at = v4_hir_form_first(stream, name_at + 1, end) }
+    if name_at >= end or v4_hir_form_binder(stream, name_at) == "" { give back 0 - 1 }
+    give back name_at
+}
+
+-- `bringing back { a, b }` as a whole region: its open brace, or -1.
+task v4_hir_isekai_exports_open(stream: int, first: int, end: int) -> int {
+    pilot back_at = v4_hir_form_first(stream, first + 1, end)
+    pilot open = v4_hir_form_first(stream, back_at + 1, end)
+    if back_at >= end or open >= end { give back 0 - 1 }
+    if v4_lex_token_syntax_value(stream, first) != "bringing" or v4_lex_token_syntax_value(stream, back_at) != "back" or v4_lex_token_syntax_value(stream, open) != "{" { give back 0 - 1 }
+    pilot close = v4_hir_form_brace_close(stream, open, end)
+    if close < 0 or v4_hir_form_first(stream, close + 1, end) < end { give back 0 - 1 }
+    give back open
+}
+
+-- Narrative call prefixes (`sadly`, `for science,`, `knowing this will
+-- hurt,`): the words before the call.
+task v4_hir_stmt_call_prefix_text(stream: int, first: int) -> word {
+    pilot value = v4_lex_token_syntax_value(stream, first)
+    if value == "for" { give back "for science," }
+    if value == "knowing" { give back "knowing this will hurt," }
+    give back "sadly"
+}
+
+-- True when a call statement starts at a position: `say`, or a name whose
+-- first parenthesis comes before any `=`.
+task v4_hir_stmt_is_call(stream: int, at: int, end: int) -> bool {
+    if at >= end { give back false }
+    if v4_hir_form_reserved(stream, at) == "say" { give back true }
+    if v4_hir_form_binder(stream, at) == "" or v4_hir_stmt_call_prefix_end(stream, at, end) >= 0 { give back false }
+    pilot scan = at + 1
+    repeat until scan >= end {
+        pilot value = v4_lex_token_syntax_value(stream, scan)
+        if value == "(" { give back true }
+        if value == "=" { give back false }
+        scan += 1
+    }
+    give back false
+}
+
+-- The anime operator written at a position: the binary PLUS ULTRA, or the
+-- postfix TSUNDERE and FINAL FORM.
+task v4_hir_expr_anime_operator(stream: int, at: int) -> word {
+    if v4_hir_form_reserved(stream, at) == "TSUNDERE" { give back "TSUNDERE" }
+    if v4_hir_expr_plus_ultra_end(stream, at) >= 0 { give back "PLUS ULTRA" }
+    give back "FINAL FORM"
+}
+
+-- ===================================================================
+-- Source identity and source forms for the type checker
+-- ===================================================================
+-- TY compares parents, revisions and files, and passes opaque positions back
+-- to the readers below. It never sees a parser node, a token kind or a token.
+
+-- Source identity shim (architecture lane A1). These are the only tasks in
+-- freak_ty that ask the parser and lexer which stream backs a tree, whether
+-- tree and stream still exist, and at which revision. None of them reads
+-- syntax. check_v4.py keeps every identity helper inside this block, so the
+-- token-read allowlist can shrink without these checks hiding in it.
+task v4_hir_source_ready() -> bool {
+    give back v4_expand_parents_ready()
+}
+
+task v4_hir_source_tree_in_range(tree_id: int) -> bool {
+    give back v4_expand_parent_tree_in_range(tree_id)
+}
+
+task v4_hir_source_tree_exists(tree_id: int) -> bool {
+    give back v4_expand_parent_tree_exists(tree_id)
+}
+
+task v4_hir_source_tree_file(tree_id: int) -> int {
+    give back v4_expand_parent_tree_file(tree_id)
+}
+
+task v4_hir_source_tree_revision(tree_id: int) -> int {
+    give back v4_expand_parent_tree_revision(tree_id)
+}
+
+task v4_hir_source_tree_stream(tree_id: int) -> int {
+    give back v4_expand_parent_tree_stream(tree_id)
+}
+
+task v4_hir_source_stream_in_range(stream_id: int) -> bool {
+    give back stream_id >= 0 and stream_id < array_len(v4_lex_stream_files)
+}
+
+task v4_hir_source_stream_exists(stream_id: int) -> bool {
+    give back v4_lex_stream_exists(stream_id)
+}
+
+task v4_hir_source_stream_file(stream_id: int) -> int {
+    give back v4_lex_stream_file(stream_id)
+}
+
+task v4_hir_source_stream_revision(stream_id: int) -> int {
+    give back v4_lex_stream_revision(stream_id)
+}
+
+-- The stream an item's positions belong to.
+task v4_hir_source_stream(hir_id: int) -> int {
+    give back v4_hir_source_tree_stream(v4_hir_tree_id(hir_id))
+}
+
+-- True while the file's expansion, tree and stream arenas all still hold it.
+-- Reads the arenas directly: a cold or absent parent must not be initialised.
+task v4_hir_source_is_live(hir_id: int) -> bool {
+    if v4_expand_ready == 0 or v4_hir_source_ready() == false { give back false }
+    pilot expansion_id = v4_hir_expansion_id(hir_id)
+    if expansion_id < 0 or expansion_id >= v4_expand_file_len { give back false }
+    pilot tree_id = v4_hir_tree_id(hir_id)
+    if v4_hir_source_tree_in_range(tree_id) == false { give back false }
+    give back v4_hir_source_stream_in_range(v4_hir_source_tree_stream(tree_id))
+}
+
+task v4_hir_item_first_position(hir_id: int, item_id: int) -> int {
+    if hir_id < 0 {
+        give back 0 - 1
+    }
+    if item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
+        give back 0 - 1
+    }
+    pilot stream_id = v4_hir_source_stream(hir_id)
+    pilot item_span = v4_expand_node_span(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id))
+    give back v4_hir_first_token_at_or_after(stream_id, v4_span_start(item_span))
+}
+
+task v4_hir_item_end_position(hir_id: int, item_id: int) -> int {
+    if hir_id < 0 {
+        give back 0 - 1
+    }
+    if item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
+        give back 0 - 1
+    }
+    pilot stream_id = v4_hir_source_stream(hir_id)
+    pilot item_span = v4_expand_node_span(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id))
+    pilot end_token = v4_hir_first_token_at_or_after(stream_id, v4_span_end(item_span))
+    if end_token <= v4_hir_item_first_position(hir_id, item_id) {
+        end_token = v4_lex_token_count(stream_id)
+    }
+    give back end_token
+}
+
+task v4_hir_extern_member_first_position(hir_id: int, item_id: int, member_id: int) -> int {
+    give back v4_expand_extern_member_start_token(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id), member_id)
+}
+
+task v4_hir_extern_member_end_position(hir_id: int, item_id: int, member_id: int) -> int {
+    give back v4_expand_extern_member_end_token(v4_hir_expansion_id(hir_id), v4_hir_item_parse_node(hir_id, item_id), member_id)
+}
+
+task v4_hir_item_header_end(stream_id: int, start_token: int, end_token: int) -> int {
+    if stream_id < 0 or start_token < 0 or end_token <= start_token {
+        give back 0 - 1
+    }
+
+    pilot idx = start_token + 1
+    pilot depth = 0
+    repeat until idx >= end_token {
+        pilot tok_type = v4_lex_token_type(stream_id, idx)
+        pilot val = v4_lex_token_syntax_value(stream_id, idx)
+        if tok_type == v4_tok_trivia {
+            if v4_lex_token_value(stream_id, idx) == "\n" and depth == 0 {
+                give back idx
+            }
+        } else {
+            if depth == 0 and (val == "(" or val == "{" or val == "=" or val == "=>" or val == "->") {
+                give back idx
+            }
+            depth = v4_hir_form_depth(depth, val)
+        }
+        idx += 1
+    }
+    give back end_token
+}
+
+task v4_hir_form_trimmed_span(stream_id: int, start_token: int, end_token: int) -> word {
+    if stream_id < 0 or start_token < 0 or end_token <= start_token {
+        give back V4_NO_SPAN
+    }
+
+    pilot first = v4_hir_form_next(stream_id, start_token)
+    if first >= end_token {
+        give back V4_NO_SPAN
+    }
+
+    pilot last = end_token
+    repeat until last <= first {
+        last -= 1
+        if v4_lex_token_type(stream_id, last) != v4_tok_trivia {
+            pilot start_span = v4_lex_token_span(stream_id, first)
+            pilot end_span = v4_lex_token_span(stream_id, last)
+            give back v4_span_new(v4_span_file(start_span), v4_span_start(start_span), v4_span_end(end_span))
+        }
+    }
+
+    pilot only_span = v4_lex_token_span(stream_id, first)
+    give back v4_span_new(v4_span_file(only_span), v4_span_start(only_span), v4_span_end(only_span))
+}
+
+task v4_hir_form_block_close(stream_id: int, open_token: int, end_token: int) -> int {
+    pilot idx = open_token
+    pilot depth = 0
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot val = v4_lex_token_syntax_value(stream_id, idx)
+            if val == "{" {
+                depth += 1
+            } else if val == "}" {
+                depth -= 1
+                if depth == 0 {
+                    give back idx
+                }
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- 1 or, 2 and, 3 comparison, 4 + -, 5 * / %, else 0.
+task v4_hir_expr_operator_level(value: word) -> int {
+    if value == "or" { give back 1 }
+    if value == "and" { give back 2 }
+    if value == "==" or value == "!=" or value == "<" or value == ">" or value == "<=" or value == ">=" { give back 3 }
+    if value == "+" or value == "-" { give back 4 }
+    if value == "*" or value == "/" or value == "%" { give back 5 }
+    give back 0
+}
+
+-- Closure results (tier 3). Closures declare no result_ty, so TY infers one
+-- from the body: an arrow body's expression, or every `give back` of a block
+-- body (skipping closures nested in it). The typer reads only facts TY owns:
+-- literals, operators, this and enclosing closures' parameters, the owning
+-- task's parameters and annotated `pilot` locals visible at the use, task
+-- calls, shape_sig literals and fields. Anything else is `unknown`, and MIR Build
+-- seals the result from the lowered body (native and analysis MIR alike):
+-- TY's result is provisional (pattern bindings such as `some(x)` arms are not
+-- scope facts TY reads), and MIR's sealed type is the one every consumer sees.
+task v4_hir_closure_operand_ends_at(stream_id: int, token: int) -> bool {
+    pilot token_type = v4_lex_token_type(stream_id, token)
+    pilot value = v4_lex_token_syntax_value(stream_id, token)
+    if value == ")" or value == "]" or value == "}" { give back true }
+    if token_type == v4_tok_int or token_type == v4_tok_float or token_type == v4_tok_string or token_type == v4_tok_bool { give back true }
+    if token_type == v4_tok_ident { give back true }
+    if token_type == v4_tok_keyword {
+        give back value != "and" and value != "or" and value != "not" and value != "give" and value != "back" and value != "else" and value != "as"
+    }
+    give back false
+}
+
+-- The `>` closing the type arguments a `<` at open_token opens in a generic
+-- constructor or path head (a `Box<int>` literal, `Pair<int, word>(...)`,
+-- `List<int>::new()`), or -1 when that `<` is a comparison (`x < y`).
+task v4_hir_closure_type_args_close(stream_id: int, open_token: int, end: int) -> int {
+    pilot angle = 0
+    pilot idx = open_token
+    repeat until idx >= end {
+        pilot token_type = v4_lex_token_type(stream_id, idx)
+        if token_type != v4_tok_trivia {
+            pilot value = v4_lex_token_syntax_value(stream_id, idx)
+            if value == "<" {
+                angle += 1
+            } else if value == ">" {
+                angle -= 1
+                if angle == 0 {
+                    pilot after = v4_hir_form_first(stream_id, idx + 1, end)
+                    if after >= end { give back 0 - 1 }
+                    pilot after_value = v4_lex_token_syntax_value(stream_id, after)
+                    if after_value == "{" or after_value == "(" or after_value == "::" { give back idx }
+                    give back 0 - 1
+                }
+            } else if value == "and" or value == "or" or value == "not" {
+                give back 0 - 1
+            } else if not (token_type == v4_tok_ident or token_type == v4_tok_keyword or token_type == v4_tok_int or value == "," or value == "::" or value == "[" or value == "]" or value == ";" or value == "*") {
+                give back 0 - 1
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- The top-level binary operator token that splits [first, end): the lowest
+-- precedence, last of its level; -1 for none, -2 for a form TY does not
+-- type (pipes, `?`, casts, `or else`, ranges, closures).
+task v4_hir_closure_expr_split(stream_id: int, first: int, end: int) -> int {
+    pilot depth = 0
+    pilot best = 0 - 1
+    pilot best_level = 99
+    pilot previous = 0 - 1
+    pilot idx = first
+    repeat until idx >= end {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot value = v4_lex_token_syntax_value(stream_id, idx)
+            if value == "(" or value == "[" or value == "{" {
+                depth += 1
+            } else if value == ")" or value == "]" or value == "}" {
+                depth -= 1
+            } else if depth == 0 {
+                -- A generic constructor head's type arguments are one operand.
+                pilot type_close = 0 - 1
+                if value == "<" and previous >= 0 and v4_lex_token_type(stream_id, previous) == v4_tok_ident { type_close = v4_hir_closure_type_args_close(stream_id, idx, end) }
+                if type_close > idx {
+                    idx = type_close
+                } else {
+                    if value == "|>" or value == "?" or value == "as" or value == ".." or value == "|" or value == "=>" or value == "else" { give back 0 - 2 }
+                    -- Bitwise forms (bible 1.16) are MIR's to type; two
+                    -- touching `>` are a shift, not two comparisons.
+                    if value == "&" or value == "^" or value == "~" or value == "<<" { give back 0 - 2 }
+                    if value == ">" and idx + 1 < end and v4_lex_token_syntax_value(stream_id, idx + 1) == ">" { give back 0 - 2 }
+                    pilot level = v4_hir_expr_operator_level(value)
+                    if level > 0 and previous >= 0 and v4_hir_closure_operand_ends_at(stream_id, previous) and level <= best_level {
+                        best = idx
+                        best_level = level
+                    }
+                }
+            }
+            previous = idx
+        }
+        idx += 1
+    }
+    give back best
+}
+
+task v4_hir_call_written_label(stream_id: int, start_token: int, end_token: int) -> word {
+    pilot colon_token = v4_hir_form_colon(stream_id, start_token, end_token)
+    if colon_token < 0 {
+        give back ""
+    }
+    pilot name_token = v4_hir_form_next(stream_id, start_token)
+    if name_token < 0 or name_token >= colon_token {
+        give back ""
+    }
+    pilot next_token = v4_hir_form_next(stream_id, name_token + 1)
+    if next_token != colon_token {
+        give back ""
+    }
+    give back v4_lex_token_value(stream_id, name_token)
+}
+
+-- The first size_of or align_of identifier token followed by `<` in
+-- [start, end), or -1. String and char literal tokens are never inspected.
+task v4_hir_expr_layout_query_at(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot idx = start_token
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) == v4_tok_ident {
+            pilot value = v4_lex_token_syntax_value(stream_id, idx)
+            if value == "size_of" or value == "align_of" {
+                pilot after = v4_hir_form_next(stream_id, idx + 1)
+                if after >= 0 and after < end_token and v4_lex_token_syntax_value(stream_id, after) == "<" { give back idx }
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- The operator at a position the readers above returned; "" for anything else.
+task v4_hir_expr_operator_name(stream: int, at: int) -> word {
+    pilot value = v4_lex_token_syntax_value(stream, at)
+    if v4_hir_expr_operator_level(value) == 0 { give back "" }
+    give back value
+}
+
+-- (first ... last) and [first ... last] as one whole operand of the region.
+task v4_hir_form_is_group(stream: int, first: int, last: int, end: int) -> bool {
+    give back v4_hir_form_is_parens(stream, first, last) and v4_hir_form_paren_close(stream, first, end) == last
+}
+
+task v4_hir_form_is_array(stream: int, first: int, last: int, end: int) -> bool {
+    give back v4_hir_form_is_list(stream, first, last) and v4_hir_form_bracket_close(stream, first, end) == last
+}
+
+-- The argument list of a call that is the whole region, or -1.
+task v4_hir_call_whole_open(stream: int, first: int, last: int, end: int) -> int {
+    if v4_lex_token_syntax_value(stream, last) != ")" { give back 0 - 1 }
+    pilot open = v4_hir_form_call_open(stream, first, end)
+    if open <= first or v4_hir_form_paren_close(stream, open, end) != last { give back 0 - 1 }
+    give back open
+}
+
+task v4_hir_call_has_no_args(stream: int, head: int, last: int) -> bool {
+    pilot open = v4_hir_call_args_open(stream, head, last)
+    if open < 0 { give back false }
+    give back v4_hir_form_first(stream, open + 1, last + 1) == last
+}
+
+-- Name<A, B> as TY spells an instance: one space after each comma.
+task v4_hir_call_instance_text(stream: int, first: int, close: int) -> word {
+    pilot text = ""
+    pilot at = first
+    repeat until at > close {
+        if v4_lex_token_type(stream, at) != v4_tok_trivia {
+            pilot piece = v4_lex_token_syntax_value(stream, at)
+            if piece == "," { text = text + ", " } else { text = text + piece }
+        }
+        at += 1
+    }
+    give back text
+}
+
+-- The member after `base.`, or -1.
+task v4_hir_place_member(stream: int, base: int, end: int) -> int {
+    pilot dot = v4_hir_form_first(stream, base + 1, end)
+    if dot >= end or v4_lex_token_syntax_value(stream, dot) != "." { give back 0 - 1 }
+    pilot member = v4_hir_form_first(stream, dot + 1, end)
+    if member >= end { give back 0 - 1 }
+    give back member
+}
+
+-- The member a `self.` at this position names, or -1.
+task v4_hir_place_self_member(stream: int, at: int, end: int) -> int {
+    if v4_lex_token_syntax_value(stream, at) != "self" { give back 0 - 1 }
+    pilot dot = v4_hir_form_next(stream, at + 1)
+    if dot >= end or v4_lex_token_syntax_value(stream, dot) != "." { give back 0 - 1 }
+    give back v4_hir_form_next(stream, dot + 1)
+}
+
+-- What follows a member: "place" (a deeper field or an element), "write" (an
+-- assignment of any form), "call", or "" for a plain read.
+task v4_hir_place_member_use(stream: int, member: int) -> word {
+    pilot after = v4_lex_token_syntax_value(stream, v4_hir_form_next(stream, member + 1))
+    if after == "." or after == "[" { give back "place" }
+    if after.ends_with("=") and after != "==" and after != "!=" and after != "<=" and after != ">=" { give back "write" }
+    if after == "(" { give back "call" }
+    give back ""
+}
+
+task v4_hir_form_is_lifetime(stream: int, at: int) -> bool {
+    give back v4_lex_token_type(stream, at) == v4_tok_lifetime
+}
+
+-- A name on its own: not a member, path segment, label or call head.
+task v4_hir_form_name_is_alone(stream: int, at: int, start: int, end: int) -> bool {
+    pilot before = v4_hir_form_previous(stream, at - 1, start)
+    if before >= start {
+        pilot joined = v4_lex_token_syntax_value(stream, before)
+        if joined == "." or joined == "::" { give back false }
+    }
+    pilot after = v4_hir_form_first(stream, at + 1, end)
+    if after >= end { give back true }
+    pilot next = v4_lex_token_syntax_value(stream, after)
+    give back next != ":" and next != "::" and next != "("
+}
+
+-- The `=` of `fixed pilot`, `grounded pilot`, or a bootstrap root `pilot`,
+-- which has no modifier. -1 when the item is written some other way.
+task v4_hir_const_equals(stream: int, start: int, end: int, is_global: bool) -> int {
+    pilot first = v4_hir_form_first(stream, start, end)
+    if first >= end { give back 0 - 1 }
+    pilot pilot_at = first
+    if not is_global {
+        pilot modifier = v4_lex_token_syntax_value(stream, first)
+        if modifier != "fixed" and modifier != "grounded" { give back 0 - 1 }
+        pilot_at = v4_hir_form_first(stream, first + 1, end)
+        if pilot_at >= end { give back 0 - 1 }
+    }
+    if not v4_hir_stmt_is_pilot(stream, pilot_at) { give back 0 - 1 }
+    give back v4_hir_form_equals(stream, pilot_at + 1, end)
+}
+
+-- The innermost `pilot` or `for each` that binds name and is visible at use,
+-- by brace scope from the start of the owning task. -1 when there is none.
+task v4_hir_closure_outer_binding(stream: int, name: word, start: int, use_at: int) -> int {
+    pilot depths = array_new()
+    pilot starts = array_new()
+    pilot active = 0
+    pilot depth = 0
+    pilot idx = start
+    repeat until idx < 0 or idx >= use_at {
+        if v4_lex_token_type(stream, idx) != v4_tok_trivia {
+            pilot value = v4_lex_token_syntax_value(stream, idx)
+            if value == "{" {
+                depth += 1
+            } else if value == "}" {
+                depth -= 1
+                pilot scoped = true
+                repeat until active <= 0 or not scoped {
+                    if word_to_int(array_get(depths, active - 1)) > depth { active -= 1 } else { scoped = false }
+                }
+            } else if value == "pilot" or value == "each" {
+                pilot binder = v4_hir_form_first(stream, idx + 1, use_at)
+                if binder < use_at and v4_lex_token_syntax_value(stream, binder) == "mut" { binder = v4_hir_form_first(stream, binder + 1, use_at) }
+                if binder < use_at and v4_lex_token_syntax_value(stream, binder) == name {
+                    -- A `for each` binding lives in the loop body only.
+                    pilot binding_depth = depth
+                    if value == "each" { binding_depth = depth + 1 }
+                    if active < array_len(depths) {
+                        array_set(depths, active, word_from_int(binding_depth))
+                        array_set(starts, active, word_from_int(idx))
+                    } else {
+                        array_push(depths, word_from_int(binding_depth))
+                        array_push(starts, word_from_int(idx))
+                    }
+                    active += 1
+                }
+            }
+        }
+        idx += 1
+    }
+    pilot found = 0 - 1
+    if active > 0 { found = word_to_int(array_get(starts, active - 1)) }
+    array_release(depths)
+    array_release(starts)
+    give back found
+}
+
+-- Where a `pilot` statement starts: at its `fixed` or `grounded`, if it has one.
+task v4_hir_stmt_pilot_offset(stream: int, pilot_at: int) -> int {
+    pilot before = v4_hir_form_previous(stream, pilot_at - 1, 0)
+    if before >= 0 {
+        pilot modifier = v4_lex_token_syntax_value(stream, before)
+        if modifier == "fixed" or modifier == "grounded" { give back v4_hir_form_offset(stream, before) }
+    }
+    give back v4_hir_form_offset(stream, pilot_at)
+}
+
+-- The first position after the `give back` at this position, or -1.
+task v4_hir_closure_return_at(stream: int, at: int, end: int) -> int {
+    if v4_lex_token_syntax_value(stream, at) != "give" { give back 0 - 1 }
+    pilot second = v4_hir_form_first(stream, at + 1, end)
+    if second >= end or v4_lex_token_syntax_value(stream, second) != "back" { give back 0 - 1 }
+    give back second + 1
+}
+
+-- A closure's returned value ends at a newline, `;` or closing brace at depth 0.
+task v4_hir_closure_return_end(stream: int, start: int, end: int) -> int {
+    pilot at = start
+    pilot depth = 0
+    repeat until at >= end {
+        pilot value = v4_lex_token_syntax_value(stream, at)
+        if v4_lex_token_type(stream, at) == v4_tok_trivia {
+            if depth == 0 and v4_lex_token_value(stream, at).contains("\n") { give back at }
+        } else if value == "(" or value == "[" or value == "{" {
+            depth += 1
+        } else if value == ")" or value == "]" or value == "}" {
+            if depth == 0 { give back at }
+            depth -= 1
+        } else if value == ";" and depth == 0 {
+            give back at
+        }
+        at += 1
+    }
+    give back at
+}
+
+-- True when the call at head, with an optional `;`, is all of the arrow body.
+task v4_hir_call_is_whole_arrow(stream: int, head: int, end: int) -> bool {
+    pilot open = v4_hir_form_next(stream, head + 1)
+    if v4_lex_token_syntax_value(stream, open) != "(" { give back false }
+    pilot close = v4_hir_form_paren_close(stream, open, end)
+    if close < 0 { give back false }
+    pilot after = v4_hir_form_next(stream, close + 1)
+    if after < end and v4_lex_token_syntax_value(stream, after) == ";" { after = v4_hir_form_next(stream, after + 1) }
+    give back after >= end
+}
+
+-- Spelling rules for text TY already holds: no source position involved.
+task v4_hir_text_is_name(text: word) -> bool {
+    if text == "" or not v4_lex_is_ident_start(text.char_at(0)) { give back false }
+    pilot idx = 1
+    repeat until idx >= text.length() {
+        if not v4_lex_is_ident_continue(text.char_at(idx)) { give back false }
+        idx += 1
+    }
+    give back true
+}
+
+task v4_hir_text_is_digits(text: word) -> bool {
+    pilot idx = 0
+    repeat until idx >= text.length() {
+        if not v4_lex_is_digit(text.char_at(idx)) { give back false }
+        idx += 1
+    }
+    give back true
+}
+
+-- ===================================================================
+-- Cursor facts for the editor
+-- ===================================================================
+-- The editor turns a text offset into a position here, once, and asks what
+-- that position means. Which token covers an offset, what stands beside it and
+-- how a doc comment attaches to a declaration are answered by HIR alone.
+
+-- The position whose text covers the offset, or -1 in blank space and comments.
+
+task v4_hir_cursor_at(stream_id: int, offset: int) -> int {
+    pilot token_id = 0
+    pilot token_count = v4_lex_token_count(stream_id)
+    repeat until token_id >= token_count {
+        pilot token_type = v4_lex_token_type(stream_id, token_id)
+        if token_type != v4_tok_trivia and token_type != v4_tok_eof {
+            pilot span = v4_lex_token_span(stream_id, token_id)
+            if offset >= v4_span_start(span) and offset < v4_span_end(span) {
+                give back token_id
+            }
+        }
+        token_id += 1
+    }
+    give back 0 - 1
+}
+
+-- The nearest positions that are not blank space or comments; -1 at the edge.
+task v4_hir_cursor_before(stream: int, at: int) -> int {
+    give back v4_hir_form_previous(stream, at - 1, 0)
+}
+
+task v4_hir_cursor_after(stream: int, at: int) -> int {
+    pilot end = v4_lex_token_count(stream)
+    pilot next = v4_hir_form_first(stream, at + 1, end)
+    if next >= end { give back 0 - 1 }
+    give back next
+}
+
+-- The kind name and text a semantic-at fact publishes for the cursor.
+task v4_hir_cursor_kind(stream: int, at: int) -> word {
+    give back v4_lex_token_type(stream, at)
+}
+
+task v4_hir_cursor_text(stream: int, at: int) -> word {
+    give back v4_lex_token_value(stream, at)
+}
+
+task v4_hir_cursor_same_line(stream: int, a: int, b: int) -> bool {
+    give back v4_lex_token_line(stream, a) == v4_lex_token_line(stream, b)
+}
+
+-- The `.` or `::` that makes the cursor a member or path segment, else "".
+task v4_hir_cursor_separator(stream: int, at: int) -> word {
+    pilot before = v4_hir_cursor_before(stream, at)
+    if before < 0 { give back "" }
+    pilot joined = v4_lex_token_syntax_value(stream, before)
+    if joined == "." or joined == "::" { give back joined }
+    give back ""
+}
+
+-- The name on the left of that separator, or -1.
+task v4_hir_cursor_owner(stream: int, at: int) -> int {
+    if v4_hir_cursor_separator(stream, at) == "" { give back 0 - 1 }
+    give back v4_hir_cursor_before(stream, v4_hir_cursor_before(stream, at))
+}
+
+task v4_hir_cursor_is_called(stream: int, at: int) -> bool {
+    pilot next = v4_hir_cursor_after(stream, at)
+    give back next >= 0 and v4_lex_token_syntax_value(stream, next) == "("
+}
+
+-- The `)` of the call whose head is the cursor, or -1.
+task v4_hir_cursor_call_close(stream: int, at: int) -> int {
+    if not v4_hir_cursor_is_called(stream, at) { give back 0 - 1 }
+    give back v4_hir_form_paren_close(stream, v4_hir_cursor_after(stream, at), v4_lex_token_count(stream))
+}
+
+-- `name:` as in a field, a case field or a named argument.
+task v4_hir_cursor_is_label(stream: int, at: int) -> bool {
+    pilot next = v4_hir_cursor_after(stream, at)
+    give back next >= 0 and v4_lex_token_syntax_value(stream, next) == ":"
+}
+
+-- True when the call that opens here receives its first argument from `|>`.
+task v4_hir_call_is_piped(stream: int, open: int) -> bool {
+    pilot before = v4_hir_cursor_before(stream, v4_hir_cursor_before(stream, open))
+    give back before >= 0 and v4_lex_token_syntax_value(stream, before) == "|>"
+}
+
+-- The root of `root.a.b.cursor`. An inner field may be a keyword
+-- (`g.max.value`). -1 when something other than a name stands in the chain.
+task v4_hir_cursor_member_root(stream: int, at: int) -> int {
+    pilot root = at
+    repeat until v4_hir_cursor_separator(stream, root) != "." {
+        pilot owner = v4_hir_cursor_owner(stream, root)
+        if owner < 0 or v4_hir_form_name(stream, owner) == "" { give back 0 - 1 }
+        root = owner
+    }
+    give back root
+}
+
+-- The first lifetime of this name in the region, as a span.
+task v4_hir_form_lifetime_span(stream: int, start: int, end: int, name: word) -> word {
+    pilot at = start
+    repeat until at >= end {
+        if v4_lex_token_type(stream, at) == v4_tok_lifetime and v4_lex_token_value(stream, at) == name { give back v4_lex_token_span(stream, at) }
+        at += 1
+    }
+    give back V4_NO_SPAN
+}
+
+-- The brace of the literal that holds the cursor as a direct key, or -1.
+task v4_hir_cursor_literal_brace(stream: int, at: int) -> int {
+    pilot depth = 0
+    pilot idx = at - 1
+    repeat until idx < 0 {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if value == ")" or value == "]" or value == "}" {
+            depth += 1
+        } else if value == "(" or value == "[" or value == "{" {
+            if depth == 0 {
+                if value == "{" { give back idx }
+                give back 0 - 1
+            }
+            depth -= 1
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+-- The `<` of `Box<int> { ... }`. The brace itself when no arguments are
+-- written, and -1 when the angle brackets do not pair.
+task v4_hir_literal_args_open(stream: int, brace: int) -> int {
+    pilot close = v4_hir_cursor_before(stream, brace)
+    if close < 0 or v4_lex_token_syntax_value(stream, close) != ">" { give back brace }
+    pilot angle = 1
+    pilot idx = close - 1
+    repeat until idx < 0 {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if value == ">" { angle += 1 }
+        if value == "<" { angle -= 1 }
+        if angle == 0 { give back idx }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+-- The written type arguments, `<` to `>`. Two words in a row keep their space
+-- (`lend mut Ship`, `lend 'a Ship`).
+task v4_hir_literal_args_text(stream: int, open: int, brace: int) -> word {
+    pilot text = ""
+    pilot left_is_word: bool = false
+    pilot at = open
+    repeat until at >= brace {
+        pilot kind = v4_lex_token_type(stream, at)
+        if kind != v4_tok_trivia {
+            pilot value = v4_lex_token_syntax_value(stream, at)
+            pilot is_word: bool = kind == v4_tok_ident or kind == v4_tok_keyword or kind == v4_tok_lifetime
+            if value == "," {
+                text = text + ", "
+            } else if is_word and left_is_word {
+                text = text + " " + value
+            } else {
+                text = text + value
+            }
+            left_is_word = is_word
+        }
+        at += 1
+    }
+    give back text
+}
+
+-- The first segment of the path that ends at a literal's head, so that
+-- `b::Box { ... }` keeps its owner.
+task v4_hir_literal_path_start(stream: int, head: int) -> int {
+    pilot start = head
+    repeat until v4_hir_cursor_separator(stream, start) != "::" {
+        pilot segment = v4_hir_cursor_owner(stream, start)
+        if segment < 0 or v4_hir_form_binder(stream, segment) == "" { give back start }
+        start = segment
+    }
+    give back start
+}
+
+-- What the braces after a type name hold: "body" after `task f() -> Pilot`,
+-- "fields" in a `shape` declaration, else "literal".
+task v4_hir_literal_role(stream: int, path_start: int) -> word {
+    pilot before = v4_hir_cursor_before(stream, path_start)
+    if before < 0 { give back "literal" }
+    pilot value = v4_lex_token_syntax_value(stream, before)
+    if value == "->" { give back "body" }
+    if value == "shape" { give back "fields" }
+    give back "literal"
+}
+
+task v4_hir_form_first_in_span(stream_id: int, span: word) -> int {
+    pilot token_id = 0
+    pilot token_count = v4_lex_token_count(stream_id)
+    repeat until token_id >= token_count {
+        if v4_lex_token_type(stream_id, token_id) != v4_tok_trivia {
+            pilot token_span = v4_lex_token_span(stream_id, token_id)
+            if v4_span_start(token_span) >= v4_span_start(span) and v4_span_start(token_span) < v4_span_end(span) {
+                give back token_id
+            }
+        }
+        token_id += 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_form_last_in_span(stream_id: int, span: word) -> int {
+    pilot best_token = 0 - 1
+    pilot token_id = 0
+    pilot token_count = v4_lex_token_count(stream_id)
+    repeat until token_id >= token_count {
+        if v4_lex_token_type(stream_id, token_id) != v4_tok_trivia {
+            pilot token_span = v4_lex_token_span(stream_id, token_id)
+            if v4_span_start(token_span) < v4_span_end(span) and v4_span_end(token_span) <= v4_span_end(span) {
+                best_token = token_id
+            }
+        }
+        token_id += 1
+    }
+    give back best_token
+}
+
+task v4_hir_stmt_binding_span(stream_id: int, local_span: word, local_name: word) -> word {
+    if local_name == "" {
+        give back local_span
+    }
+
+    pilot local_start = v4_span_start(local_span)
+    pilot first = v4_hir_form_first_in_span(stream_id, local_span)
+    if first >= 0 {
+        pilot modifier = v4_lex_token_syntax_value(stream_id, first)
+        if modifier == "fixed" or modifier == "grounded" {
+            pilot next = v4_hir_cursor_after(stream_id, first)
+            if next >= 0 and v4_lex_token_syntax_value(stream_id, next) == "pilot" {
+                local_start = v4_span_end(v4_lex_token_span(stream_id, next))
+            }
+        }
+    }
+    pilot local_end = v4_span_end(local_span)
+    pilot token_id = 0
+    pilot token_count = v4_lex_token_count(stream_id)
+    repeat until token_id >= token_count {
+        pilot token_span = v4_lex_token_span(stream_id, token_id)
+        if v4_span_start(token_span) >= local_start and v4_span_end(token_span) <= local_end {
+            if v4_lex_token_type(stream_id, token_id) != v4_tok_trivia and v4_lex_token_value(stream_id, token_id) == local_name {
+                give back token_span
+            }
+        }
+        token_id += 1
+    }
+    give back local_span
+}
+
+task v4_hir_form_span_names(stream_id: int, local_span: word, local_name: word) -> bool {
+    if local_name == "" {
+        give back false
+    }
+    pilot local_start = v4_span_start(local_span)
+    pilot local_end = v4_span_end(local_span)
+    pilot token_id = 0
+    pilot token_count = v4_lex_token_count(stream_id)
+    repeat until token_id >= token_count {
+        pilot token_span = v4_lex_token_span(stream_id, token_id)
+        if v4_span_start(token_span) >= local_start and v4_span_end(token_span) <= local_end {
+            if v4_lex_token_type(stream_id, token_id) != v4_tok_trivia and v4_lex_token_value(stream_id, token_id) == local_name {
+                give back true
+            }
+        }
+        token_id += 1
+    }
+    give back false
+}
+
+task v4_hir_cursor_payload_open(stream_id: int, token_id: int) -> int {
+    pilot depth = 0
+    pilot idx = token_id - 1
+    repeat until idx < 0 {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot value = v4_lex_token_value(stream_id, idx)
+            if value == "{" {
+                if depth == 0 {
+                    give back idx
+                }
+                depth -= 1
+            } else if value == "[" or value == "(" {
+                if depth > 0 {
+                    depth -= 1
+                }
+            } else if value == "}" or value == "]" or value == ")" {
+                depth += 1
+            }
+        }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+-- The route name in `Route::Case`, from the case name. -1 when unqualified.
+task v4_hir_cursor_route_of_case(stream: int, case_at: int) -> int {
+    if case_at < 0 or v4_hir_cursor_separator(stream, case_at) != "::" { give back 0 - 1 }
+    give back v4_hir_cursor_owner(stream, case_at)
+}
+
+-- True when a `|| { ... }` closure around token `use_token` declares `name`
+-- before it. HIR records no closure for `||`, so walk out through the
+-- enclosing braces and look for a body that opens right after `||`.
+task v4_hir_closure_bare_rebinds(stream_id: int, use_at: int, name: word) -> bool {
+    pilot depth = 0
+    pilot k = use_at - 1
+    repeat until k < 0 {
+        pilot value = v4_lex_token_syntax_value(stream_id, k)
+        if value == "}" {
+            depth += 1
+        } else if value == "{" {
+            if depth > 0 {
+                depth -= 1
+            } else {
+                pilot before = v4_hir_cursor_before(stream_id, k)
+                if before >= 0 and v4_lex_token_syntax_value(stream_id, before) == "||" {
+                    pilot t = k + 1
+                    repeat until t >= use_at {
+                        pilot binding = v4_hir_stmt_local_decl_name(stream_id, t, use_at)
+                        if binding >= 0 and v4_lex_token_value(stream_id, binding) == name { give back true }
+                        t += 1
+                    }
+                }
+            }
+        }
+        k -= 1
+    }
+    give back false
+}
+
+task v4_hir_closure_param_is_shadowed(stream_id: int, span: word, receiver: int, name: word) -> bool {
+    -- Closure locals live in scratch MIR. When a matching declaration precedes
+    -- the receiver, avoid guessing which binding its scope makes visible.
+    pilot token = v4_hir_form_first_in_span(stream_id, span)
+    if token < 0 { give back true }
+    repeat until token >= receiver {
+        pilot binding = v4_hir_stmt_local_decl_name(stream_id, token, receiver)
+        if binding >= 0 and v4_lex_token_value(stream_id, binding) == name { give back true }
+        token += 1
+    }
+    give back false
+}
+
+-- The `(` matching the `)` at close_token, scanning backward, or -1.
+-- Syntax values only, so a "(" or ")" string never counts.
+task v4_hir_doc_paren_open(stream_id: int, close_token: int) -> int {
+    pilot depth = 0
+    pilot k = close_token
+    repeat until k < 0 {
+        pilot value = v4_lex_token_syntax_value(stream_id, k)
+        if value == ")" { depth += 1 }
+        if value == "(" {
+            depth -= 1
+            if depth == 0 { give back k }
+        }
+        k -= 1
+    }
+    give back 0 - 1
+}
+
+task v4_hir_doc_is_outer(value: word) -> bool {
+    if v4_slice(value, 0, 3) != "---" { give back false }
+    give back v4_slice(value, 0, 4) != "----"
+}
+
+-- The text of one doc line: the marker and one following space removed.
+task v4_hir_doc_line_text(value: word) -> word {
+    pilot start = 3
+    if v4_slice(value, 3, 4) == " " { start = 4 }
+    pilot finish = value.length()
+    pilot trimming = true
+    repeat until not trimming {
+        trimming = false
+        if finish > start {
+            pilot last = v4_slice(value, finish - 1, finish)
+            if last == " " or last == "\t" or last == "\r" {
+                finish -= 1
+                trimming = true
+            }
+        }
+    }
+    give back v4_slice(value, start, finish)
+}
+
+-- The `---` lines ending at token k (a doc comment), oldest first. A blank
+-- line, an ordinary comment or code above ends the block.
+task v4_hir_doc_lines_before(stream_id: int, last: int) -> word {
+    pilot k = last
+    pilot docs = ""
+    pilot have = false
+    pilot newlines = 0
+    repeat until k < 0 {
+        if v4_lex_token_type(stream_id, k) != v4_tok_trivia { give back docs }
+        pilot value = v4_lex_token_value(stream_id, k)
+        if value == "\n" {
+            newlines += 1
+            if newlines >= 2 { give back docs }
+        } else if v4_slice(value, 0, 2) == "--" {
+            if not v4_hir_doc_is_outer(value) { give back docs }
+            if have {
+                docs = v4_hir_doc_line_text(value) + "\n" + docs
+            } else {
+                docs = v4_hir_doc_line_text(value)
+                have = true
+            }
+            newlines = 0
+        }
+        k -= 1
+    }
+    give back docs
+}
+
+-- The `---` block documenting a declaration that starts at `start`, or "".
+-- Walks back over the item's prefix one token at a time: attributes
+-- (`@name`, `@name(args)` with args on any lines), `launch`,
+-- `launch(package)`, `launch(universe)`, and keywords on the declaration's
+-- own line. The doc block must sit right above that prefix; a blank line,
+-- an ordinary comment or any other code ends the search, so a parameter or
+-- the item after a one-line item never borrows docs.
+task v4_hir_doc_comment_at(stream_id: int, start: int) -> word {
+    pilot first = v4_lex_first_boundary(stream_id, start, false)
+    pilot k = first - 1
+    pilot newlines = 0
+    pilot same_line = true
+    repeat until k < 0 {
+        pilot kind = v4_lex_token_type(stream_id, k)
+        if kind == v4_tok_trivia {
+            pilot trivia_text = v4_lex_token_value(stream_id, k)
+            if trivia_text == "\n" {
+                newlines += 1
+                same_line = false
+                if newlines >= 2 { give back "" }
+            } else if v4_slice(trivia_text, 0, 2) == "--" {
+                if not v4_hir_doc_is_outer(trivia_text) { give back "" }
+                give back v4_hir_doc_lines_before(stream_id, k)
+            }
+            k -= 1
+        } else {
+            newlines = 0
+            pilot value = v4_lex_token_syntax_value(stream_id, k)
+            pilot prev = v4_hir_cursor_before(stream_id, k)
+            if value == ")" {
+                -- `@name(...)` or `launch(...)`: step over the whole group.
+                pilot open_paren = v4_hir_doc_paren_open(stream_id, k)
+                if open_paren < 0 { give back "" }
+                pilot head = v4_hir_cursor_before(stream_id, open_paren)
+                if head < 0 { give back "" }
+                if v4_lex_token_syntax_value(stream_id, head) == "launch" {
+                    k = head - 1
+                } else {
+                    pilot at = v4_hir_cursor_before(stream_id, head)
+                    if at < 0 or v4_lex_token_syntax_value(stream_id, at) != "@" { give back "" }
+                    k = at - 1
+                }
+            } else if value == "launch" {
+                k -= 1
+            } else if prev >= 0 and v4_lex_token_syntax_value(stream_id, prev) == "@" {
+                k = prev - 1
+            } else if same_line and kind == v4_tok_keyword {
+                k -= 1
+            } else {
+                give back ""
+            }
+        }
+    }
+    give back ""
+}
+
+-- A member request starts directly after a dot or within its name.
+-- Inspect lexer tokens so ranges, decimal numbers, strings and comments
+-- cannot masquerade as member syntax.
+task v4_hir_cursor_dot_before(stream_id: int, offset: int) -> int {
+    if offset <= 0 { give back 0 - 1 }
+    pilot preceding = v4_lex_token_at(stream_id, offset - 1)
+    if preceding < 0 { give back 0 - 1 }
+    pilot dot = preceding
+    if v4_hir_form_name(stream_id, preceding) != "" {
+        dot = preceding - 1
+    }
+    if dot >= 0 and v4_lex_token_type(stream_id, dot) == v4_tok_symbol and v4_lex_token_value(stream_id, dot) == "." {
+        give back dot
+    }
+    give back 0 - 1
+}
+
+-- The part of a member name already typed before the offset.
+task v4_hir_cursor_typed_name(stream_id: int, offset: int) -> word {
+    pilot token = v4_lex_token_at(stream_id, offset - 1)
+    if token < 0 { give back "" }
+    pilot name = v4_hir_form_name(stream_id, token)
+    if name == "" { give back "" }
+    give back name.substring(0, offset - v4_hir_form_offset(stream_id, token))
+}
+
+task v4_hir_cursor_in_comment(stream_id: int, offset: int) -> bool {
+    if offset <= 0 { give back false }
+    pilot token = v4_lex_token_at(stream_id, offset - 1)
+    give back token >= 0 and v4_lex_token_type(stream_id, token) == v4_tok_trivia and v4_lex_token_value(stream_id, token).starts_with("--")
+}
+
+task v4_hir_text_is_reserved(text: word) -> bool {
+    give back v4_lex_is_keyword_word(text)
+}
+
+-- A `pilot`, `fixed pilot` or `grounded pilot` statement begins here.
+task v4_hir_stmt_starts_binding(stream: int, at: int) -> bool {
+    pilot value = v4_lex_token_syntax_value(stream, at)
+    give back value == "pilot" or value == "fixed" or value == "grounded"
 }

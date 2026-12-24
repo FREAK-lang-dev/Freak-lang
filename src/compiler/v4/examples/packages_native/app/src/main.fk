@@ -1,5 +1,5 @@
--- Hangar packages in a V4 build: geo_kit is a path dependency, stars an
--- install under hangar_modules/, report a module the project's hangar.toml
+-- Hangar packages in a V4 build: geo_kit is a path dependency, stars one
+-- Hangar installed into its store, report a module the project's hangar.toml
 -- lists. Items come in through each package's [exports]; one under another
 -- name. geo_kit's launch(package) helpers stay inside geo_kit, and both
 -- geo_kit and this project have a task named helper.
