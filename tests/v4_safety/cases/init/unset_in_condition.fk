@@ -1,0 +1,9 @@
+-- A condition is a read.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task main() -> int {
+    pilot a: int
+    if a > 1 { say "big" }
+    give back 0
+}

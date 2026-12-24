@@ -1,0 +1,16 @@
+-- Only one path stores a loan, so the other would return none.
+-- expect: reject borrowck
+-- error: read v before it has a value
+
+shape Ship { id: int }
+
+task pick(lend ship: Ship, ready: bool) -> lend Ship {
+    pilot v: lend Ship
+    if ready { v = lend ship }
+    give back v
+}
+
+task main() -> int {
+    pilot ship = Ship { id: 1 }
+    give back pick(lend ship, true).id
+}
