@@ -1,0 +1,38 @@
+name: Look at freak run on Windows (read-only)
+on:
+  push:
+    branches: [teriri/project-thread-eebz2a]
+    paths: [.github/workflows/rehearse-win.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env: {FREAK_MOTION: "off", FREAK_SKIP_PATH_UPDATE: "1", FREAK_RELEASE_TAG: v0.16.2}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: 1a379cf4a073958b6d06cca79ad4a8b2b4710f23}
+      - uses: actions/download-artifact@v8
+        with:
+          name: freak-windows-x64
+          path: files
+          run-id: 51561037768
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $env:FREAK_INSTALL_ARCHIVE = (Resolve-Path "files/freak-windows-x64.zip").Path
+          ./install.ps1 | Select-Object -Last 3
+          $env:Path = "$env:APPDATA\freak\bin;$env:Path"
+          mkdir "$env:RUNNER_TEMP\w" | Out-Null; cd "$env:RUNNER_TEMP\w"
+          Set-Content h.fk 'task main() { say "midnight" }'
+          clang --version
+          Get-Command clang -All | ForEach-Object Source
+          foreach ($a in @(@("run","h.fk"), @("run","--v4","h.fk"), @("build","--v4","h.fk"), @("check","--v4","h.fk"))) {
+            "##### freak $a"; & freak @a; "exit $LASTEXITCODE"
+          }
+          Get-ChildItem | Select-Object Name,Length
+          if (Test-Path h.exe) { & .\h.exe }
+          exit 0
