@@ -33,14 +33,23 @@ jobs:
           $base = $env:Path
           mkdir "$w\w" | Out-Null; cd "$w\w"
           Set-Content h.fk 'task main() { say "midnight" }'
-          foreach ($tool in "msvc","mingw") { foreach ($v in "old","new") {
+          $env:FREAK_HOME = "$w\deps"; $env:FREAK_RELEASE_TAG = "v0.16.2"; $env:FREAK_INSTALL_DEPS = "1"
+          # Hide the runner's own Clang, as on a PC without one.
+          $noclang = ($base -split ";" | Where-Object { $_ -and -not (Test-Path (Join-Path $_ "clang.exe")) }) -join ";"
+          $nogcc = ($noclang -split ";" | Where-Object { $_ -notmatch "mingw64|Strawberry" }) -join ";"
+          $env:Path = $nogcc
+          Push-Location $env:GITHUB_WORKSPACE; ./install.ps1 | Out-String | Write-Output; Pop-Location
+          "WINGET " + ((Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages","$env:ProgramFiles\WinGet\Packages" -ErrorAction SilentlyContinue).FullName -join " | ")
+          foreach ($tool in "winget","winget-nogcc","freakclang","mingw","mingw-nogcc") { foreach ($v in "old","new") {
+            Remove-Item Env:FREAK_CLANG -ErrorAction SilentlyContinue
+            if ($tool -eq "freakclang") { $env:FREAK_CLANG = "$mingw\clang.exe" }
             $env:FREAK_HOME = "$w\$v"
-            $env:Path = "$w\$v\bin;" + $(if ($tool -eq "mingw") { "$mingw;" } else { "" }) + $base
+            $env:Path = "$w\$v\bin;" + $(if ($tool -like "mingw*") { "$mingw;" } else { "" }) + $(if ($tool -like "*nogcc") { $nogcc } else { $noclang })
             foreach ($a in @(@("run","h.fk"), @("run","--v4","h.fk"))) {
               Remove-Item h.exe -ErrorAction SilentlyContinue
               $o = & freak @a 2>&1 | Out-String; $c = $LASTEXITCODE
               "RESULT $tool $v [$a] exit=$c midnight=$($o -match 'midnight')"
-              if ($c -ne 0) { ($o -split "`n" | Select-String "error|failed|cannot" | Select-Object -First 3) }
+              if ($c -ne 0) { ($o -split "`n" | Select-String -NoEmphasis "error|failed|cannot|clang" | Select-Object -First 3) }
             }
           } }
           exit 0
