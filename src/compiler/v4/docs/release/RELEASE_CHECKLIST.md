@@ -853,7 +853,7 @@ Parity proof:
 
 Concurrency (phase D, nothing started):
 
-- [ ] **XL** `xm3 { branch }`, timeout, fallback
+- [ ] **XL** `xm3 { a || b }`, timeout, fallback: a race where the first success wins (bible 3.1, which wins over the manifesto's wait-for-all scope)
 - [ ] **L** `sortie[callsign] { }` and `debrief`
 - [ ] **L** `formation { }` and `formation first { }`
 - [ ] **M** `Comms::open<T>()`, `Comms::buffered<T>(n)` (partial)
@@ -932,8 +932,8 @@ FFI completion (phase C):
 
 ## Tier 6: architecture the manifesto promises
 
-- [ ] **XL** Real attribute macro execution: hosts, hygiene, gensyms, third-party macros (`freak_expand` is identity-only)
-- [ ] **M** Official anime attributes moved to plugin form; `@protagonist` out of compiler hardcode
+- [ ] **XL** Annotation expansion for the compiler's own annotations, with hygiene and gensyms (`freak_expand` is identity-only). No user-defined syntax-rewriting macros: bible 5.1.1 wins over the manifesto
+- [ ] **M** Annotations follow bible 5.1.1: built-ins reserved and recognized in one place, namespaced `@tool::name` kept as metadata, unknown unnamespaced ones warned about
 - [ ] **L** Type-aware lint plugins
 - [ ] **XL** Replace encoded-word and parallel-array internals with real shapes and arenas (possible only after tier 2; overlaps A2)
 - [ ] **L** Word arena reclamation in the bootstrap runtime
