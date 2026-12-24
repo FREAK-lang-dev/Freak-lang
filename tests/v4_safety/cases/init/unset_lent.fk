@@ -1,0 +1,10 @@
+-- A lend needs a value to point at.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task peek(lend x: int) -> int { give back x }
+
+task main() -> int {
+    pilot a: int
+    give back peek(lend a)
+}

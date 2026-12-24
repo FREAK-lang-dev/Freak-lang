@@ -1,0 +1,7 @@
+-- expect: reject mir
+-- error: a pattern needs a value to take apart
+
+task main() -> int {
+    pilot (a, b): (int, int)
+    give back 0
+}
