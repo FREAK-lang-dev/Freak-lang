@@ -87,6 +87,7 @@ Hardcoding is not forbidden. Unexplained hardcoding is. The full rules (maintain
 Key facts:
 - Files use the `.fk` extension
 - The authoritative spec is `freak-full-bible.md` — if code disagrees with the bible, **the bible wins**
+- V4's architecture spec is [`freakc-v4-00-unit-architecture.md`](freakc-v4-00-unit-architecture.md) (the original design; the bible wins on language questions). For what V4 does today, read [`src/compiler/v4/docs/`](src/compiler/v4/docs/ARCHITECTURE.md)
 - Version name: **Alternative-4 Edition** — current release **v0.16.2 "Afterburner"**
 - The self-hosting compiler (`freakc_self.exe`) is a major credibility milestone and should be prominently featured in public materials
 
@@ -789,6 +790,8 @@ These are groups of tasks that can safely run in parallel (no merge conflicts, i
 | File | What it is |
 |---|---|
 | `freak-full-bible.md` | ⭐ Complete authoritative language spec (Alternative-4) |
+| `freakc-v4-00-unit-architecture.md` | V4 architecture spec (original design) |
+| `src/compiler/v4/docs/` | V4 as it is today: architecture, pipeline, runtime, release checklist |
 | `freak-todo.md` | Development checklist, all milestones |
 | `freak-distribution-llvm-plan.md` | LLVM backend + Hangar bootstrapping + distribution |
 | `freak-ui-plan.md` | freak-ui implementation plan (MA–MG) |
