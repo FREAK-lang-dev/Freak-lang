@@ -3,31 +3,24 @@
 # --open` renders it together with the merged fragments and open PRs.
 # Move an item out of here when its PR merges with a fragment.
 
-version = "0.16.2"
+version = "0.17.0"
 
 [[in_progress]]
+title = "V4 replaces V3.5 as the default compiler"
+
+[[in_progress]]
+title = "std::fs: watch folders for changes"
+refs = ["#560"]
+
+[[proposed]]
+title = "Web stack speed on every benchmark: pipelined fast path, more than one core"
+
+[[proposed]]
+title = "Hangar: packages declare the FREAK version they need"
+
+[[proposed]]
+title = "Building a program without Clang"
+
+[[proposed]]
 title = "muvluv as a publishable Hangar library"
 refs = ["#214"]
-
-[[proposed]]
-title = "Triage the two failing nightly workflows and close issues that are already fixed"
-
-[[proposed]]
-title = "The seven P1 correctness bugs: five V4 soundness holes and two short-circuit bugs"
-
-[[proposed]]
-title = "Hangar bugs: private-directory checks, credential handling, SemVer validation, caret ranges"
-
-[[proposed]]
-title = "V4 P2 issues in focused batches, correctness and usability first"
-
-[[proposed]]
-title = "Tooling: hangar search/tree/clean, an honest development --version, freak-lsp in the release assets"
-
-[[proposed]]
-title = "bootstrap-v4 follow-ups: unlocked runs still require lock rows for frozen-manifest paths; pass FREAK_CLANG into the development bundle"
-refs = ["#337"]
-
-[[deferred]]
-title = "Bitwise operators in V4"
-note = "Tracked as two tier 4 rows; not cheap enough for a patch release."

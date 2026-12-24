@@ -59,7 +59,7 @@ python3 tools/code_graph/ask.py outline src/compiler/v3/lexer.fk
 
 Current facts:
 
-- Public release: **v0.16.1 "Afterburner"**.
+- Public release: **v0.16.2 "Afterburner"**.
 - Shipping compiler: self-hosted V3, emitting LLVM IR and linking natively. The
   C backend remains a portability target.
 - V4 implementation: `src/compiler/v4/`.
