@@ -2340,7 +2340,6 @@ task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int,
         pilot closure_id = 0 - 1
         pilot closure_param = 0 - 1
         pilot closure_width = 0 - 1
-        if v4_hir_closure_bare_rebinds(stream_id, root, root_name) { give back "" }
         pilot closure_count = v4_hir_closure_count(hir_id, hir_item)
         pilot c = 0
         repeat until c >= closure_count {

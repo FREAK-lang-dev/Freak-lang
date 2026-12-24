@@ -1,0 +1,12 @@
+-- expect: reject borrowck
+-- error: n
+
+task main() -> int {
+    pilot k = 1
+    pilot f = || => k
+    if k == 1 {
+        pilot n = 2
+        f = || => n
+    }
+    give back f()
+}

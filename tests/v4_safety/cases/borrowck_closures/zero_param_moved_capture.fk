@@ -1,0 +1,10 @@
+-- expect: reject borrowck
+-- error: tag
+
+task main() -> int {
+    pilot tag = "ta" + "g"
+    pilot owned = move || => tag + "!"
+    say owned()
+    say tag
+    give back 0
+}
