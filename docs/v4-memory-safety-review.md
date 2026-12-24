@@ -293,9 +293,9 @@ Removing any of these fences must come with the checker fix.
 
   builds and prints `42`. Only the signature types are checked. The bible's own
   `count_byte` example in 16.1 also calls an extern outside `trust me`, so the
-  spec contradicts itself. **Maintainer decision:** gate extern calls behind
-  `trust me` (as 16.1 says), or amend 16.1 to say a signature of FFI-safe types
-  is the whole contract and the foreign code is trusted. V3.5 gates neither
+  spec contradicts itself. **Decided (TeRiRi,
+  2026-12-24):** extern calls are gated behind `trust me`, as 16.1 says, and the
+  bible's example is corrected to match. Not built yet. V3.5 gates neither
   calls nor its pointer helpers (bible 16, V3.5 note).
 - **Foreign code** is outside the checker in every design; a C library can
   corrupt memory regardless.
