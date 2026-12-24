@@ -32,6 +32,7 @@ Usage (from the repository root):
     python -u tests/v4_safety/run_safety.py                # builds V4 first
     python -u tests/v4_safety/run_safety.py --compiler build/v4_smoke/.../freak_v4_compiler
     python -u tests/v4_safety/run_safety.py --area borrowck --case moves_
+    python -u tests/v4_safety/run_safety.py --sanitize     # run/panic cases under ASan + UBSan
     python -u tests/v4_safety/run_safety.py --list
 
 FREAK_V4_COMPILER also selects a prebuilt compiler, as for build_v4.py.
@@ -56,6 +57,9 @@ CASES_ROOT = HERE / "cases"
 V4_ROOT = ROOT / "src" / "compiler" / "v4"
 RUNTIME_ROOT = ROOT / "freakc" / "runtime"
 WORK_ROOT = ROOT / "build" / "v4_safety"
+
+SANITIZER_FLAGS = ("-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
+SANITIZER_REPORT = re.compile(r"ERROR: (Address|Leak)Sanitizer|runtime error: ")
 
 # "modules" is the module graph (imports that reach other files); one-file
 # programs print no line for it.
@@ -252,11 +256,12 @@ def describe(compiled: Compiled, source: bytes) -> str:
 
 
 class Runner:
-    def __init__(self, compiler: Path, clang: str, target: str, keep: bool = False,
+    def __init__(self, compiler: Path, clang: str, target: str, keep: bool = False, sanitize: bool = False,
                  timeout: float = 60.0):
         self.compiler = compiler
         self.clang = clang
         self.target = target
+        self.sanitize = sanitize
         self.keep = keep
         self.timeout = timeout
         self.runtime_objects: list[Path] | None = None
@@ -267,18 +272,21 @@ class Runner:
             return self.runtime_objects
         sys.path.insert(0, str(ROOT))
         from freakc.v4_native_runtime import SOURCE_NAMES
-        out_dir = WORK_ROOT / "runtime"
+        out_dir = WORK_ROOT / ("runtime-sanitized" if self.sanitize else "runtime")
         out_dir.mkdir(parents=True, exist_ok=True)
         objects = []
         for name in SOURCE_NAMES:
             source = RUNTIME_ROOT / name
             obj = out_dir / (Path(name).stem + ".o")
             if not obj.exists() or obj.stat().st_mtime < source.stat().st_mtime:
-                subprocess.run([self.clang, "-w", "-O1", "-c", str(source), f"-I{RUNTIME_ROOT}",
+                subprocess.run([self.clang, "-w", "-O1", *self.sanitizer_flags(), "-c", str(source), f"-I{RUNTIME_ROOT}",
                                 "-o", str(obj)], check=True)
             objects.append(obj)
         self.runtime_objects = objects
         return objects
+
+    def sanitizer_flags(self) -> tuple[str, ...]:
+        return SANITIZER_FLAGS if self.sanitize else ()
 
     def link_args(self) -> list[str]:
         # The same final link flags build_v4.py uses for native programs.
@@ -302,15 +310,24 @@ class Runner:
         work.mkdir(parents=True, exist_ok=True)
         ll = work / f"{case.name}.ll"
         exe = work / (f"{case.name}.exe" if sys.platform == "win32" else case.name)
+        if self.sanitize:
+            # Clang instruments only the .ll functions that ask for it.
+            import llvm_inprocess_gate
+            module = llvm_inprocess_gate.sanitized_module(module)
         ll.write_text(module, encoding="utf-8")
         exe.unlink(missing_ok=True)
-        linked = subprocess.run([self.clang, "-w", "-O0", str(ll), *map(str, self.runtime()),
+        linked = subprocess.run([self.clang, "-w", "-O0", *self.sanitizer_flags(), str(ll), *map(str, self.runtime()),
                                  "-o", str(exe), *self.link_args()],
                                 capture_output=True, text=True, timeout=self.timeout)
         if linked.returncode != 0:
             return f"link failed:\n{linked.stdout}{linked.stderr}"
+        env = None
+        if self.sanitize:
+            # A panic ends the process without running drops (no unwinding), so
+            # its live values are not leaks.
+            env = dict(os.environ, ASAN_OPTIONS=f"detect_leaks={int(case.expect == 'run')}")
         try:
-            ran = subprocess.run([str(exe), *case.argv], capture_output=True, text=True,
+            ran = subprocess.run([str(exe), *case.argv], capture_output=True, text=True, env=env,
                                  encoding="utf-8", errors="replace", timeout=self.timeout)
         except subprocess.TimeoutExpired:
             return "program timed out"
@@ -319,6 +336,8 @@ class Runner:
                 ll.unlink(missing_ok=True)
         if not self.keep:
             exe.unlink(missing_ok=True)
+        if self.sanitize and SANITIZER_REPORT.search(ran.stderr):
+            return f"sanitizer report:\n{ran.stderr[:4000]}"
         return ran.returncode, ran.stdout.replace("\r\n", "\n"), ran.stderr
 
     def judge(self, case: Case) -> str | None:
@@ -417,6 +436,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="validate and list cases without compiling")
     parser.add_argument("--keep", action="store_true", help="keep linked programs under build/v4_safety")
     parser.add_argument("--json", type=Path, default=None, help="write a JSON report")
+    parser.add_argument("--sanitize", action="store_true",
+                        help="only the run and panic cases, built with AddressSanitizer and UBSan")
     parser.add_argument("--verbose", action="store_true", help="print every case")
     args = parser.parse_args(argv)
 
@@ -425,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
     except CaseError as error:
         print(f"malformed case: {error}")
         return 2
+    if args.sanitize:
+        cases = [case for case in cases if case.expect in ("run", "panic")]
     if not cases:
         print("no cases selected")
         return 2
@@ -437,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
 
     clang = args.clang or os.environ.get("CLANG") or shutil.which("clang") or "clang"
     compiler = find_compiler(args.compiler, clang)
-    runner = Runner(compiler, clang, host_target(), keep=args.keep)
+    runner = Runner(compiler, clang, host_target(), keep=args.keep, sanitize=args.sanitize)
     if any(c.expect in ("run", "panic") for c in cases):
         runner.runtime()
 
