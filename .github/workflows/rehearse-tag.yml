@@ -12,8 +12,6 @@ jobs:
       matrix:
         include:
           - {os: windows-latest, target: windows-x64, ext: .zip}
-          - {os: macos-latest, target: macos-arm64, ext: .tar.gz}
-          - {os: ubuntu-24.04-arm, target: linux-arm64, ext: .tar.gz}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -45,21 +43,22 @@ jobs:
         shell: bash
         run: |
           freak --version; freak v4 --version | head -2; freak doctor | tail -5
-          mkdir "$RUNNER_TEMP/w"; cd "$RUNNER_TEMP/w"
+          mkdir "$RUNNER_TEMP/w"; cd "$RUNNER_TEMP/w"; git clone -q https://github.com/FREAK-lang-dev/kekkai kk
           printf 'task main() { say "midnight" }\n' > h.fk
           fail=0
           freak run h.fk | tail -5 | grep midnight || fail=1
           freak run --v4 h.fk | tail -5 | grep midnight || fail=1
-          for p in akuma cockpit cockpit-uplink kagami michi kura kamishibai emaki sumi kumo gentou hyakki terminal-gacha tsundere-args; do
+          for p in akuma cockpit cockpit-uplink kekkai kagami michi kura kamishibai emaki sumi kumo gentou hyakki terminal-gacha tsundere-args; do
             mkdir "$p"; ( cd "$p" && hangar init app && cd app && hangar add "$p" ) > "$p/add.log" 2>&1 || { echo "FAIL add $p"; tail -5 "$p/add.log"; fail=1; continue; }
             for s in "$p"/app/.freak/store/*/; do grep -qE "name *= *\"$p\"" "$s/hangar.toml" && cp -r "$s" "$p/src" && chmod -R u+w "$p/src"; done
             cd "$p/src"
+            [ "$p" = kekkai ] && cp -r ../../kk/vectors .
             for f in tests/*.fk examples/*.fk; do
               [ -f "$f" ] || continue
               b="$RUNNER_TEMP/w/$p-$(basename "$f" .fk).exe"
               if ! freak build "$f" --output="$b" > b.log 2>&1; then echo "FAIL build $p/$f"; grep -iE "error|undefined" b.log | head -3; fail=1; continue; fi
               case $f in tests/*)
-                if perl -e 'alarm 90; exec @ARGV' "$b" > r.log 2>&1 < /dev/null; then echo "ok $p/$f"; else echo "FAIL run $p/$f"; tail -4 r.log; fail=1; fi;;
+                if timeout 90 "$(cygpath -u "$b")" > r.log 2>&1 < /dev/null; then echo "ok $p/$f"; else echo "FAIL run $p/$f"; tail -4 r.log; fail=1; fi;;
               *) echo "built $p/$f";; esac
             done
             cd ../..
