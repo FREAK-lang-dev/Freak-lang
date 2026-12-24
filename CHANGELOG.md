@@ -11,6 +11,190 @@ Entries come from `changelog.d/` fragments (see
 compiler behind `freak build` / `freak run`; *V4* means the Project 00-Unit
 compiler that ships as the bundled `freak v4` preview.
 
+## 0.16.2 "Afterburner"
+
+Released 2026-12-25. Announcement: [docs/releases/v0.16.2.md](docs/releases/v0.16.2.md).
+
+### V4 / Project 00-Unit
+
+- V4's borrow checker now refuses a `lend` that outlives the block of the value it points to, and no longer loses track of a loan or a move when an inner binding reuses the same name. It also refuses to replace a value that the previous pass of a loop still lends, and to write through a `lend mut` that moved. Such programs compiled before and could read dead or freed memory, or stop with a word panic. ([#570](https://github.com/FREAK-lang-dev/Freak-lang/pull/570), [#324](https://github.com/FREAK-lang-dev/Freak-lang/issues/324))
+- V4: a task named like a C function (`rename`, `read`, `exit`) no longer clashes with the C library. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4: `.clone()` works on lists, `maybe` and `result`, and `[value; N]` fills clone through your own `Cloneable` impl. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4 builds `std::ui` programs and the COCKPIT package, with the same output as V3.5. As in V3.5, only Windows has a window backend. Packages written for V3.5 (`edition = "alternative-3"`) keep V3.5's module rules when a V4 program uses them. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4 writes DWARF line tables on request: `freak build --v4 -g` (also `freak run --v4 -g`
+  and `--emit-llvm -g`) gives every task a subprogram and every instruction its source
+  file, line and column, imported modules and `std/` included, so `gdb`, `lldb` and
+  `addr2line` show FREAK lines and backtraces. On macOS the `.dSYM` is
+  written beside the program. Builds without `-g` are unchanged. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- V4 now runs owned `dyn` values in `maybe` and `result`, as map values, and through task values and closures. `for each` over a `List<dyn D>` lends each item, and `xs[i]` can move one out. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4: `?`, `and` and `or` inside an index, a map key, a literal field or a store target run in source order and skip what they should skip. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608), [#274](https://github.com/FREAK-lang-dev/Freak-lang/issues/274), [#299](https://github.com/FREAK-lang-dev/Freak-lang/issues/299))
+- `freak build --v4` (and `run`, `check`, `test`) builds projects with Git and registry packages: it resolves, fetches and verifies them as `freak build` does, with the same `hangar.lock`, store, `--locked`, `--offline` and `--frozen`, and it refuses a source file `hangar.toml` does not declare. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- `build_v4.py --incremental` now skips the whole back half of the compiler for
+  modules an edit did not touch, not only their object files: their MIR, borrow
+  check and code generation are reused too. Editing one module of a 21-module,
+  14,500-line program rebuilds in about a fifth of the time of a clean build.
+  Any error still comes from a full compile, so no message is lost. ([#565](https://github.com/FREAK-lang-dev/Freak-lang/pull/565))
+- V4: array literals and fills go up to 4,096 slots, and one value may own up to 1,024 words (both were 256). ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4 can fill a fixed array with words or lists: `[[]; 3]`, `[""; 8]` or `[row; 4]` gives every slot its own copy. Task values can also take and give back lists. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4 can store a loan into a slot that already exists: `holder.0 = lend mut b`, `outer = inner`, a route reassigned to a case that holds a `lend`, array slots in a loop, and `mut` closures that store a loan of one captured value into another. The borrow checker keeps every owner such a slot may lend from frozen while the slot is used. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4's borrow checker now catches a value moved again by the next pass of a loop. Such programs compiled before and used an emptied value. `x = f(x)` in a loop stays valid, and a task stored in a variable can be called any number of times. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- The [V4 migration guide](docs/v4-migration.md) now covers everything that changes for a V3.5 program on V4 today, including using a word, list or shape after passing it to a task (refused by V4's borrow checker), `use std::...` for standard library calls outside bootstrap root mode, explicit `lend`, and the V3.5 methods V4 does not have yet. Every snippet in it is built and run on V4 in CI. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- V4 modules may each have their own shape, route, doctrine, alias or constant of one name. `use tactics` (or `use tactics as t`) names a whole module, so its items are `tactics::engage`; `use dep` does the same for a Hangar package's exports; and any item, not only a task, can be imported under another name with `as`. ([#562](https://github.com/FREAK-lang-dev/Freak-lang/pull/562))
+- V4: reading the result of a `mut` closure (`pilot n = step(1)`) no longer uses the closure up, so it can be called again. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4's compiler front end is about 9 to 13 times faster on programs of a thousand
+  lines and more, and no longer slows down on very large files: on its own 96,000
+  lines it went from over 15 minutes to under one. The packaged V4 engine is now
+  built with optimization on, so `freak bootstrap-v4` takes about a minute longer. ([#565](https://github.com/FREAK-lang-dev/Freak-lang/pull/565))
+- V4: `move` closures own the words, lists, shapes and boxes they take, `mut` closures can change them, and closures take and return word-owning shapes. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4: read a part of a value, or call a method on it, right where it is made: `make().name`, `make().tags[0]`, `P { x: 1 }.peek()`. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- Programs built by V4 run faster on integer division and on words. `int` `/`
+  and `%` compile to a plain divide when the divisor is not 0 or -1 (a constant
+  divisor becomes a multiply and shift), with the same error and exit status
+  as before for division by zero and overflow. Joining words, `to_word` on an
+  `int` and `contains` are faster in the V4 runtime. Measured: signed `int` `/` and `%` loops 2x to 3x faster at -O2 (the `ints` program, 40M iterations); the `words` program 0.84 s to 0.66-0.70 s; concat-heavy bootstrap code no longer rescans the growing word. Evidence: [benchmarks/v4/runtime_vs_v3.md](benchmarks/v4/runtime_vs_v3.md) ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- V4 now runs `Shared<T>` and `Weak<T>` handles inside shapes, tuples, arrays, routes, lists, map values, generic types and other handles. `Shared<dyn D>` works too, and `Shared::new(v)` works out its type by itself. A borrow view or a `SharedMut` guard can be passed on, called on, looped over and, for a guard, replaced as a whole. A `maybe` or `result` value can live in a box too. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4's borrow checker now catches a shape or one of its fields moved twice inside one statement, including inside an interpolated string. Such programs compiled before and stopped at run time with a word panic. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556), [#270](https://github.com/FREAK-lang-dev/Freak-lang/issues/270))
+- V4 builds `std::json_document` and `std::http_server`: every `json_document::` and `http_server::` builtin V3.5 types now runs on V4 with V3.5's output, so strict JSON documents and the bounded HTTP/1 server work through `use std::json_document::*` and `use std::http_server::*`. A V4 request word turns bytes that are not UTF-8 (an obs-text header value) into U+FFFD; the ByteBuffer calls keep the raw bytes. Native targets only. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- V4 checks every standard library module with its borrow checker (Meiya), and all of them pass. `std::zip` now builds on V4. `use std::runtime`, and V3.5's `http_server::` and `json_document::` builtins, are now refused with a message that names them. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- Methods can now take and give back `maybe` and `result` values in V4, including methods of generic types and doctrine methods, and tasks that do may also lend shapes, lists and word fields. Before, V4 only allowed this in plain tasks. (#275) ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4: `maybe` and `result` hold any payload (shapes that own words, lists, other `maybe`/`result` values, `Shared` handles) and can be a field, slot or list element anywhere. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4: `?` belongs to the call right before it, so `a + f()?` adds the unwrapped value. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- V4 has the V3.5 built-ins it was missing: `List::new`, `List::with_capacity` and `List::filled`, list `clear`, `capacity`, `contains` and `join`, `word.split` and `word.checksum`, the wrapping, shift and rotate methods on `int`, `ByteBuffer.byte_at` and `set_byte`, and `ask`. `word.to_num()` now works in every V4 file and gives back a `maybe<num>`. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+- `when`, `check route` and `only on` now match a named value where it lives in V4, so `when self`, `when` on a lent word or route, and matching the same value twice all work. Only an arm that binds an owned part moves that part. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4 builds a `when` over a `word` with string literal arms
+  (`when name { "Takeru" -> ... }`), which V3.5 already accepted; it used to
+  stop with "native word operators require compiler-owned intrinsic
+  identities". ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- Programs built with V4 that work on words run much faster. Short words no
+  longer need their own allocation, string literals and single ASCII characters
+  are never copied, and `a = a + b` (also on a shape's field) grows the word in
+  place. The benchmarks went from 0.59 s to 0.15 s for word processing and from
+  1.6 s to 0.27 s for JSON, level with V3.5 or ahead of it. ([#565](https://github.com/FREAK-lang-dev/Freak-lang/pull/565))
+
+### Runtime
+
+- Expanded the standalone Linux x86-64 `freak runtime compile` (R2F ABI-1) subset
+  across the `c`, `llvm-text`, `llvm`, and `irbuilder` backends to support full
+  wrapping/guarded 64-bit integer arithmetic, comparisons, short-circuit booleans,
+  typed `int`/`bool` locals, structured control flow (`if`/`else if`/`else`,
+  `repeat while`/`until`/`N times`/`with`, `break`, `continue`), and acyclic
+  intra-module helper calls, plus experimental pure-FREAK scalar and UTF-8 modules
+  under `freakc/runtime/experimental/`. Replaced the multi-process Python driver
+  for `freak runtime compile` with a native in-process single-pass driver
+  (`freakc/runtime/freak_r2f_native.inc`) and parallel multi-threaded LLVM /
+  `posix_spawn` backend pools, keeping byte-for-byte identical `.o`/`.a` outputs
+  and JSON `--report` receipts (**14.38x–37.63x** faster on embedded
+  `irbuilder`/`llvm` across 1/16/32-module builds with zero child processes,
+  **9.37x–14.88x** on 3-module builds, and **10.61x–15.03x** on 16/32-module
+  external `c`/`llvm-text` builds). ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- Added explicit `--backend railgun --railgun-driver /abs/path/to/railgun` support
+  to standalone Linux x86-64 `freak runtime compile` in both the native in-process
+  driver (`freakc/runtime/freak_r2f_native.inc`) and reference Python coordinator
+  (`freakc/runtime/runtime2freak/runtime_library.py`), lowering `-O0` through
+  SLAMFIRE + MUZZLE (`--import`) and `-O2`/`-O3` through APFSDS + MUZZLE
+  (`--import --release`) with parallel `posix_spawn` execution, strict `PATH`-free
+  driver validation, and zero fallback to GCC, Clang, or embedded LLVM. Updated
+  MUZZLE's ELF64 writer (`src/compiler/v4/railgun/muzzle.fk`) to omit empty
+  optional sections and unused `STT_SECTION` symbols so RAILGUN objects pass
+  unchanged ABI-1 admission. ([#559](https://github.com/FREAK-lang-dev/Freak-lang/pull/559))
+
+### Standard library
+
+- The bible's standard library section now says which listed APIs V3.5 and V4 have and which are still planned. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+
+### CLI and developer tooling
+
+- `freak about` now calls FREAK a "systems language with ownership" instead of
+  "memory-safe", which stays off until V4 has earned it. ([#597](https://github.com/FREAK-lang-dev/Freak-lang/pull/597))
+- `freak` and `hangar` now animate in a terminal: a pixel-art stage plays while
+  builds, tests and package commands work, and `freak flex` shows every scene.
+  Use `--reduced-motion` or `--no-animation` for a calmer view, `--motion=1000`
+  for a finale after `build` and `check`, or set `FREAK_MOTION` as your default. ([#573](https://github.com/FREAK-lang-dev/Freak-lang/pull/573))
+- Plain `freak` now shows the logo and where to start. `freak help` lists every
+  command and flag, on an animated split-flap board. Hangar is its own
+  command: `hangar`, which every install already includes. `freak hangar` still works
+  and runs the same thing, but prints a note asking for the short form. ([#585](https://github.com/FREAK-lang-dev/Freak-lang/pull/585))
+- A failed command now falls apart and comes back as a laughing skull under the
+  full error (about 1.4 s, full motion only). The build stage has new running
+  comments and gets angrier the longer a build takes, except while it compiles
+  the runtime for the first time. `freak` opens with one of 16 logos at
+  random, each its own gag: a cat holds it, it hangs upside down, it is missing, a
+  skull bites it, a UFO takes the A. `FREAK_LOGO=<number>` pins one. ([#585](https://github.com/FREAK-lang-dev/Freak-lang/pull/585))
+- Captain Tomoshi, FREAK's tsundere flight captain, joins the CLI when you ask for
+  her with `--waifu` or `FREAK_WAIFU=1`. She reacts under the real result of
+  builds, tests and Hangar commands, as a picture on terminals with Sixel and as
+  pixel art elsewhere (`FREAK_WAIFU_ART=image|pixels` overrides the choice). ([#585](https://github.com/FREAK-lang-dev/Freak-lang/pull/585))
+- `python3 tools/code_graph/ask.py callers parse_program` answers [code graph questions](tools/code_graph/README.md#agent-quick-start) from any directory without registering an MCP server or restarting the client. The first call in a checkout starts the build in the background and searches text until it finishes. New worktrees copy an existing graph. ([#567](https://github.com/FREAK-lang-dev/Freak-lang/pull/567))
+- First-time graph setup can reuse verified GitHub Actions data from main and reindex only changed files and affected compiler units. ([#557](https://github.com/FREAK-lang-dev/Freak-lang/pull/557))
+- Codex, Claude Code and Antigravity can now [set up the FREAK code graph](tools/code_graph/README.md#agent-quick-start) on first use. The helper builds a local index, registers the watcher when missing and can answer a query before the client reloads MCP tools. ([#557](https://github.com/FREAK-lang-dev/Freak-lang/pull/557))
+- The [local code graph](tools/code_graph/README.md) can now trace transitive callers and query compiler-resolved calls for V3.5 and V4. The new `coverage` query shows which front ends checked each FREAK file. ([#557](https://github.com/FREAK-lang-dev/Freak-lang/pull/557))
+- The [code graph](tools/code_graph/README.md)'s compiler `callers` and `impact` answers now say when files no compiler accepted contain matching calls, and where the first one is, instead of leaving those callers out silently. ([#567](https://github.com/FREAK-lang-dev/Freak-lang/pull/567))
+- The [FREAK code graph](tools/code_graph/README.md) can now refresh automatically as tracked files change. Connected Codex and other MCP clients share the updated index without restarting. ([#557](https://github.com/FREAK-lang-dev/Freak-lang/pull/557))
+- Source checkouts can build a local FREAK code graph and query declarations and candidate call sites over MCP. See [the setup guide](tools/code_graph/README.md). ([#557](https://github.com/FREAK-lang-dev/Freak-lang/pull/557))
+- Builds made from `main` between releases now report the next patch as a
+  prerelease (for example `freak 0.16.2-dev`) instead of claiming the last
+  release. Release binaries still print exactly the released version. ([#586](https://github.com/FREAK-lang-dev/Freak-lang/pull/586))
+- Dev releases: pre-release builds of `main` named like `0.17.0-dev.3`, for trying
+  changes before the next release. Install one with `FREAK_RELEASE_TAG=<tag>`;
+  the installers and `freak upgrade` still pick stable releases only. ([#566](https://github.com/FREAK-lang-dev/Freak-lang/pull/566))
+- `freak doc file.fk --test` builds and runs the ```freak examples in your doc
+  comments, like `cargo test --doc`. Each example is a program that imports
+  the module it documents; it passes when it builds and exits 0. Mark a fence
+  `ignore`, `no_run`, `compile_fail` or `should_panic` to change that, and
+  start a line with `# ` to hide setup code from the page but keep it in the
+  test. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- `freak build` and `freak init` work again when FREAK is installed behind a
+  link, as Scoop does with `current`, or on Linux below a directory you may enter
+  but not list; 0.16.1 stopped with "STDLIB API MISMATCH". On Windows, `freak
+  build --v4` now finds the LLVM-MinGW that WinGet or Scoop installed with FREAK. ([#591](https://github.com/FREAK-lang-dev/Freak-lang/pull/591))
+- V3.5 `freak --version --verbose` (also `freak -V --verbose` and `freak version --verbose`) reports the compiler identity, expected and installed runtime/stdlib compatibility markers, resolved stdlib bundle, and internal cache and Hangar lock schemas without a native compilation probe. The V4 preview’s `freak v4 --version --verbose` reports its own compiled snapshot and wire identities, including HIR, MIR, Meiya, queries and 00-Unit. Plain version output is unchanged; future revision entries for named compatibility contracts must document their old and new identities, reason, and compatibility impact. ([#583](https://github.com/FREAK-lang-dev/Freak-lang/pull/583))
+
+### Performance
+
+- C backend builds no longer copy a word each time it is passed to a task. The
+  call lends the caller's bytes, and only a task that keeps the word copies it.
+  `word_to_int(array_get(..))` reads a cached value instead of parsing the digits
+  again. Programs that pass long words around run much faster. ([#565](https://github.com/FREAK-lang-dev/Freak-lang/pull/565))
+- `std::http_server` is faster: it parses each request in one pass, batches
+  the responses to pipelined requests into fewer writes, and reads a declared
+  request body straight into its buffer. New `http_request_gone(request)` tells
+  a handler that its client has already hung up. Measured: one core, 256 connections: plaintext +43%, single-query db +14%, 16-deep pipelined plaintext 2.8x. Evidence: [benchmarks/v35/http_server_lane_ab.md](benchmarks/v35/http_server_lane_ab.md) ([#574](https://github.com/FREAK-lang-dev/Freak-lang/pull/574))
+- Release archives now ship FREAK's C runtime already compiled for Linux, macOS
+  and Windows (MinGW and MSVC Clang), so the first build of a program no longer
+  waits for Clang to compile the runtime. `std::tls` programs gain the most. Measured: First `freak build` of hello: 11.4 s to 0.15 s on Linux x64, 8.1 s to 0.5 s on macOS (later macOS builds 4.7 s to 0.35 s), measured on GitHub runners ([run 51129782544](https://github.com/FREAK-lang-dev/Freak-lang/actions/runs/51129782544)). ([#579](https://github.com/FREAK-lang-dev/Freak-lang/pull/579))
+- The V3.5 CLI now performs automatic two-tier demand-driven stdlib stripping by default for bundled payloads (`build`, `run`, `check`, and `transpile`), dynamically indexing top-level exports from the active std manifest before lexing and enabling per-task selective lowering on admitted modules without needing `--selective-stdlib`. Programs using `FREAK_HOME`, updated `hangar std` bundles, `--link`/`--lib-dir`, `use std::ffi`, `extern`, or dynamic `oni::summon(...)` names conservatively retain full stdlib lowering. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- Programs built by V3.5 copy fewer words: lists, maps and copies share a word
+  instead of cloning it, string literals are never released, `a + b + c`
+  chains append into one growing word, and shape constructors fill their
+  fields in batches. Measured: one core, 256 connections, showdown app: plaintext +23%, json +13%, single-query db +8%. Evidence: [benchmarks/v35/codegen_lane_ab.md](benchmarks/v35/codegen_lane_ab.md) ([#575](https://github.com/FREAK-lang-dev/Freak-lang/pull/575))
+
+### Bug fixes
+
+- `freak bootstrap-v4` in Git Bash on Windows can read the Git checkout again.
+  Before, `--locked` skipped its check against the Git commit without saying so,
+  and an unlocked bundle couldn't name the commit it was built from. ([#600](https://github.com/FREAK-lang-dev/Freak-lang/pull/600))
+- On Windows, an `std::http_server` running several workers no longer leaves a client without an answer when two workers race for the same new connection: workers now accept one connection at a time. ([#611](https://github.com/FREAK-lang-dev/Freak-lang/pull/611))
+- `freak run` no longer stops with a raw file error when another build replaces its run proof at the same moment; it refuses to launch and explains the shared output, as it does for any other replacement. ([#590](https://github.com/FREAK-lang-dev/Freak-lang/pull/590))
+- `freak v4 --version` names the commit the bundled V4 was built from. Since
+  0.16.0 it showed the pinned October commit of the locked bootstrap, although
+  the release already contained a current V4. ([#581](https://github.com/FREAK-lang-dev/Freak-lang/pull/581))
+- V4 `when` arms on a `word` decode escapes in the pattern: `"a\nb"` now matches
+  a newline instead of silently falling through to `_`. An unknown escape or an
+  `{interpolation}` in a pattern is refused with its own message. ([#558](https://github.com/FREAK-lang-dev/Freak-lang/pull/558))
+
+### Compatibility and migration
+
+- Pipes, CI and other tools keep the plain output. `FREAK_MOTION=off` or `--no-animation` turns the animations off in a terminal. ([#573](https://github.com/FREAK-lang-dev/Freak-lang/pull/573))
+- Debuggers show no source lines inside FREAK's own C runtime when the packaged objects are used; build with `FREAK_RUNTIME_BUNDLE=off` to get them back. Your program's own lines are unaffected. ([#579](https://github.com/FREAK-lang-dev/Freak-lang/pull/579))
+- Bundled stock V3.5 builds, runs, checks, and transpiles now strip unreferenced auto-loaded stdlib modules and uncalled tasks automatically; pass `--full-stdlib` or set `FREAK_STD_LOAD_ALL=1` to restore full stdlib loading and emission. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556))
+- V4 now refuses a loan that is used after the block that declared the lent value has ended. Declare the value outside that block, or clone what you need out of it. ([#570](https://github.com/FREAK-lang-dev/Freak-lang/pull/570), [#324](https://github.com/FREAK-lang-dev/Freak-lang/issues/324))
+- V4 no longer reads packages from `hangar_modules/`; run `hangar install` or `hangar update`, or let `freak build --v4` fetch them. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- `[v; N]` over a shape whose program supplies its own `Cloneable` impl is now refused. V4 used to copy the first value into every slot without calling your `clone`. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4 now refuses two uses it used to accept: writing through a `lend mut` after it was moved to another binding, and rewriting a value in a loop while a loan taken in the previous pass is still read. Take a new loan, or clone what you need out of the old one. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4 now refuses a loop that would move the same shape, handle, `dyn` value or field again on its next pass. Clone or lend it, or store a new value before the pass ends. ([#607](https://github.com/FREAK-lang-dev/Freak-lang/pull/607))
+- V4 now refuses a statement that uses a value again after moving it, such as `hull(ship) + hull(ship)`. Clone the value for the first use, or let the task take it as `lend`. ([#556](https://github.com/FREAK-lang-dev/Freak-lang/pull/556), [#270](https://github.com/FREAK-lang-dev/Freak-lang/issues/270))
+- V4 used to apply the `?` in `a + f()?` to the whole sum. ([#608](https://github.com/FREAK-lang-dev/Freak-lang/pull/608))
+
 ## 0.16.1 "Afterburner"
 
 Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.16.1.md).
