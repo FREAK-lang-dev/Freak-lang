@@ -1800,7 +1800,7 @@ task v4_codegen_llvm_local_slot(local_id: int) -> word {
 task v4_codegen_llvm_c_library_names() -> word {
     pilot names = " AdjustWindowRect AssignProcessToJobObject BitBlt CloseHandle CommandLineToArgvW CompareStringOrdinal "
     names = names + "ConvertThreadToFiber CreateCompatibleDC CreateDIBSection CreateDirectoryW CreateFiberEx CreateFileW "
-    names = names + "CreateFontA CreateJobObjectW CreatePipe CreateProcessW CreateWindowExA DefWindowProcA DeleteDC DeleteFiber "
+    names = names + "CreateFontA CreateJobObjectW CreateMutexW CreatePipe CreateProcessW CreateWindowExA DefWindowProcA DeleteDC DeleteFiber "
     names = names + "DeleteFileW DeleteObject DeleteProcThreadAttributeList DestroyWindow DispatchMessageA DuplicateHandle "
     names = names + "FindClose FindFirstFileA FindFirstFileW FindNextFileA FindNextFileW FlushFileBuffers FormatMessageA "
     names = names + "FreeEnvironmentStringsW FreeLibrary GdiFlush GetClientRect GetCommandLineW GetConsoleMode GetConsoleWindow "
@@ -1812,7 +1812,7 @@ task v4_codegen_llvm_c_library_names() -> word {
     names = names + "GetVolumeInformationByHandleW HeapAlloc HeapFree InitOnceExecuteOnce InitializeProcThreadAttributeList "
     names = names + "IntersectClipRect IntersectRect IsRectEmpty IsThreadAFiber IsWindowVisible LoadCursorA LoadLibraryA "
     names = names + "LoadLibraryExW LoadLibraryW LocalFree MoveFileExW MultiByteToWideChar OpenFileById OpenProcess PeekMessageA "
-    names = names + "PeekNamedPipe QueryPerformanceCounter QueryPerformanceFrequency ReOpenFile ReadFile RegisterClassA ReleaseDC "
+    names = names + "PeekNamedPipe QueryPerformanceCounter QueryPerformanceFrequency ReOpenFile ReadFile RegisterClassA ReleaseDC ReleaseMutex "
     names = names + "RemoveDirectoryW ResumeThread RtlSecureZeroMemory ScreenToClient SelectClipRgn SelectObject SetBkMode "
     names = names + "SetConsoleCP SetConsoleMode SetConsoleOutputCP SetEnvironmentVariableA SetEnvironmentVariableW "
     names = names + "SetFileInformationByHandle SetHandleInformation SetInformationJobObject SetLastError SetNamedPipeHandleState "
