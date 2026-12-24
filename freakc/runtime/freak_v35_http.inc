@@ -109,6 +109,10 @@ typedef struct freak_http_server {
     /* Worker supervision. */
 #ifdef _WIN32
     HANDLE job,parent_process;
+    /* Workers share one listener. Winsock's accept() on it can block even
+       in non-blocking mode when another process takes the pending
+       connection first, so workers accept one at a time under this mutex. */
+    HANDLE accept_lock;
     HANDLE children[FREAK_HTTP_MAX_WORKERS];
 #else
     pid_t children[FREAK_HTTP_MAX_WORKERS];
@@ -576,14 +580,15 @@ static int64_t freak_http_new_server(void) {
 static bool freak_http_adopt_listener(freak_http_server *server,const char *address,int64_t port) {
     char inherited[512]; DWORD length=GetEnvironmentVariableA("FREAK_HTTP_WORKER_LISTENER",inherited,sizeof(inherited));
     if(!length || length>=sizeof(inherited)) return false;
-    unsigned long long handle=0; int requested=0,actual=0,index=0,family=0; unsigned long parent=0; char bound[128]={0};
-    if(sscanf(inherited,"%llu|%d|%d|%d|%d|%lu|%127s",&handle,&requested,&actual,&family,&index,&parent,bound)!=7) return false;
+    unsigned long long handle=0,lock=0; int requested=0,actual=0,index=0,family=0; unsigned long parent=0; char bound[128]={0};
+    if(sscanf(inherited,"%llu|%llu|%d|%d|%d|%d|%lu|%127s",&handle,&lock,&requested,&actual,&family,&index,&parent,bound)!=8) return false;
     if(requested!=port || strcmp(bound,address)!=0) return false;
     SetEnvironmentVariableA("FREAK_HTTP_WORKER_LISTENER",NULL);
     server->listener=(SOCKET)handle; freak_http_socket_live++;
     if(!freak_http_nonblocking(server->listener)) return false;
     server->port=actual; server->family=family; server->worker_index=index; server->workers=1; server->workers_set=true;
     server->parent_process=OpenProcess(SYNCHRONIZE,FALSE,(DWORD)parent);
+    server->accept_lock=(HANDLE)(uintptr_t)lock; SetHandleInformation(server->accept_lock,HANDLE_FLAG_INHERIT,0);
     return true;
 }
 #endif
@@ -692,6 +697,7 @@ static void freak_http_stop_children(freak_http_server *server) {
     for(int i=1;i<FREAK_HTTP_MAX_WORKERS;i++) if(server->children[i]) { TerminateProcess(server->children[i],0); WaitForSingleObject(server->children[i],2000); CloseHandle(server->children[i]); server->children[i]=NULL; }
     if(server->job) { CloseHandle(server->job); server->job=NULL; }
     if(server->parent_process) { CloseHandle(server->parent_process); server->parent_process=NULL; }
+    if(server->accept_lock) { CloseHandle(server->accept_lock); server->accept_lock=NULL; }
 #else
     bool any=false;
     for(int i=1;i<FREAK_HTTP_MAX_WORKERS;i++) if(server->children[i]>0) { kill(server->children[i],SIGTERM); any=true; }
@@ -720,11 +726,12 @@ static bool freak_http_spawn_worker(freak_http_server *server,int index) {
         limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         if(!SetInformationJobObject(server->job,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) { CloseHandle(server->job); server->job=NULL; return false; }
     }
-    char value[512]; snprintf(value,sizeof(value),"%llu|%d|%d|%d|%d|%lu|%s",(unsigned long long)server->listener,server->requested_port,server->port,server->family,index,(unsigned long)GetCurrentProcessId(),server->address);
-    HANDLE handles[4]; int count=0; handles[count++]=(HANDLE)server->listener;
+    if(!server->accept_lock) { server->accept_lock=CreateMutexW(NULL,FALSE,NULL); if(!server->accept_lock) return false; }
+    char value[512]; snprintf(value,sizeof(value),"%llu|%llu|%d|%d|%d|%d|%lu|%s",(unsigned long long)server->listener,(unsigned long long)(uintptr_t)server->accept_lock,server->requested_port,server->port,server->family,index,(unsigned long)GetCurrentProcessId(),server->address);
+    HANDLE handles[5]; int count=0; handles[count++]=(HANDLE)server->listener; handles[count++]=server->accept_lock;
     HANDLE standard[3]={GetStdHandle(STD_INPUT_HANDLE),GetStdHandle(STD_OUTPUT_HANDLE),GetStdHandle(STD_ERROR_HANDLE)};
     for(int i=0;i<3;i++) { if(standard[i] && standard[i]!=INVALID_HANDLE_VALUE && SetHandleInformation(standard[i],HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)) { bool seen=false; for(int j=0;j<count;j++) if(handles[j]==standard[i]) seen=true; if(!seen) handles[count++]=standard[i]; } else standard[i]=NULL; }
-    if(!SetHandleInformation((HANDLE)server->listener,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)) return false;
+    if(!SetHandleInformation((HANDLE)server->listener,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT) || !SetHandleInformation(server->accept_lock,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)) return false;
     SIZE_T size=0; InitializeProcThreadAttributeList(NULL,1,0,&size);
     LPPROC_THREAD_ATTRIBUTE_LIST attributes=(LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(),0,size);
     bool ok=attributes && InitializeProcThreadAttributeList(attributes,1,0,&size) && UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,count*sizeof(HANDLE),NULL,NULL);
@@ -736,7 +743,7 @@ static bool freak_http_spawn_worker(freak_http_server *server,int index) {
     SetEnvironmentVariableA("FREAK_HTTP_WORKER_LISTENER",value);
     if(ok) ok=length>0 && length<32768 && command && CreateProcessW(module,command,NULL,NULL,TRUE,EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED,NULL,NULL,&startup.StartupInfo,&process);
     SetEnvironmentVariableA("FREAK_HTTP_WORKER_LISTENER",NULL);
-    SetHandleInformation((HANDLE)server->listener,HANDLE_FLAG_INHERIT,0);
+    SetHandleInformation((HANDLE)server->listener,HANDLE_FLAG_INHERIT,0); SetHandleInformation(server->accept_lock,HANDLE_FLAG_INHERIT,0);
     free(command); if(attributes) { DeleteProcThreadAttributeList(attributes); HeapFree(GetProcessHeap(),0,attributes); }
     if(!ok) return false;
     /* A worker outside the job could outlive the parent holding the port:
@@ -864,7 +871,10 @@ void freak_http_server_close(int64_t ticket) {
     freak_http_server *server=freak_http_require_server(ticket); atomic_store_explicit(&server->stopping,true,memory_order_release);
     if(!server->worker_index) freak_http_stop_children(server);
 #ifdef _WIN32
-    else if(server->parent_process) { CloseHandle(server->parent_process); server->parent_process=NULL; }
+    else {
+        if(server->parent_process) { CloseHandle(server->parent_process); server->parent_process=NULL; }
+        if(server->accept_lock) { CloseHandle(server->accept_lock); server->accept_lock=NULL; }
+    }
 #endif
     for(freak_http_conn *conn=server->held;conn;conn=conn->held_next) if(!conn->dead && conn->held) { conn->held=false; if(conn->writable) (void)freak_http_flush(conn); }
     while(server->conn_count) freak_http_conn_destroy(server->conns[server->conn_count-1]);
@@ -1401,6 +1411,18 @@ static void freak_http_accept(freak_http_server *server) {
         struct sockaddr_storage peer; socklen_t peer_size=sizeof(peer); memset(&peer,0,sizeof(peer));
 #if defined(__linux__)
         freak_native_socket socket_value=accept4(server->listener,(struct sockaddr *)&peer,&peer_size,SOCK_NONBLOCK|SOCK_CLOEXEC);
+#elif defined(_WIN32)
+        freak_native_socket socket_value;
+        if(server->accept_lock) {
+            /* Under the lock no other worker can take the connection between
+               this readiness check and accept(), so accept() cannot block. */
+            DWORD owned=WaitForSingleObject(server->accept_lock,0);
+            if(owned!=WAIT_OBJECT_0 && owned!=WAIT_ABANDONED) return; /* another worker is accepting */
+            WSAPOLLFD pending; pending.fd=server->listener; pending.events=POLLRDNORM; pending.revents=0;
+            if(WSAPoll(&pending,1,0)<=0 || !(pending.revents&POLLRDNORM)) { ReleaseMutex(server->accept_lock); return; }
+            socket_value=accept(server->listener,(struct sockaddr *)&peer,&peer_size);
+            int error=WSAGetLastError(); ReleaseMutex(server->accept_lock); WSASetLastError(error);
+        } else socket_value=accept(server->listener,(struct sockaddr *)&peer,&peer_size);
 #else
         freak_native_socket socket_value=accept(server->listener,(struct sockaddr *)&peer,&peer_size);
 #endif
