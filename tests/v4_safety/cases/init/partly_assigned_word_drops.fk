@@ -1,0 +1,16 @@
+-- Only one path stores a word and nothing reads it: the drop runs on that
+-- path alone.
+-- expect: run
+-- stdout: end
+
+task fill(store: bool) -> void {
+    pilot w: word
+    if store { w = "left" + "over" }
+}
+
+task main() -> int {
+    fill(true)
+    fill(false)
+    say "end"
+    give back 0
+}

@@ -8913,6 +8913,7 @@ task v4_borrowck_check_mir(file_id: int, mir_id: int) -> int {
             v4_borrowck_check_explicit_loan_moves(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_scope_loans(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_partial_moves(borrow_id, result_id, mir_id, body_idx)
+            v4_borrowck_check_unset_locals(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_word_binding_uses(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_view_end()
             v4_borrowck_name_index_end()
@@ -9895,6 +9896,14 @@ task v4_borrowck_mention_misses_text(mir_id: int, body_id: int, block: int, need
     give back not entry.contains(needle)
 }
 
+-- The statement whose use made the last check_reads walk give back -2.
+pilot v4_borrowck_walk_invalid_stmt = 0 - 1
+-- On while a walk asks only whether a value was ever stored: a use by value
+-- then leaves the local as it was, for copies and moves alike.
+pilot v4_borrowck_walk_uses_keep: bool = false
+-- ",id,id," of the locals this body's unset check already refused.
+pilot v4_borrowck_unset_refused = ","
+
 task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int, wanted_initialized: bool, check_reads: bool) -> int {
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
     -- The mention window's tables serve walks of its own body; any other walk,
@@ -9957,7 +9966,10 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
                 if use_state >= 0 and (kind == v4_mir_stmt_local or kind == v4_mir_stmt_assign) and place >= 0 and v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_local {
                     use_state = v4_borrowck_word_place_use_state(mir_id, body_id, place, local_id, use_state == 1, true, 0)
                 }
-                if use_state == 0 - 1 { invalid_use = true }
+                if use_state == 0 - 1 {
+                    invalid_use = true
+                    v4_borrowck_walk_invalid_stmt = stmt_id
+                }
                 if use_state == 0 - 2 { queue_failed = true }
                 if use_state >= 0 { initialized = use_state == 1 }
             } else {
@@ -10034,7 +10046,7 @@ task v4_borrowck_word_place_use_state(mir_id: int, body_id: int, place: int, loc
     if kind == v4_mir_place_local {
         if v4_mir_place_base(mir_id, body_id, place) == local_id {
             if not initialized { give back 0 - 1 }
-            if not borrowed {
+            if not borrowed and not v4_borrowck_walk_uses_keep {
                 if v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value { give back 0 - 1 }
                 give back 0
             }
@@ -10069,7 +10081,7 @@ task v4_borrowck_word_rvalue_use_state(mir_id: int, body_id: int, value: int, lo
     if binding >= 0 {
         if binding == local_id {
             if not initialized { give back 0 - 1 }
-            if not borrowed {
+            if not borrowed and not v4_borrowck_walk_uses_keep {
                 if v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value { give back 0 - 1 }
                 give back 0
             }
@@ -10094,6 +10106,11 @@ task v4_borrowck_word_rvalue_use_state(mir_id: int, body_id: int, value: int, lo
         repeat until arg >= count or state < 0 {
             pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, value, arg)
             if v4_mir_rvalue_is_aggregate_kind(kind) { child = v4_mir_rvalue_aggregate_child(mir_id, body_id, value, arg) }
+            -- A capture names its local instead of pointing at a use of it. The
+            -- capture checks own moves; an unset local can't be captured.
+            if v4_borrowck_walk_uses_keep and state == 0 and kind == v4_mir_rvalue_closure {
+                if v4_mir_closure_capture_local(mir_id, body_id, value, arg) == local_id { give back 0 - 1 }
+            }
             if child != callee { state = v4_borrowck_word_rvalue_use_state(mir_id, body_id, child, local_id, state == 1, false, depth + 1) }
             arg += 1
         }
@@ -10155,7 +10172,8 @@ task v4_borrowck_check_word_binding_uses(borrow_id: int, result_id: int, mir_id:
         -- A List<T> owns its buffer like a word owns its bytes, so the same
         -- ordered walk refuses a second transfer (consume(xs, xs)).
         pilot list_local: bool = v4_mir_type_is_heap_collection(mir_id, v4_mir_local_ty(mir_id, body_id, local_id))
-        if list_local or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id)) {
+        pilot owned: bool = list_local or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id))
+        if owned and not v4_borrowck_unset_refused.contains("," + word_from_int(local_id) + ",") {
             v4_borrowck_word_plan_resource_failed = false
             pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, false, true)
             if state < 0 {
@@ -10170,6 +10188,44 @@ task v4_borrowck_check_word_binding_uses(borrow_id: int, result_id: int, mir_id:
         local_id += 1
     }
     v4_borrowck_mention_end()
+}
+
+-- `pilot name: T` lowers to a local that no Local statement declares. Every
+-- path must store a value into it before it reads, lends or moves one, or
+-- writes only a part of it.
+task v4_borrowck_check_unset_locals(borrow_id: int, result_id: int, mir_id: int, body_id: int) -> void {
+    v4_borrowck_unset_refused = ","
+    pilot locals = v4_mir_body_local_count(mir_id, body_id)
+    pilot declared = ","
+    pilot stmt_id = 0
+    repeat until stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) {
+        if v4_mir_stmt_kind(mir_id, body_id, stmt_id) == v4_mir_stmt_local {
+            pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
+            if place >= 0 and v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local {
+                declared = declared + word_from_int(v4_mir_place_base(mir_id, body_id, place)) + ","
+            }
+        }
+        stmt_id += 1
+    }
+    pilot local_id = 0
+    v4_borrowck_walk_uses_keep = true
+    repeat until local_id >= locals {
+        if not v4_borrowck_local_entry_initialized(mir_id, body_id, local_id) and not declared.contains("," + word_from_int(local_id) + ",") {
+            v4_borrowck_word_plan_resource_failed = false
+            pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, false, true)
+            pilot name = v4_mir_local_name(mir_id, body_id, local_id)
+            if state < 0 { v4_borrowck_unset_refused = v4_borrowck_unset_refused + word_from_int(local_id) + "," }
+            if state == 0 - 2 {
+                v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, v4_borrowck_use_diag_span(mir_id, body_id, v4_borrowck_walk_invalid_stmt), "Meiya refuses to read " + name + " before it has a value", name + " is declared without a value, and a path reaches this read without storing one. Give it a value where it is declared, or on every path before this"))
+                v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
+            } else if state < 0 {
+                v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, v4_mir_local_span(mir_id, body_id, local_id), "Meiya cannot prove that " + name + " has a value within available resources", name))
+                v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
+            }
+        }
+        local_id += 1
+    }
+    v4_borrowck_walk_uses_keep = false
 }
 
 -- Exact admitted scalar Sum carriers cannot store a FREAK lend. This fact is

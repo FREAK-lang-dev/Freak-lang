@@ -1,0 +1,9 @@
+-- Capturing a name reads it.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task main() -> int {
+    pilot a: int
+    pilot add = |x: int| => x + a
+    give back add(1)
+}

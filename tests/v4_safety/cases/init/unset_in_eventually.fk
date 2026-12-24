@@ -1,0 +1,9 @@
+-- A deferred block reads when its scope ends.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task main() -> int {
+    pilot a: int
+    eventually { say a }
+    give back 0
+}
