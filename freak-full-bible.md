@@ -1709,7 +1709,7 @@ strict semantic enforcement is mostly V4.
 | §5.4 Anime operators (`PLUS ULTRA`, `NAKAMA`, `FINAL FORM`, `TSUNDERE`) | ⚠️ Partial — V4 compiles all four with the §5.4 formulas on `int` and `num` operands of one type (`TSUNDERE` also on `bool`), binary ones at `+` precedence left to right, postfix ones tighter than prefix operators (`src/compiler/v4/examples/anime_operators_native.fk`). Operands read twice (both of `NAKAMA`, the right one of `PLUS ULTRA`, `FINAL FORM`'s) may not call anything, and such operators nest at most 8 deep. `FINAL FORM` prints its build announcement once per module; the 5-second pause is not taken. V3.5's prefix spellings (`PLUS ULTRA x`) do not carry over. |
 | §5.5 `deus_ex_machina` block | ⚠️ Partial — 20-word minimum is enforced (compile error if shorter). The "all safety checks suspended within the block" semantic, the `>3 = warning` / `>10 = error` codebase-wide limit, and pragma-level optimization codegen are 🔜 V4. `freak audit-miracles` reports every block. |
 | §5.6 Training arc loop | ⚠️ Partial — V4 enforces condition-first, re-evaluated session caps with a shared increment for `continue`, plus the `with growth` mutation check for local and projected subjects. The closed scalar/owned-Word native matrix passes O0/O2/O3 and ownership/sanitizer controls; production parity and static unreachable-condition warnings still expand. |
-| §5.7 Isekai and Eventually | ⚠️ Partial — both parse; V3.5 does not accept `isekai`. V4 lowers `isekai { } bringing back { vars }` as a fresh scope that sees no enclosing local, moving each brought-back name into the enclosing scope (`src/compiler/v4/examples/isekai_native.fk`). Since 0.16.1 V3.5 runs `eventually { }` at scope exit, newest first, on block fall-through, `give back` (after the return value is computed), `break` and `continue`, on both backends (`tests/v3_eventually.py`); `give back`/`break`/`continue` that would leave the body are rejected. V4 lowers the same order natively, plus `eventually if cond { } else { }` (the whole `if` runs at scope exit); `?` while a body is pending is refused by name there. Running on panic or `process::exit` is 🔜 V4. |
+| §5.7 Isekai and Eventually | ⚠️ Partial — both parse; V3.5 does not accept `isekai`. V4 lowers `isekai { } bringing back { vars }` as a fresh scope that sees no enclosing local, moving each brought-back name into the enclosing scope (`src/compiler/v4/examples/isekai_native.fk`). Since 0.16.1 V3.5 runs `eventually { }` at scope exit, newest first, on block fall-through, `give back` (after the return value is computed), `break` and `continue`, on both backends (`tests/v3_eventually.py`); `give back`/`break`/`continue` that would leave the body are rejected. V4 lowers the same order natively, plus `eventually if cond { } else { }` (the whole `if` runs at scope exit); `?` while a body is pending is refused by name there. Running on panic is 🔜 V4: today a V4 panic prints its message and ends the process with exit 101, so no `eventually` body or destructor runs. |
 
 ### 5.1 Annotations
 
@@ -3918,6 +3918,11 @@ Rules:
 > ships with V4. Today the v1 Python parser aborts on the first error
 > and the V3 self-hosting parser has limited recovery. Sortie IDE
 > integration depends on this section landing.
+>
+> V4 today: a panic ends the whole process with exit 101 and does not unwind
+> (maintainer decision, 2026-10-22). No `eventually` body or destructor runs,
+> and `std::panic::catch` does not exist yet. The rules in §17.1 are the
+> destination.
 
 Sortie, the language server, and the self-hosting compiler must survive
 half-written code. A pilot who crashes because someone typed `task f(`
