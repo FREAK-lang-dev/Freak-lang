@@ -508,6 +508,9 @@ pilot clamp = |x: num, lo: num, hi: num| {
     give back x
 }
 
+-- No parameters
+pilot greet = || { say "Shirogane!" }
+
 -- Capture modes
 pilot threshold = 100
 

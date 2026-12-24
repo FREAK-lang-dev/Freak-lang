@@ -1,0 +1,7 @@
+-- expect: reject mir
+-- error: expects 0 arguments but got 1
+
+task main() -> int {
+    pilot f = || => 4
+    give back f(1)
+}
