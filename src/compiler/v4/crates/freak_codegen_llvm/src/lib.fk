@@ -12208,6 +12208,7 @@ task v4_codegen_llvm_numeric_reserved_symbol_error(symbol: word) -> word {
     if symbol == "@llvm.sadd.with.overflow.i64" or symbol == "@\"llvm.sadd.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@llvm.ssub.with.overflow.i64" or symbol == "@\"llvm.ssub.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@llvm.smul.with.overflow.i64" or symbol == "@\"llvm.smul.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
+    if symbol == "@llvm.umul.with.overflow.i64" or symbol == "@\"llvm.umul.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@freak_llvm_word_owned_size" or symbol.starts_with("@freak_v4_process_") or symbol.starts_with("@freak_v4_fs_") or symbol.starts_with("@freak_v4_tcp_") or symbol.starts_with("@freak_v4_json_document_") or symbol.starts_with("@freak_v4_http_server_") or symbol.starts_with("@freak_v4_ui_") or symbol.starts_with("@freak_v4_panic_") or symbol.starts_with("@freak_v4_byte_buffer_") { give back "native private runtime symbol conflict: " + symbol }
     -- Bounds-check message globals; LLVM accepts both spellings as one name.
     if symbol.starts_with("@freak.bounds.") or symbol.starts_with("@\"freak.bounds.") { give back "native private runtime symbol conflict: " + symbol }
@@ -13406,13 +13407,12 @@ task v4_codegen_llvm_site_numeric_lines() -> word {
     out = out + v4_codegen_llvm_site_numeric_wrapper("int", "div", "int", divides, "  %result = sdiv i64 %lhs, %rhs\n")
     out = out + v4_codegen_llvm_site_numeric_wrapper("int", "mod", "int", divides, "  %result = srem i64 %lhs, %rhs\n")
     out = out + v4_codegen_llvm_site_numeric_wrapper("int", "neg", "int", "  %bad = icmp eq i64 %lhs, -9223372036854775808\n", "  %result = sub i64 0, %lhs\n")
-    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "add", "uint", "  %result = add i64 %lhs, %rhs\n  %bad = icmp ult i64 %result, %lhs\n", " ")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "add", "uint", "  %sum = add i64 %lhs, %rhs\n  %bad = icmp ult i64 %sum, %lhs\n", "  %result = add i64 %lhs, %rhs\n")
     out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "sub", "uint", "  %bad = icmp ult i64 %lhs, %rhs\n", "  %result = sub i64 %lhs, %rhs\n")
-    -- In 128 bits, because the list runtime owns the declaration of the
-    -- unsigned overflow intrinsic. The machine code is the same.
-    pilot wide = "  %l = zext i64 %lhs to i128\n  %r = zext i64 %rhs to i128\n  %product = mul nuw i128 %l, %r\n"
-    wide = wide + "  %bad = icmp ugt i128 %product, 18446744073709551615\n"
-    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "mul", "uint", wide, "  %result = trunc i128 %product to i64\n")
+    -- The list runtime declares the unsigned intrinsic itself, and a module
+    -- may declare a symbol once.
+    if not v4_codegen_llvm_list_used { out = out + "declare " + "{" + " i64, i1 " + "}" + " @llvm.umul.with.overflow.i64(i64, i64)\n" }
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "mul", "uint", v4_codegen_llvm_site_overflow_check("@llvm.umul.with.overflow.i64"), value)
     out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "div", "uint", "  %bad = icmp eq i64 %rhs, 0\n", "  %result = udiv i64 %lhs, %rhs\n")
     out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "mod", "uint", "  %bad = icmp eq i64 %rhs, 0\n", "  %result = urem i64 %lhs, %rhs\n")
     out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "neg", "uint", "  %bad = icmp ne i64 %lhs, 0\n", "")
