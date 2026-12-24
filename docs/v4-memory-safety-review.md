@@ -353,7 +353,8 @@ reads of uninitialized or dead memory) when all of these hold:
 1. #324 and #270 fixed in Meiya, with safety cases. Done.
 2. #245 fixed in the checker (definite initialization), not only fenced at
    codegen; same for #248 and #326.
-3. A decision on extern call gating (3.4), and the bible made consistent.
+3. Extern calls gated behind `trust me` (3.4; decided by TeRiRi, 2026-12-24),
+   and the bible made consistent.
 4. V4 is the compiler `freak build` runs by default (the Replaces V3 line), or
    the claim is scoped to V4 in words.
 5. The safety corpus has no known case in the `borrowck_*`, `init` and
@@ -361,4 +362,4 @@ reads of uninitialized or dead memory) when all of these hold:
 6. Optional but cheap: a CI job that runs the safety corpus's `run` cases with
    `-fsanitize=address,undefined` or valgrind.
 
-Sign-off: TeRiRi.
+Sign-off: TeRiRi. Decided 2026-12-24: the fixes come first, then the claim.
