@@ -933,7 +933,7 @@ FFI completion (phase C):
 ## Tier 6: architecture the manifesto promises
 
 - [ ] **XL** Annotation expansion for the compiler's own annotations, with hygiene and gensyms (`freak_expand` is identity-only). No user-defined syntax-rewriting macros: bible 5.1.1 wins over the manifesto
-- [ ] **M** Annotations follow bible 5.1.1: built-ins reserved and recognized in one place, namespaced `@tool::name` kept as metadata, unknown unnamespaced ones warned about
+- [ ] **M** Annotations follow bible 5.1.1: built-ins reserved and recognized in one place, namespaced `@tool::name` kept as metadata, unknown unnamespaced ones a warning in dev builds and an error in release builds
 - [ ] **L** Type-aware lint plugins
 - [ ] **XL** Replace encoded-word and parallel-array internals with real shapes and arenas (possible only after tier 2; overlaps A2)
 - [ ] **L** Word arena reclamation in the bootstrap runtime
