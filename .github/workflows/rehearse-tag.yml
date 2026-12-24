@@ -1,0 +1,30 @@
+name: Rehearse the 0.16.2 tag run (read-only)
+on:
+  push:
+    branches: [teriri/project-thread-eebz2a]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    env:
+      COMMIT: 1a379cf4a073958b6d06cca79ad4a8b2b4710f23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          ref: ${{ env.COMMIT }}
+      - id: prebuilt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cd repo && python3 -B -u tools/release_prebuild.py find --commit "$COMMIT"
+      - run: test "${{ steps.prebuilt.outputs.run_id }}" = 51561037768
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts/
+          run-id: ${{ steps.prebuilt.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - run: bash repo/packaging/collect_release_assets.sh artifacts
+      - run: bash repo/packaging/stamp_package_manifests.sh 0.16.2 repo artifacts
+      - run: python3 repo/tools/release_prebuild.py assets --version 0.16.2 --artifacts artifacts
