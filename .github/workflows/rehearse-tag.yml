@@ -1,4 +1,4 @@
-name: Rehearse the 0.16.2 tag run (read-only)
+name: Rehearse 0.16.2 on real machines (read-only)
 on:
   push:
     branches: [teriri/project-thread-eebz2a]
@@ -6,25 +6,62 @@ permissions:
   contents: read
   actions: read
 jobs:
-  rehearse:
-    runs-on: ubuntu-latest
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, target: windows-x64, ext: .zip}
+          - {os: macos-latest, target: macos-arm64, ext: .tar.gz}
+          - {os: ubuntu-24.04-arm, target: linux-arm64, ext: .tar.gz}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     env:
-      COMMIT: 1a379cf4a073958b6d06cca79ad4a8b2b4710f23
+      FREAK_MOTION: "off"
+      FREAK_SKIP_PATH_UPDATE: "1"
+      FREAK_RELEASE_TAG: v0.16.2
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: repo
-          ref: ${{ env.COMMIT }}
-      - id: prebuilt
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: cd repo && python3 -B -u tools/release_prebuild.py find --commit "$COMMIT"
-      - run: test "${{ steps.prebuilt.outputs.run_id }}" = 51561037768
+        with: {ref: 1a379cf4a073958b6d06cca79ad4a8b2b4710f23}
       - uses: actions/download-artifact@v8
         with:
-          path: artifacts/
-          run-id: ${{ steps.prebuilt.outputs.run_id }}
+          name: freak-${{ matrix.target }}
+          path: files
+          run-id: 51561037768
           github-token: ${{ github.token }}
-      - run: bash repo/packaging/collect_release_assets.sh artifacts
-      - run: bash repo/packaging/stamp_package_manifests.sh 0.16.2 repo artifacts
-      - run: python3 repo/tools/release_prebuild.py assets --version 0.16.2 --artifacts artifacts
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:FREAK_INSTALL_ARCHIVE = (Resolve-Path "files/freak-windows-x64.zip").Path
+          ./install.ps1
+          "$HOME\.freak\bin" >> $env:GITHUB_PATH
+      - name: Install
+        if: runner.os != 'Windows'
+        run: |
+          FREAK_INSTALL_ARCHIVE="$PWD/files/freak-${{ matrix.target }}.tar.gz" bash install.sh
+          echo "$HOME/.freak/bin" >> "$GITHUB_PATH"
+      - name: Programs, V4 and package tests
+        shell: bash
+        run: |
+          freak --version; freak v4 --version | head -2; freak doctor | tail -5
+          mkdir "$RUNNER_TEMP/w"; cd "$RUNNER_TEMP/w"
+          printf 'task main() { say "midnight" }\n' > h.fk
+          fail=0
+          freak run h.fk | tail -5 | grep midnight || fail=1
+          freak run --v4 h.fk | tail -5 | grep midnight || fail=1
+          for p in akuma cockpit cockpit-uplink kagami michi kura kamishibai emaki sumi kumo gentou hyakki terminal-gacha tsundere-args; do
+            mkdir "$p"; ( cd "$p" && hangar init app && cd app && hangar add "$p" ) > "$p/add.log" 2>&1 || { echo "FAIL add $p"; tail -5 "$p/add.log"; fail=1; continue; }
+            for s in "$p"/app/.freak/store/*/; do grep -qE "name *= *\"$p\"" "$s/hangar.toml" && cp -r "$s" "$p/src" && chmod -R u+w "$p/src"; done
+            cd "$p/src"
+            for f in tests/*.fk examples/*.fk; do
+              [ -f "$f" ] || continue
+              b="$RUNNER_TEMP/w/$p-$(basename "$f" .fk).exe"
+              if ! freak build "$f" --output="$b" > b.log 2>&1; then echo "FAIL build $p/$f"; grep -iE "error|undefined" b.log | head -3; fail=1; continue; fi
+              case $f in tests/*)
+                if perl -e 'alarm 90; exec @ARGV' "$b" > r.log 2>&1 < /dev/null; then echo "ok $p/$f"; else echo "FAIL run $p/$f"; tail -4 r.log; fail=1; fi;;
+              *) echo "built $p/$f";; esac
+            done
+            cd ../..
+          done
+          exit $fail
