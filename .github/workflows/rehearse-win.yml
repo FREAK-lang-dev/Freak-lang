@@ -31,26 +31,28 @@ jobs:
           Invoke-WebRequest $url -OutFile "$w\m.zip"; Expand-Archive "$w\m.zip" "$w\m"
           $mingw = "$w\m\llvm-mingw-20260616-ucrt-x86_64\bin"
           $base = $env:Path
-          mkdir "$w\w" | Out-Null; cd "$w\w"
-          Set-Content h.fk 'task main() { say "midnight" }'
-          $env:FREAK_HOME = "$w\deps"; $env:FREAK_RELEASE_TAG = "v0.16.2"; $env:FREAK_INSTALL_DEPS = "1"
-          # Hide the runner's own Clang, as on a PC without one.
+          mkdir "$HOME\w","$w\w" | Out-Null
+          function Try-All($tool, $path, $fc) {
+            foreach ($v in "old","new") { foreach ($where in "$HOME\w","$w\w") {
+              Set-Location $where; Set-Content h.fk 'task main() { say "midnight" }'
+              if ($fc) { $env:FREAK_CLANG = $fc } else { Remove-Item Env:FREAK_CLANG -ErrorAction SilentlyContinue }
+              $env:FREAK_HOME = "$w\$v"; $env:Path = "$w\$v\bin;" + $path
+              foreach ($a in @(@("run","h.fk"), @("run","--v4","h.fk"))) {
+                Remove-Item h.exe -ErrorAction SilentlyContinue
+                $o = & freak @a 2>&1 | Out-String; $c = $LASTEXITCODE
+                "RESULT $tool $v $($where.Substring(0,2)) [$a] exit=$c midnight=$($o -match 'midnight')"
+                if ($c -ne 0) { ($o -split "`n" | Select-String -NoEmphasis "error|failed|cannot|clang" | Select-Object -First 2) }
+              }
+            } }
+          }
           $noclang = ($base -split ";" | Where-Object { $_ -and -not (Test-Path (Join-Path $_ "clang.exe")) }) -join ";"
           $nogcc = ($noclang -split ";" | Where-Object { $_ -notmatch "mingw64|Strawberry" }) -join ";"
+          Try-All "msvc-clang" $base $null
+          Try-All "msvc-clang-nogcc" "C:\Program Files\LLVM\bin;$nogcc" $null
           Rename-Item "C:\Program Files\LLVM" "LLVM-hidden"
-          $env:Path = $nogcc
-          Push-Location $env:GITHUB_WORKSPACE; ./install.ps1 | Out-String | Write-Output; Pop-Location
-          "WINGET " + ((Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages","$env:ProgramFiles\WinGet\Packages" -ErrorAction SilentlyContinue).FullName -join " | ")
-          foreach ($tool in "winget","winget-nogcc","freakclang","mingw","mingw-nogcc") { foreach ($v in "old","new") {
-            Remove-Item Env:FREAK_CLANG -ErrorAction SilentlyContinue
-            if ($tool -eq "freakclang") { $env:FREAK_CLANG = "$mingw\clang.exe" }
-            $env:FREAK_HOME = "$w\$v"
-            $env:Path = "$w\$v\bin;" + $(if ($tool -like "mingw*") { "$mingw;" } else { "" }) + $(if ($tool -like "*nogcc") { $nogcc } else { $noclang })
-            foreach ($a in @(@("run","h.fk"), @("run","--v4","h.fk"))) {
-              Remove-Item h.exe -ErrorAction SilentlyContinue
-              $o = & freak @a 2>&1 | Out-String; $c = $LASTEXITCODE
-              "RESULT $tool $v [$a] exit=$c midnight=$($o -match 'midnight')"
-              if ($c -ne 0) { ($o -split "`n" | Select-String -NoEmphasis "error|failed|cannot|clang" | Select-Object -First 3) }
-            }
-          } }
+          Try-All "mingw-on-path" "$mingw;$nogcc" $null
+          Try-All "freak_clang" $nogcc "$mingw\clang.exe"
+          Set-Location $env:GITHUB_WORKSPACE; $env:Path = $nogcc; Remove-Item Env:FREAK_CLANG -ErrorAction SilentlyContinue
+          $env:FREAK_HOME = "$w\deps"; $env:FREAK_INSTALL_DEPS = "1"; ./install.ps1 | Select-Object -Last 1
+          Try-All "winget" $nogcc $null
           exit 0
