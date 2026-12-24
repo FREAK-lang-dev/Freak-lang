@@ -2,6 +2,15 @@
 
 ## Alternative IV Compiler Blueprint
 
+> **Status (2026-12-24).** This is the original V4 design, not a description of
+> what ships. For the compiler as it is, read
+> [the V4 docs](src/compiler/v4/docs/ARCHITECTURE.md); for what is still open,
+> the [release checklist](src/compiler/v4/docs/release/RELEASE_CHECKLIST.md)
+> (tier 6 tracks the promises below). Where this document and
+> [the bible](freak-full-bible.md) disagree on the language, the bible wins.
+> Two places are settled that way and marked below: user macros (bible §5.1.1)
+> and `xm3` (bible §3.1).
+
 FREAK v3 proved the impossible part: the language can bootstrap itself, emit LLVM/C, and stand on its own feet. That victory also exposed the next wall. A self-hosted compiler that remains monolithic, single-pass, and syntax-coupled will eventually become a maze where every feature asks for a rewrite, every diagnostic needs a new side channel, and every tool has to fake the compiler's understanding from the outside.
 
 Project 00-Unit is the answer.
@@ -258,6 +267,8 @@ No syntax error may prevent:
 ```
 
 ## Stage 3: Attribute Macro Expansion
+
+> Amended: users cannot define syntax-rewriting macros (bible §5.1.1). Expansion serves the compiler's own annotations only.
 
 Before HIR, the AST passes through the macro expansion layer. Built-in and third-party attribute macros transform AST into AST. They may attach metadata, generate declarations, rewrite attributes, or emit diagnostics, but they may not reach into MIR or codegen.
 
@@ -665,7 +676,7 @@ region solver described below and does not establish production backend support.
 | Layer | Owned fact | Implemented guarantee |
 |---|---|---|
 | `freak_ty` | Declared lifetime graph, eligible parameter ids, and fixed-storage classification | An explicit bound such as `'long: 'short` is a directed edge. Declared binders are reflexive, direct edges close transitively, and cycles make their members mutually reachable. An iterative, cycle-safe worklist handles converging graphs and long chains without recursive stack growth. Named returns select every mode-compatible parameter whose lifetime reaches the return lifetime; elided returns select every mode-compatible borrowed parameter. Shared returns admit `lend` and `lend mut`; mutable returns admit only `lend mut`. TY classifies tuples, fixed arrays, shapes, and route payloads as the task-local fixed-layout vocabulary. Generic-call, owner-generic, and `Shared<T>::new` substitutions recursively expand nominal shapes/routes such as `Direct<'a>` before rejecting hidden lends. Classification exhaustion is a distinct fail-closed state with a targeted depth-budget diagnostic; conservative ownership queries treat it as possibly lend-bearing. Ordinary-task aggregate parameters and returns, aliases, doctrines, and callbacks remain closed to lend-bearing storage. |
-| `freak_mir_build`, `freak_mir`, and Meiya compatibility queries | Construction, storage, and interpretation of candidate call mappings and declaration-keyed aggregate children | The builder erases callee binder spelling from the caller-local result, reorders call arguments, and normalizes aggregate children into declaration order. MIR stores those facts; Meiya interprets eligible signature parameters through the stored call arguments. `-1` means opaque/unproven, `0` is a proven-empty set, and a positive count is a fully mapped candidate set. This is candidate metadata, not caller ownership. Tuple slots and fixed-array indices are stable structural keys. Shape and route projections recover the declared field independent of constructor source order. That representation requires `freak-mir-snapshot-v5`; v4 is rejected rather than reinterpreted. The builder rejects direct nominal impl calls and overloaded operator dispatch on lend-bearing aggregate owners at the call boundary. Dynamic/container constructors still reject lend children while child type and span identity exist. |
+| `freak_mir_build`, `freak_mir`, and Meiya compatibility queries | Construction, storage, and interpretation of candidate call mappings and declaration-keyed aggregate children | The builder erases callee binder spelling from the caller-local result, reorders call arguments, and normalizes aggregate children into declaration order. MIR stores those facts; Meiya interprets eligible signature parameters through the stored call arguments. `-1` means opaque/unproven, `0` is a proven-empty set, and a positive count is a fully mapped candidate set. This is candidate metadata, not caller ownership. Tuple slots and fixed-array indices are stable structural keys. Shape and route projections recover the declared field independent of constructor source order. That representation requires `freak-mir-snapshot-v5` (v10 today); v4 is rejected rather than reinterpreted. The builder rejects direct nominal impl calls and overloaded operator dispatch on lend-bearing aggregate owners at the call boundary. Dynamic/container constructors still reject lend children while child type and span identity exist. |
 | `freak_borrowck` / Meiya | Concrete owner-path and projected-child provenance | Meiya resolves MIR candidates through projections, scalar and fixed-layout aggregate holders, projected reborrows, nested statically resolved ordinary calls, acyclic CFG joins, and loop headers/backedges. Aggregate provenance memos include the requested projection: field or slot uses resolve only that declaration-keyed child, while whole-value or dynamic-index uses conservatively union possible children. A dynamic-index assignment overlaps every fixed slot and therefore cannot retire or launder one child loan. Projection assignment is a holder definition: rebinding retires only the selected child's old loan, protects its new owner, and preserves siblings; aggregate moves into projected destinations retain relative child paths. This supplies field-sensitive final-use liveness and preserves `LoanMut` exclusivity for the relevant child. Restore starts a fresh provenance scratch generation. It discovers memo dependencies iteratively, records reverse edges, and schedules only dependants of changed memos in deterministic waves to reach a monotonic least fixed point. Known sets deduplicate and union every concrete caller owner; unresolved empty memos and path-growing projections become opaque. Only Meiya emits queryable `ReturnLoan` / `ReturnLoanMut` paths. Bounded integer/canonical-path cache rings and explicit memo/dependency/work/source/path budgets rebuild or fail closed without changing provenance semantics. |
 | `freak_editor` plus query/snapshot crates | Lifetime semantic, hover, definition, restore, and invalidation facts | Outlives-bound references resolve to the declared binder even when that declaration appears later or the bound is repeated. Distinct definitions and spans survive snapshot restore after the live editor arenas have been poisoned. Fixed-layout local type and provenance facts use the existing MIR, borrowck, editor, and query sections; no aggregate-only snapshot or LSP method exists. Stale or fingerprint-mismatched restored entries are not promoted. Source changes update all 18 invalidation report fields: 15 concrete query families plus three aggregate totals (`all`/`query`, `core`, and `editor`); explicit requests prove every concrete family recomputes and the totals refresh. The fixed-aggregate query smoke proves `A -> B -> restore A` and re-resolves MIR, borrowck, and editor IDs from the restored arenas. |
 
@@ -752,7 +763,7 @@ aggregate root while retaining every relative child projection, so Yuuko's map
 and Meiya's patrol describe the same owner paths.
 
 These facts use the existing tooling protocols. Declaration-order aggregate
-children require `freak-mir-snapshot-v5`; v4 is rejected rather than silently
+children require `freak-mir-snapshot-v5` (v10 today); v4 is rejected rather than silently
 reinterpreted. Component restore, 00-Unit restore, and standalone
 `workspace/mirSnapshotRestore` each discard active provenance scratch and start
 a fresh generation. The fixed-aggregate query smoke checkpoints A, edits to B,
@@ -804,7 +815,7 @@ paths. `LoanMut` remains exclusive, and repeated mutable-lend array fill is
 rejected.
 
 These facts use existing tooling protocols. Declaration-order children still
-require `freak-mir-snapshot-v5`; v4 is rejected. The query smoke constructs a
+require `freak-mir-snapshot-v5` (v10 today); v4 is rejected. The query smoke constructs a
 shape, passes it through an ordinary lifetime-bearing task, changes the returned
 field use, checks all 18 invalidation fields against the 00-Unit diff, and then
 restores the original MIR, borrowck, diagnostics, and editor facts. No snapshot
@@ -1697,6 +1708,11 @@ Platform SDKs are linked as native libraries. Syscalls, C ABI calls, and intrins
 
 # 5. Attribute Macros and The Anime Layer Plugin System
 
+> Amended: bible §5.1.1 wins over this section. Anime annotations are compiler
+> intrinsics, and third-party plugins cannot rewrite syntax or derive code.
+> Custom annotations must be namespaced (`@tool::name`) and are metadata only.
+> Lints that only report diagnostics stay possible.
+
 FREAK's weirdness is not decoration. It is a design language. But the compiler core cannot become a museum where every narrative idea is carved into parser stone.
 
 The solution is the Anime Layer: a deterministic compiler plugin system for attribute macros and limited AST transforms.
@@ -2063,6 +2079,11 @@ route MemoryOrder {
 Invalid order combinations are type errors or const-eval diagnostics.
 
 ## XM3 Structured Concurrency
+
+> Amended: bible §3.1 wins. `xm3 { a || b }` is a race: the first branch to
+> succeed is kept and the others are aborted. The scope sketched here, which
+> waits for every task, is `formation { }` in the bible. The ownership and
+> cleanup rules below still apply to both.
 
 `xm3` is the high-level structured concurrency model. It exists for concurrent work that must finish before leaving scope.
 
