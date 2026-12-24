@@ -32,11 +32,16 @@ jobs:
           $mingw = "$w\m\llvm-mingw-20260616-ucrt-x86_64\bin"
           $base = $env:Path
           mkdir "$HOME\w","$w\w" | Out-Null
+          "OWNER before " + (Get-Acl "$HOME\w").Owner + " / " + (Get-Acl "$w\w").Owner + " me " + [Security.Principal.WindowsIdentity]::GetCurrent().Name
+          icacls "$HOME\w" /setowner "$env:USERNAME" | Out-Null
+          "OWNER after " + (Get-Acl "$HOME\w").Owner
+          (Get-Acl "$HOME\w").Access | ForEach-Object { "ACL $($_.IdentityReference) $($_.FileSystemRights)" }
           function Try-All($tool, $path, $fc) {
             foreach ($v in "old","new") { foreach ($where in "$HOME\w","$w\w") {
               Set-Location $where; Set-Content h.fk 'task main() { say "midnight" }'
               if ($fc) { $env:FREAK_CLANG = $fc } else { Remove-Item Env:FREAK_CLANG -ErrorAction SilentlyContinue }
               $env:FREAK_HOME = "$w\$v"; $env:Path = "$w\$v\bin;" + $path
+              "DEBUG clang=" + ((Get-Command clang -All -ErrorAction SilentlyContinue).Source -join ",") + " direct=" + ((cmd /c "clang --version" 2>&1 | Select-Object -First 1)) + " pathlen=" + $env:Path.Length
               foreach ($a in @(@("run","h.fk"), @("run","--v4","h.fk"))) {
                 Remove-Item h.exe -ErrorAction SilentlyContinue
                 $o = & freak @a 2>&1 | Out-String; $c = $LASTEXITCODE
