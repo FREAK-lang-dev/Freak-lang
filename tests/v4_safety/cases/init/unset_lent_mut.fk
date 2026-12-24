@@ -1,0 +1,11 @@
+-- An exclusive lend is no way to store the first value.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task fill(lend mut x: int) -> void { x = 4 }
+
+task main() -> int {
+    pilot a: int
+    fill(lend mut a)
+    give back a
+}

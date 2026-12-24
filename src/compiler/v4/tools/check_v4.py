@@ -4879,7 +4879,7 @@ EXECUTABLE_SMOKES = [
             "body-probe-loop-param-rebind-source1=fleet.ship",
             "body-probe-loop-param-rebind-source-count=2",
             "body-probe-owned-diagnostics=1",
-            "body-probe-unproven-diagnostics=1",
+            "body-probe-unset-diagnostics=1",
         ],
     },
     {

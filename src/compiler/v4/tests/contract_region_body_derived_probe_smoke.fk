@@ -187,4 +187,4 @@ v4_body_probe_emit_sources("body-probe-branch-join", v4_body_probe_borrow, v4_bo
 v4_body_probe_emit_sources("body-probe-conditional-field-rebind", v4_body_probe_borrow, v4_body_probe_resolve, "conditional_field_rebind")
 v4_body_probe_emit_sources("body-probe-loop-param-rebind", v4_body_probe_borrow, v4_body_probe_resolve, "loop_param_rebind")
 say "body-probe-owned-diagnostics=" + word_from_int(v4_body_probe_diag_count(v4_body_probe_borrow, "loan of an owned value"))
-say "body-probe-unproven-diagnostics=" + word_from_int(v4_body_probe_diag_count(v4_body_probe_borrow, "Meiya cannot establish the origin of this returned loan"))
+say "body-probe-unset-diagnostics=" + word_from_int(v4_body_probe_diag_count(v4_body_probe_borrow, "Meiya refuses to read v before it has a value"))
