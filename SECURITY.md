@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-Currently, the FREAK compiler, standard library, and Hangar package manager are under active, rapid development. Security updates are prioritized for the latest stable release and the current active `main` branch.
+Security fixes go into the [latest release](https://github.com/FREAK-lang-dev/Freak-lang/releases/latest) of the FREAK compiler, standard library, and Hangar package manager, and into the `main` branch. Older releases do not get fixes: update to the latest release instead.
 
 | Version | Supported |
 | ------- | --------- |
-| **v0.13.x (Latest)** | :white_check_mark: Yes |
+| **Latest release** | :white_check_mark: Yes |
 | **main branch** | :white_check_mark: Yes |
-| **< v0.13.0** | :x: No |
+| **Older releases** | :x: No |
 
 ---
 
