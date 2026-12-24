@@ -37,6 +37,7 @@ jobs:
           # Hide the runner's own Clang, as on a PC without one.
           $noclang = ($base -split ";" | Where-Object { $_ -and -not (Test-Path (Join-Path $_ "clang.exe")) }) -join ";"
           $nogcc = ($noclang -split ";" | Where-Object { $_ -notmatch "mingw64|Strawberry" }) -join ";"
+          Rename-Item "C:\Program Files\LLVM" "LLVM-hidden"
           $env:Path = $nogcc
           Push-Location $env:GITHUB_WORKSPACE; ./install.ps1 | Out-String | Write-Output; Pop-Location
           "WINGET " + ((Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages","$env:ProgramFiles\WinGet\Packages" -ErrorAction SilentlyContinue).FullName -join " | ")
