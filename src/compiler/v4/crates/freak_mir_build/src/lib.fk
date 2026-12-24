@@ -9822,6 +9822,33 @@ task v4_mir_lower_training_arc_stmt(mir_id: int, body_id: int, block_id: int, st
     give back after_block
 }
 
+task v4_mir_pilot_is_duplicate(mir_id: int, body_id: int, pattern: word, stmt_span: word) -> bool {
+    pilot prior_local = v4_mir_find_local_visible_at(mir_id, body_id, pattern, v4_span_start(stmt_span))
+    if prior_local < 0 { give back false }
+    -- Parameters retain the whole callable span for visibility and
+    -- ownership, but share its outer body scope for declarations.
+    give back v4_mir_local_scope_span(mir_id, body_id, prior_local) == v4_mir_current_scope_span(stmt_span) or v4_mir_scope_depth == 1
+}
+
+-- `pilot name: T` declares storage and runs nothing, so it adds a local and
+-- no statement. Meiya finds such a local by that missing statement and proves
+-- that every path stores a value before it reads one.
+task v4_mir_lower_pilot_without_value(mir_id: int, body_id: int, stmt_span: word, pattern: word, declared_ty: word, binding_prefix: word) -> void {
+    if not v4_hir_pattern_is_name(pattern) {
+        v4_mir_add_type_error(mir_id, stmt_span, "a pattern needs a value to take apart", "write pilot " + pattern + " = value")
+        give back
+    }
+    if v4_mir_pilot_is_duplicate(mir_id, body_id, pattern, stmt_span) {
+        v4_mir_add_type_error(mir_id, stmt_span, "duplicate local declaration", pattern + " already exists in this scope")
+        give back
+    }
+    if not v4_ty_is_known(declared_ty) {
+        v4_mir_add_type_error(mir_id, stmt_span, "this binding has no type and no value", "give " + pattern + " a value, or a type and a value before its first use")
+    }
+    pilot local_id = v4_mir_add_local_at_scope(mir_id, body_id, pattern, declared_ty, stmt_span, v4_mir_current_scope_span(stmt_span))
+    v4_mir_set_local_binding_prefix(mir_id, body_id, local_id, binding_prefix)
+}
+
 task v4_mir_lower_pilot_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, pilot_token: int, stmt_end: int, binding_prefix: word) -> int {
     pilot pattern_start = v4_hir_stmt_binding(stream_id, pilot_token, stmt_end)
     if pattern_start >= stmt_end {
@@ -9870,26 +9897,19 @@ task v4_mir_lower_pilot_stmt(mir_id: int, body_id: int, block_id: int, stream_id
         }
     }
 
-    pilot rhs_start = decl_end
-    if eq_token >= 0 {
-        rhs_start = eq_token + 1
+    if eq_token < 0 {
+        v4_mir_lower_pilot_without_value(mir_id, body_id, stmt_span, pattern, declared_ty, binding_prefix)
+        give back block_id
     }
 
+    pilot rhs_start = eq_token + 1
     pilot rhs = v4_hir_form_text(stream_id, rhs_start, stmt_end)
     pilot rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, rhs_start, stmt_end, declared_ty)
     pilot inferred_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     if v4_hir_pattern_is_name(pattern) {
-        pilot prior_local = v4_mir_find_local_visible_at(mir_id, body_id, pattern, v4_span_start(stmt_span))
-        pilot duplicate_local: bool = prior_local >= 0
         pilot binding_ty = inferred_ty
         if inferred_ty == v4_ty_never and v4_ty_is_known(declared_ty) { binding_ty = declared_ty }
-        if duplicate_local {
-            pilot current_scope = v4_mir_current_scope_span(stmt_span)
-            duplicate_local = v4_mir_local_scope_span(mir_id, body_id, prior_local) == current_scope or v4_mir_scope_depth == 1
-            -- Parameters retain the whole callable span for visibility and
-            -- ownership, but share its outer body scope for declarations.
-        }
-        if duplicate_local {
+        if v4_mir_pilot_is_duplicate(mir_id, body_id, pattern, stmt_span) {
             v4_mir_add_type_error(mir_id, stmt_span, "duplicate local declaration", pattern + " already exists in this scope")
             give back block_id
         }

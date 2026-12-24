@@ -1,5 +1,4 @@
 -- Moving a word that was never assigned.
--- known: #245 reading an uninitialized local passes every frontend stage
 -- expect: reject frontend
 -- error: w
 

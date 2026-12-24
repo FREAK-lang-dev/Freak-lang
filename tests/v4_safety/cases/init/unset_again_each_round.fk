@@ -1,0 +1,14 @@
+-- Each round of a loop declares the name again, without a value.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task main() -> int {
+    pilot i = 0
+    repeat until i >= 3 {
+        pilot a: int
+        if i == 0 { a = 5 }
+        say a
+        i += 1
+    }
+    give back 0
+}

@@ -1,0 +1,9 @@
+-- Storing one element does not give the whole array a value.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task main() -> int {
+    pilot a: [int; 3]
+    a[0] = 1
+    give back a[0]
+}

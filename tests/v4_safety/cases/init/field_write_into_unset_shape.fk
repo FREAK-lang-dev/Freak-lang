@@ -1,0 +1,12 @@
+-- Writing one field does not give the whole shape a value.
+-- expect: reject borrowck
+-- error: read p before it has a value
+
+shape Point { x: int, y: int }
+
+task main() -> int {
+    pilot p: Point
+    p.x = 1
+    say p.x
+    give back 0
+}
