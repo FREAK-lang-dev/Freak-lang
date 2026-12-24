@@ -35,7 +35,7 @@ jobs:
         run: |
           $env:FREAK_INSTALL_ARCHIVE = (Resolve-Path "files/freak-windows-x64.zip").Path
           ./install.ps1
-          "$HOME\.freak\bin" >> $env:GITHUB_PATH
+          "$env:APPDATA\freak\bin" >> $env:GITHUB_PATH
       - name: Install
         if: runner.os != 'Windows'
         run: |
