@@ -12,7 +12,8 @@ lands in the release window. This is the normal way for every release.
 
    ```bash
    python -u tools/changelog.py build X.Y.Z --codename "..."
-   # write docs/releases/vX.Y.Z.md
+   # write docs/releases/vX.Y.Z.md; keep the one `freak-v4 build` example line,
+   # the locked bootstrap test runs it
    python -u tools/release_version.py set X.Y.Z
    ```
 
