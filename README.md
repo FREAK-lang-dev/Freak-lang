@@ -223,7 +223,7 @@ Downloaded release archives and every standalone fallback payload file must matc
 
 For maintainers, `VERSION` is authoritative. Run `python -u tools/release_version.py set <major.minor.patch>` once to synchronize compiler/CLI display versions and package metadata, then `python -u tools/release_version.py check`; tagged releases also fail before building unless the Git tag is exactly `v<major.minor.patch>`.
 
-This downloads the latest `freak` and `hangar` binaries to `~/.freak` (or `%APPDATA%\freak` on Windows). Installers serialize updates per destination so two concurrent installs cannot consume each other's backups or expose interleaved payloads. A canonical distribution manifest stages and validates every runtime source, platform UI file, recursive stdlib module—including `std/ui/window.fk`—and the required `freak-v3-abi-1` runtime/stdlib markers before installer-managed files are swapped into place. `freak build` and `freak doctor` reject missing or mismatched markers as an ABI mismatch instead of compiling a mixed installation. Windows release archives additionally carry an LLVM-MinGW-built runtime object bundle; native Windows builds try it through the selected Clang driver and automatically retry from packaged runtime sources when a complete bundle is incompatible, while incomplete/older bundles and every POSIX build use sources directly. Failed downloads and apply failures restore the previous installed payload. On POSIX, an interrupted transaction is rolled back on exit; if restoration itself cannot complete, the recoverable `.freak-backup-*` directory is retained and the next installer run reconciles it before applying anything new.
+This downloads the latest `freak` and `hangar` binaries to `~/.freak` (or `%APPDATA%\freak` on Windows). Installers serialize updates per destination so two concurrent installs cannot consume each other's backups or expose interleaved payloads. A canonical distribution manifest stages and validates every runtime source, platform UI file, recursive stdlib module—including `std/ui/window.fk`—and the required `freak-v3-abi-1` runtime/stdlib markers before installer-managed files are swapped into place. `freak build` and `freak doctor` reject missing or mismatched markers as an ABI mismatch instead of compiling a mixed installation. Release archives carry a precompiled runtime object bundle for Linux, macOS, and Windows. Ordinary native builds link those objects when the selected Clang target matches the packaged set; musl and other unmatched toolchains compile the packaged runtime sources. Windows builds also retry from those sources when a complete bundle is incompatible. Failed downloads and apply failures restore the previous installed payload. On POSIX, an interrupted transaction is rolled back on exit; if restoration itself cannot complete, the recoverable `.freak-backup-*` directory is retained and the next installer run reconciles it before applying anything new.
 
 The default installer reports a missing compiler without changing system packages. Opt into dependency installation with `--with-deps` or `FREAK_INSTALL_DEPS=1`. Linux package-manager support covers apt, dnf/yum, pacman, zypper, and apk; macOS uses Homebrew LLVM or Apple Command Line Tools; Windows prefers self-contained LLVM-MinGW so headers and link libraries are present as well as `clang.exe`.
 
@@ -361,7 +361,7 @@ Output:
 
 ### New in v0.16.2
 
-- Release archives ship FREAK's C runtime already compiled, so the first `freak build` of a hello program no longer waits on Clang compiling that runtime.
+- Release archives ship FREAK's C runtime already compiled. Ordinary native builds link those objects when they match the selected toolchain; musl, cross, LTO, and `--size-sections` builds compile the runtime from source.
 - `std::http_server` parses requests in one pass and answers pipelined requests in batches.
 - `freak` and `hangar` animate while they work; `--reduced-motion` and `--no-animation` keep the plain output.
 - The bundled V4 preview is built from the release commit. `freak build --v4` uses the same `hangar.lock` and package store as `freak build`.
@@ -453,11 +453,12 @@ Molar mass **274,234 g/mol**. The Fk:C ratio of ≈ 1.03:1 confirms the self-hos
 
 ### Error Handling (Python bootstrap and V4)
 
-The `result<T, E>` / `ok()` / `err()` surface with postfix `?` and `check`
-blocks lives in the Python bootstrap and the V4 preview (`--v4`). Shipping
-V3.5 does not parse `result`. New V3.5 code should prefer the strict
-checked-parsing methods (`word.parse_int()` / `word.parse_num()` with
-`parse_status()`) for external input.
+The general `result<T, E>` / `ok()` / `err()` surface with postfix `?` lives
+in the Python bootstrap and the V4 preview (`--v4`). Shipping V3.5 does not
+parse `result<T, E>` as a type. It does support `fs::read_checked(path)` with
+`check result`, so a missing file is distinct from an empty one. New V3.5
+code should prefer the strict checked-parsing methods (`word.parse_int()` /
+`word.parse_num()` with `parse_status()`) for external input.
 
 ```rust
 -- Propagate errors with ?
@@ -505,14 +506,16 @@ impl Displayable for Point {
 
 ## The Standard Library
 
-| Module | What it gives you |
+| Name | What it gives you |
 |---|---|
 | `std::fs` | File I/O |
 | `std::http` | HTTP/1.1 client over TCP sockets |
 | `std::http_server` | Bounded HTTP/1 server: event loop, keep-alive, worker processes, binary bodies and strict framing; [deployment profile](docs/v35-http-floor.md) |
 | `std::json` | Parse and serialize JSON |
 | `std::json_document` | Handle-based JSON documents |
-| `std::math` / `std::math3d` | Numeric helpers (`sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`), 3D vector / matrix math |
+| `math::` builtins | `sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil` |
+| `std::math` | Integer helpers such as `std_abs`, `std_pow`, `std_min`, `std_max` |
+| `std::math3d` | 3D vector / matrix math |
 | `std::string` / `std::convert` | String and conversion utilities |
 | `std::algorithm` | Sort, search, aggregate |
 | `std::time` | Timestamps, durations, sleep |
