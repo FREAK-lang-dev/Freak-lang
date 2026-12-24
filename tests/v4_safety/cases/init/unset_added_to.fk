@@ -1,0 +1,9 @@
+-- `+=` reads before it writes.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task main() -> int {
+    pilot a: int
+    a += 1
+    give back a
+}

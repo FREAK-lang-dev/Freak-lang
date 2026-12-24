@@ -1,0 +1,33 @@
+-- A name declared without a value takes it later, on every path.
+-- expect: run
+-- stdout: 2
+-- stdout: abc
+-- stdout: n0
+-- stdout: n1
+-- stdout: iris
+-- stdout: 2
+
+shape Ship { name: word, level: int }
+
+task main() -> int {
+    pilot a: int
+    if process::args_count() > 1 { a = 1 } else { a = 2 }
+    say a
+    pilot w: word
+    if a == 1 { w = "z" } else { w = "ab" + "c" }
+    say w
+    pilot i = 0
+    repeat until i >= 2 {
+        pilot label: word
+        label = "n{i}"
+        say label
+        i += 1
+    }
+    pilot ship: Ship
+    ship = Ship { name: "ir" + "is", level: 1 }
+    say ship.name
+    pilot xs: List<int>
+    xs = [1, 2]
+    say xs.length()
+    give back 0
+}
