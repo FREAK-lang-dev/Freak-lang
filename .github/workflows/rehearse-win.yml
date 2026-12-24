@@ -23,16 +23,24 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
-          $env:FREAK_INSTALL_ARCHIVE = (Resolve-Path "files/freak-windows-x64.zip").Path
-          ./install.ps1 | Select-Object -Last 3
-          $env:Path = "$env:APPDATA\freak\bin;$env:Path"
-          mkdir "$env:RUNNER_TEMP\w" | Out-Null; cd "$env:RUNNER_TEMP\w"
+          $w = $env:RUNNER_TEMP
+          $env:FREAK_HOME = "$w\old"; $env:FREAK_RELEASE_TAG = "v0.16.1"; ./install.ps1 | Select-Object -Last 1
+          $env:FREAK_HOME = "$w\new"; $env:FREAK_RELEASE_TAG = "v0.16.2"
+          $env:FREAK_INSTALL_ARCHIVE = (Resolve-Path "files/freak-windows-x64.zip").Path; ./install.ps1 | Select-Object -Last 1
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-x86_64.zip"
+          Invoke-WebRequest $url -OutFile "$w\m.zip"; Expand-Archive "$w\m.zip" "$w\m"
+          $mingw = "$w\m\llvm-mingw-20260616-ucrt-x86_64\bin"
+          $base = $env:Path
+          mkdir "$w\w" | Out-Null; cd "$w\w"
           Set-Content h.fk 'task main() { say "midnight" }'
-          clang --version
-          Get-Command clang -All | ForEach-Object Source
-          foreach ($a in @(@("run","h.fk"), @("run","--v4","h.fk"), @("build","--v4","h.fk"), @("check","--v4","h.fk"))) {
-            "##### freak $a"; & freak @a; "exit $LASTEXITCODE"
-          }
-          Get-ChildItem | Select-Object Name,Length
-          if (Test-Path h.exe) { & .\h.exe }
+          foreach ($tool in "msvc","mingw") { foreach ($v in "old","new") {
+            $env:FREAK_HOME = "$w\$v"
+            $env:Path = "$w\$v\bin;" + $(if ($tool -eq "mingw") { "$mingw;" } else { "" }) + $base
+            foreach ($a in @(@("run","h.fk"), @("run","--v4","h.fk"))) {
+              Remove-Item h.exe -ErrorAction SilentlyContinue
+              $o = & freak @a 2>&1 | Out-String; $c = $LASTEXITCODE
+              "RESULT $tool $v [$a] exit=$c midnight=$($o -match 'midnight')"
+              if ($c -ne 0) { ($o -split "`n" | Select-String "error|failed|cannot" | Select-Object -First 3) }
+            }
+          } }
           exit 0
