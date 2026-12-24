@@ -150,10 +150,13 @@ def main() -> int:
 
         source = root / "hello.fk"
         source.write_text('say "RELEASE_ARCHIVE_OK"\n', encoding="utf-8")
-        built = run([str(installed_freak), "build", str(source)], root, env)
+        trace_env = {**env, "FREAK_RUNTIME_CACHE_TRACE": "1"}
+        built = run([str(installed_freak), "build", str(source)], root, trace_env)
         assert built.returncode == 0, built.stdout + built.stderr
-        if sys.platform == "win32":
-            assert "Linking packaged Windows runtime objects" in built.stdout
+        if (install_home / "runtime/prebuilt/prebuilt.manifest").is_file():
+            assert "FREAK_RUNTIME_CACHE prebuilt runtime " in built.stdout, built.stdout
+        elif sys.platform == "win32":
+            assert "Linking packaged Windows runtime objects" in built.stdout, built.stdout
         binary = source.with_suffix(".exe" if sys.platform == "win32" else "")
         executed = run([str(binary)], root, env)
         assert executed.returncode == 0, executed.stdout + executed.stderr
