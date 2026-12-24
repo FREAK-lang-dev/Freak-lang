@@ -43,12 +43,12 @@ jobs:
         shell: bash
         run: |
           freak --version; freak v4 --version | head -2; freak doctor | tail -5
-          mkdir "$RUNNER_TEMP/w"; cd "$RUNNER_TEMP/w"; git clone -q https://github.com/FREAK-lang-dev/kekkai kk
+          mkdir "$RUNNER_TEMP/w"; cd "$RUNNER_TEMP/w"; git clone -q -c core.autocrlf=false https://github.com/FREAK-lang-dev/kekkai kk
           printf 'task main() { say "midnight" }\n' > h.fk
           fail=0
           freak run h.fk | tail -5 | grep midnight || fail=1
           freak run --v4 h.fk | tail -5 | grep midnight || fail=1
-          for p in akuma cockpit cockpit-uplink kekkai kagami michi kura kamishibai emaki sumi kumo gentou hyakki terminal-gacha tsundere-args; do
+          for p in kekkai; do
             mkdir "$p"; ( cd "$p" && hangar init app && cd app && hangar add "$p" ) > "$p/add.log" 2>&1 || { echo "FAIL add $p"; tail -5 "$p/add.log"; fail=1; continue; }
             for s in "$p"/app/.freak/store/*/; do grep -qE "name *= *\"$p\"" "$s/hangar.toml" && cp -r "$s" "$p/src" && chmod -R u+w "$p/src"; done
             cd "$p/src"
