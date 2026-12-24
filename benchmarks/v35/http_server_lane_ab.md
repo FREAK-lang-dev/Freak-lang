@@ -12,7 +12,7 @@ script on `/plaintext`.
 
 | Test | main (round 1 / 2) | branch (round 1 / 2) | Change |
 |---|---|---|---|
-| plaintext | 86.5k / 94.9k | 140.0k / 117.6k | +43% |
+| plaintext | 86.5k / 94.9k | 140.0k / 117.6k | +42% |
 | db (1 query) | 41.3k / 43.4k | 50.4k / 46.4k | +14% |
 | plaintext, 16 deep pipeline | 54.3k / 55.8k | 156.7k / 151.0k | 2.8x |
 

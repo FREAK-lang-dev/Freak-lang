@@ -158,7 +158,7 @@ Released 2026-12-25. Announcement: [docs/releases/v0.16.2.md](docs/releases/v0.1
 - `std::http_server` is faster: it parses each request in one pass, batches
   the responses to pipelined requests into fewer writes, and reads a declared
   request body straight into its buffer. New `http_request_gone(request)` tells
-  a handler that its client has already hung up. Measured: one core, 256 connections: plaintext +43%, single-query db +14%, 16-deep pipelined plaintext 2.8x. Evidence: [benchmarks/v35/http_server_lane_ab.md](benchmarks/v35/http_server_lane_ab.md) ([#574](https://github.com/FREAK-lang-dev/Freak-lang/pull/574))
+  a handler that its client has already hung up. Measured: one core, 256 connections: plaintext +42%, single-query db +14%, 16-deep pipelined plaintext 2.8x. Evidence: [benchmarks/v35/http_server_lane_ab.md](benchmarks/v35/http_server_lane_ab.md) ([#574](https://github.com/FREAK-lang-dev/Freak-lang/pull/574))
 - Release archives now ship FREAK's C runtime already compiled for Linux, macOS
   and Windows (MinGW and MSVC Clang), so the first build of a program no longer
   waits for Clang to compile the runtime. `std::tls` programs gain the most. Measured: First `freak build` of hello: 11.4 s to 0.15 s on Linux x64, 8.1 s to 0.5 s on macOS (later macOS builds 4.7 s to 0.35 s), measured on GitHub runners ([run 51129782544](https://github.com/FREAK-lang-dev/Freak-lang/actions/runs/51129782544)). ([#579](https://github.com/FREAK-lang-dev/Freak-lang/pull/579))
