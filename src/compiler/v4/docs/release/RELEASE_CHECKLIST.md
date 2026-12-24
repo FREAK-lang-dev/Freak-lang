@@ -306,7 +306,9 @@ scaling to done, and recorded the `|>` finding.
 
 The replacement line follows `docs/bootstrap-map.md`: self-hosting, shipped-V3
 language/runtime/tooling parity and preservation tests must hold. It does not
-require the concurrency and advanced bible features V3 never shipped. Phases
+require the concurrency and advanced bible features V3 never shipped. One
+thing V3.5 ships is excepted: `oni` green tasks come after the switch
+(TeRiRi, 2026-12-24; tier 5). Phases
 A to F describe the broader bible-complete target.
 
 ## Two lanes
@@ -350,7 +352,7 @@ entry has its row in the section named.
 
 | When | What | Row |
 |---|---|---|
-| Before V4 replaces V3 at New Year | The rest of the Replaces V3 line, with the safety fixes and `trust me` around `extern` calls | Tier 8 |
+| Before V4 replaces V3 at New Year | The Replaces V3 rows that gate the switch, with the safety fixes and `trust me` around `extern` calls. The last A1 row and the `compiler-v3-final` tag come later | Tier 8 |
 | Before New Year | Editor errors come from V4 once it is the default | Tier 7 |
 | After Christmas | `oni` green tasks | Tier 5 |
 | After `oni` | Annotations as the bible has them, and `xm3` | Tiers 5 and 6 |
@@ -899,7 +901,7 @@ Parity proof:
 
 Concurrency (phase D, nothing started):
 
-- [ ] **L** `oni` green tasks (`oni::summon` and the rest of the V3.5 hook, bible 3.0). V3.5 ships them and V4 does not; the migration guide says so. Planned for after Christmas, first in this list, and not part of the Replaces V3 line
+- [ ] **L** `oni` green tasks (`oni::summon` and the rest of the V3.5 hook, bible 3.0). V3.5 ships them and V4 does not; the migration guide says so. Planned for after Christmas, first in this list, and an exception to the Replaces V3 line although V3.5 has them
 - [ ] **XL** `xm3 { a || b }`, timeout, fallback: a race where the first success wins (bible 3.1, which wins over the manifesto's wait-for-all scope). After `oni`
 - [ ] **L** `sortie[callsign] { }` and `debrief`
 - [ ] **L** `formation { }` and `formation first { }`
