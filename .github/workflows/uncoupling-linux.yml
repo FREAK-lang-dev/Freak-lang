@@ -32,7 +32,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap gcc g++ lld-19 zlib1g-dev
       - name: Cache pinned LLVM SDK
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/uncoupling-llvm
           key: uncoupling-llvm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock', 'tools/irbuilder_cli.py') }}
