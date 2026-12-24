@@ -20,13 +20,15 @@ jobs:
           path: files
           run-id: 51561037768
           github-token: ${{ github.token }}
-      - run: |
+      - shell: bash +e {0}
+        run: |
           FREAK_HOME=$RUNNER_TEMP/old FREAK_RELEASE_TAG=v0.16.1 bash install.sh | tail -3
           FREAK_HOME=$RUNNER_TEMP/new FREAK_RELEASE_TAG=v0.16.2 FREAK_INSTALL_ARCHIVE=$PWD/files/freak-macos-arm64.tar.gz bash install.sh | tail -3
           cd $RUNNER_TEMP
           for v in old new; do
             export FREAK_HOME=$RUNNER_TEMP/$v; F=$FREAK_HOME/bin
             $F/freak version
+            printf 'say "TMP " + process::env("TMPDIR")\npilot t = fs::temp_dir(process::env("TMPDIR"), "x")\nif fs::result_ok(t) { say "RESULT temp ok " + fs::result_word(t) } else { say "RESULT temp " + fs::result_error(t) }\n' > t-$v.fk; $F/freak run t-$v.fk 2>&1 | grep -E "RESULT|TMP|rror"; ls -lde $TMPDIR; TMPDIR=$(cd $TMPDIR && pwd -P) $F/freak run t-$v.fk 2>&1 | grep -E "RESULT|TMP"
             for p in hyakki michi; do
               mkdir -p w/$v-$p; ( cd w/$v-$p; $F/hangar init app; cd app; PATH=$F:$PATH $F/hangar add $p ) > /dev/null 2>&1
               for s in w/$v-$p/app/.freak/store/*/; do grep -qE "name *= *\"$p\"" $s/hangar.toml && cp -r $s w/$v-$p/src && chmod -R u+w w/$v-$p/src; done
@@ -34,7 +36,7 @@ jobs:
               for t in upgrades_test gather_test tabi_test world_test; do
                 [ -f tests/$t.fk ] || continue
                 $F/freak build tests/$t.fk --output=$RUNNER_TEMP/$v-$t > b.log 2>&1 || { echo "RESULT $v $t BUILD FAILED"; tail -5 b.log; continue; }
-                for n in 1 2 3 4 5; do $RUNNER_TEMP/$v-$t > r.log 2>&1 < /dev/null; echo "RESULT $v $t run$n rc=$? $(grep -E 'FAILED|PANIC' r.log | head -2 | tr '\n' ' ')"; done
+                for n in 1 2 3 4 5; do $RUNNER_TEMP/$v-$t > r.log 2>&1 < /dev/null; rc=$?; echo "RESULT $v $t run$n rc=$rc $(grep -E 'FAILED|PANIC' r.log | head -2 | tr '\n' ' ')"; done
               done
               cd $RUNNER_TEMP
             done

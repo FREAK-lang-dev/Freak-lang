@@ -1,7 +1,7 @@
 name: Rehearse 0.16.2 on real machines (read-only)
 on:
   push:
-    branches: [teriri/project-thread-eebz2a]
+    branches: [none]
 permissions:
   contents: read
   actions: read
