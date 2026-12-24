@@ -1,6 +1,10 @@
-# FREAK V4 release checklist (revision 3.5)
+# FREAK V4 release checklist (revision 4.0)
 
-Revision 3.5 reconciles status on 2026-10-22 against `main` at `10f53f8`;
+Revision 4.0 records the maintainer's plan of 2026-12-24 and reconciles
+status against `main` at `1a379cf4`; see "What changed in revision 4.0"
+below.
+
+Revision 3.5 reconciled status on 2026-10-22 against `main` at `10f53f8`;
 see "What changed in revision 3.5" below.
 
 Revision 3.4 reconciles status only, on 2026-10-22 against `main` at
@@ -90,6 +94,28 @@ These results do not complete the preview or the release checklist.
 The remaining correctness rows and A4 Runtime MIR transform stay separately
 tracked. The reviewed U0 unwind plan must integrate with A4 ownership facts;
 new cleanup policy must not be added to codegen.
+
+## What changed in revision 4.0
+
+Plan and status reconciliation; six rows added, no tier or line changes.
+Checked on `main` at `1a379cf4` (2026-12-24).
+
+- **The remaining work has an order** (maintainer plan, 2026-12-24). It is
+  the table under "Order of the remaining work".
+- **Six rows are new.** `oni` green tasks (tier 5), the snapshot code
+  (tier 6), editor errors from V4 (tier 7), closing the security review's
+  "Before the claim" list and `trust me` around `extern` calls (tier 8), and
+  the check that stops type-name reads from growing (A2).
+- **Decided by the maintainer.** V4 replaces V3 at New Year as 0.17.0
+  "Takemikazuchi". The safety holes are fixed before anything says "memory
+  safe". The `compiler-v3-final` tag waits until V3.5 is sealed, around
+  March 2027. A2 does not block the replacement (decision 8 closed).
+- **Settled by the bible.** Compiler annotations and `xm3` follow the bible
+  where the original V4 spec says otherwise.
+- **Since 3.5, tiers 1 to 4 and A4 are finished.** A1 has one row left, for
+  after New Year. The checklist went from 80 of 334 rows done to 239 of 371.
+  The Replaces V3 line has 8 rows open, 7 in tier 8 and 1 in A1. Two of
+  them wait until after the switch.
 
 ## What changed in revision 3.5
 
