@@ -1,0 +1,9 @@
+-- The right side of `and` may never run, but here it is what reads a.
+-- expect: reject borrowck
+-- error: read a before it has a value
+
+task main() -> int {
+    pilot a: int
+    if process::args_count() > 5 and a > 1 { give back 1 }
+    give back 0
+}

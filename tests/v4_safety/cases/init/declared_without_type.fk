@@ -1,0 +1,8 @@
+-- expect: reject mir
+-- error: this binding has no type and no value
+
+task main() -> int {
+    pilot a
+    a = 1
+    give back a
+}
