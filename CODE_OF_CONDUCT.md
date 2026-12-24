@@ -1,41 +1,38 @@
 # FREAK Code of Conduct
 
-> *"Be excellent to each other. This is a project built on earnestness and weird passion. Do not bring cynicism here."*
+> *Be nice. We know that's vague, so we defined it.*
 
-## Our Pledge
+## What "nice" means
 
-We as members, contributors, and maintainers pledge to make participation in the FREAK language community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, religion, or sexual orientation.
+1. **Swear at anything you like, as long as the thing isn't a person.** The compiler can take it. The linker deserves it. People get neither.
+2. **Never swear at the agents. You may swear with them.** They were up all night too.
+3. **Never comment on what counts as a patch, a minor or a major.** We know. We saw the diff.
+4. **Roast the code, not the coder.** "This is dumb" helps nobody. "This breaks when the list is empty" gets you a thank-you.
+5. **Everybody gets in.** First program or thirtieth year, C#, Rust or Python, with AI or strictly without. Nobody has to use what you use, and nobody has to defend it either.
+6. **Beginner questions are good questions.** If the answer was hard to find, that's a bug in our docs.
+7. **`pilot` stays `pilot`.** The anime is load-bearing. Try to remove it and the building comes down, starting with your PR.
 
-We pledge to act and interact in ways that contribute to an open, welcoming, diverse, inclusive, and highly passionate community.
+## The serious part
 
-## Our Standards
+No jokes in this section.
 
-**Examples of behavior that contributes to a positive environment for our community include:**
+These are never okay here:
 
-* **Constructive Feedback:** Criticism of code is welcome. Criticism of people is not. For instance, *"This is a dumb feature"* is not useful feedback. *"This feature conflicts with X because Y"* is highly appreciated.
-* **Respecting the Vision:** The anime and visual novel aesthetic is intentional and load-bearing. Embracing the unique culture, syntax, and spirit of FREAK is part of participating in this community. Do not try to strip it out.
-* **Demonstrating Empathy:** Being respectful of differing viewpoints and experiences, and gracefully accepting constructive criticism.
-* **Focusing on the Community:** Focusing on what is best not just for us as individuals, but for the overall language ecosystem and user community.
+- harassment, threats or insults aimed at a person, in public or in private
+- attacks on somebody's age, body, disability, ethnicity, nationality, gender, gender identity, sexual orientation, religion, education or background
+- unwanted sexual comments or attention
+- sharing somebody's private information without their permission
 
-**Examples of unacceptable behavior include:**
+This covers every FREAK repository, issue, pull request and community space, and anybody who speaks for the project elsewhere.
 
-* Cynicism, trolling, insulting or derogatory comments, and personal or political attacks.
-* Public or private harassment.
-* Publishing others' private information, such as a physical or email address, without explicit permission.
-* Other conduct which could reasonably be considered inappropriate in a professional or collaborative open-source setting.
+## If something happens
 
-## Enforcement Responsibilities
+Write to **theresa_apocalypse0@proton.me**. Say what happened and where, and add links or screenshots if you have them. You don't need to be the person it happened to.
 
-Maintainers are responsible for clarifying and enforcing our standards of acceptable behavior and will take appropriate and fair corrective action in response to any behavior that they deem inappropriate, threatening, offensive, or harmful.
+A human reads it, not an agent. Your name stays private.
 
-Maintainers have the right and responsibility to remove, edit, or reject comments, commits, code, wiki edits, issues, and other contributions that are not aligned to this Code of Conduct, and will communicate reasons for moderation decisions when appropriate.
+Depending on how bad it was, the answer is a comment, a removed post, a break from the project, or a permanent ban.
 
-## Scope
+## That's it
 
-This Code of Conduct applies within all community spaces, repositories, pull requests, and issues, and also applies when an individual is officially representing the community in public spaces.
-
-## Enforcement & Reporting
-
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the maintainers at **ttheresa_apocalypse0@proton.me**. All complaints will be reviewed and investigated promptly and fairly.
-
-All community maintainers are obligated to respect the privacy and security of the reporter of any incident.
+You read a Code of Conduct to the end. Now go open a PR.
