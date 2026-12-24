@@ -38,10 +38,10 @@ Nobody types this line by hand. `build_v4.py`, the preview launcher behind
 | 2 | Lex | `freak_lex` | text -> lossless token stream with trivia, spans and lexical diagnostics |
 | 3 | Parse | `freak_parse` | tokens -> resilient tree; malformed source becomes `ErrorNode` / `IncompleteNode`, not an abort |
 | 4 | Expand | `freak_expand` | tree -> `ExpandedFile` carrier with identity provenance (no user macros yet) |
-| 5 | HIR | `freak_hir` | expanded tree -> syntax-independent items, def ids, desugared forms, declaration facts |
+| 5 | HIR | `freak_hir` | expanded tree -> syntax-independent items, def ids, declaration facts (task bodies are not stored yet) |
 | 6 | Resolve | `freak_resolve` | HIR -> semantic index, name/def lookup, duplicate diagnostics |
 | 7 | TY | `freak_ty` | resolved HIR -> signatures, type facts, generics, doctrines, layouts |
-| 8 | MIR | `freak_mir_build` into `freak_mir` | HIR + TY -> Built MIR bodies (CFG, locals, places, rvalues), closure bodies included |
+| 8 | MIR | `freak_mir_build` into `freak_mir` | HIR + TY -> Built MIR bodies (CFG, locals, places, rvalues), closure bodies included; loops, `isekai`, `eventually`, pipes and interpolation are desugared here |
 | 9 | Meiya | `freak_borrowck` | MIR -> moves, loans, lifetimes, drop facts, ownership diagnostics |
 | 10 | Entry | `freak_codegen_llvm` | the native entry contract (`task main`, or a module init body) |
 | 11 | Runtime MIR + codegen | `freak_mir_transform`, `freak_codegen_llvm` | Meiya's facts become explicit drops and cleanup; MIR lowers to LLVM bodies |
