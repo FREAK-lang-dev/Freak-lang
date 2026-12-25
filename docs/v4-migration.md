@@ -1017,6 +1017,38 @@ task main() {
 One number differs: V3.5's lists start at 8 slots, so
 `List::with_capacity(3).capacity()` is `8` there and `3` on V4.
 
+## 18. `oni` green tasks are not in V4 yet
+
+V3.5 has [`oni` green tasks](oni.md) (`oni::summon`, `oni::resume` and the other
+`oni::` calls). V4 refuses every `oni::` call. Green tasks are planned for V4,
+with no date yet.
+
+Keep a program that uses `oni`, or the hyakki package built on it, on V3.5 for
+now. This one waits in an oni and builds only there:
+
+<!-- check: {"name": "oni-not-in-v4", "v4": {"refuses": ["v4-errors="]}, "v35": {"stdout": ["oni 7"]}} -->
+```fk
+task greet(n: int) -> void {
+    time::sleep(1)
+    say "oni {n}"
+}
+
+task main() {
+    oni::summon("greet", 7)
+    repeat until oni::live() == 0 {
+        pilot h = oni::next_ready()
+        if h != 0 {
+            oni::resume(h)
+        } else {
+            oni::poll(0 - 1)
+        }
+    }
+}
+```
+
+An `http_server::next_request` call still works on V4, but it blocks the whole
+process while it waits, as it does outside an oni on V3.5.
+
 ## What did not change
 
 These items were listed as V3 differences when the checklist was written, or

@@ -1,6 +1,7 @@
 # FREAK Conformance Audit
 
 **Snapshot:** v0.13.3 "Shiranui" — 2026-04-28
+**Reading this today:** the snapshot line dates the original audit. Rows are corrected one at a time as features land, so the totals in the executive summary are April's.
 **Bible:** [freak-full-bible.md](freak-full-bible.md) (Alternative-4 Edition)
 **Audit scope:** every testable contract in §1–§17 of the bible vs. observable behavior in `freakc/`, `src/compiler/v3/`, `src/cli/`, runtime, stdlib, and tests.
 **Verdict policy:** unimplemented features default to a bible amendment tagging them **"Coming in V4"**. Code fixes are reserved for cheap wins (audit CLI wiring, missing operator doctrines, test shims). The V4 self-hosting compiler is the destination for the full bible surface.
@@ -356,7 +357,7 @@ The bible itself acknowledges (line 12) that "FREAK Lite (the Python → C trans
 | 10 | `payoff` strict enforcement, `isekai` export validation | Comments only | 🟡 | 📖 V4 strict mode |
 | 11 | Death-flag tiers, `@nakige`/`@experiment` caller-prefix enforcement | Annotations parsed, enforcement absent | 🟡 | 📖 V4 |
 | 12 | `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T; N]`, tuples | V4 carries primitive carriers, tuple/fixed-array type text, numeric suffixes, TY/MIR facts, and scalar LLVM type plans for primitive carriers. Tuples and fixed arrays of scalar slots now lower natively with target layouts (literals, repeat fills, slot/index reads and writes, destructuring, checked slot conversions, runtime bounds checks); word-bearing slots, aggregate drops, aggregate operators and C-boundary passing still expand | 🟡 | 📖 V4 |
-| 13 | Audit commands in native CLI | Python-only; `build/freak.exe` doesn't dispatch | 🟡 | 🛠 wire native CLI |
+| 13 | Audit commands in native CLI | The native CLI dispatches all five to `python -m freakc`, so they need Python and a source checkout | 🟢 | 🛠 dispatch fixed; 📖 V4 native port |
 | 14 | Error voices (Meiya/Yuuko/Sagiri/Kasumi/Takeru/Mana/Hayase/Sumika/00-Unit) | Mostly generic errors | 🟡 | 📖 V4 |
 | 15 | FFI surface: `extern [C]` calling conventions, `@layout`, raw pointer ops | V4 has landed substantial section-16 work; per-landing breakdown lives in [§16 below](#§16-system-boundaries-ffi). Trust-me-gated raw pointer ops, runtime panic-catch in trampoline bodies, and deeper ABI coverage still expand | 🟡 | 📖 V4 |
 | 16 | Bible-promised stdlib (`std::thread`, `std::anime`, `std::narrative`, richer `std::test` blocks) | These remain planned; ordinary `std::test` assertion helpers exist in current V3.5 development | 🔴 | 📖 V4 framework |
@@ -852,7 +853,7 @@ completion remain open.
 | `hangar.toml` schema (project, dependencies, build mode) | ✅ | ✅ | [src/cli/toml.fk](src/cli/toml.fk) |
 | `hangar init` | ✅ | ✅ | [src/cli/hangar.fk](src/cli/hangar.fk) |
 | `hangar add`, `hangar remove`, `hangar install` | ✅ legacy; ⚠️ graph-v2 | ✅ legacy; 📖 graph adapter | Legacy commands refuse graph-v2, unknown, malformed or unreadable locks before effects. The graph-aware public adapter remains pending. Sources: [entry admission](src/cli/hangar.fk#L24); [bounded legacy reader](src/cli/lockfile.fk#L242); [native preservation controls](tests/v3_v35_hangar_lock_preservation.py#L1). |
-| `hangar search [q]` | ❌ | 📖 V4 | no registry to search |
+| `hangar search [q]` | ✅ | ✅ | searches the registry (hangar.freaklang.dev unless `HANGAR_REGISTRY` names another) ([src/cli/hangar.fk](src/cli/hangar.fk)) |
 | `hangar version` (semver bump) | ✅ | ✅ | |
 | `hangar install freak` (download compiler) | ✅ | ✅ | |
 
@@ -1012,15 +1013,15 @@ Currently only `--opt=0/1/2/3` (LLVM opt levels) and `--c`/`--llvm` backend sele
 | `freak test` | ✅ | ✅ | Installed native project runner for ordinary programs declared in `[tests]`, with existing `std::test` assertions; richer test blocks remain V4 work. The Python regression harness is a separate developer tool. |
 | `freak doc file.fk` | ✅ | ✅ | Runs the bundled V4 `freak-doc` (bible §13.1): `---`/`--!` doc comments, intra-doc links, HTML + `doc.json`. Contracts: `tests/v4_doc.py`. Doc tests not run yet. |
 | `freak vibe file.fk` | ❌ | 📖 V4 (or remove) |
-| `freak audit-science` | ⚠️ | 🛠 wire native CLI | Python-only; native dispatch missing |
-| `freak audit-trust` | ⚠️ | 🛠 wire native CLI | same |
-| `freak audit-miracles` | ⚠️ | 🛠 wire native CLI | same |
-| `freak foreshadow-audit` | ⚠️ | 🛠 wire native CLI | same |
-| `freak audit-conformance` (NEW) | ❌ | 🛠 add | this audit's scaffolding |
+| `freak audit-science` | ⚠️ | 📖 V4 port | the native CLI dispatches it ([src/cli/main.fk](src/cli/main.fk)) to `python -m freakc` ([src/cli/audit.fk](src/cli/audit.fk)), so it needs Python and a source checkout |
+| `freak audit-trust` | ⚠️ | 📖 V4 port | same |
+| `freak audit-miracles` | ⚠️ | 📖 V4 port | same |
+| `freak foreshadow-audit` | ⚠️ | 📖 V4 port | same |
+| `freak audit-conformance` | ⚠️ | 📖 V4 port | same |
 | `--voice=[character]` flag | ❌ | 📖 V4 | error voices not implemented |
 | `--clearance=TOP_SECRET` flag | ❌ | 📖 V4 | depends on @classified |
 | `--build-mode=[mode]` flag | ❌ | 📖 V4 | depends on §12 build modes |
-| `-o output_path` flag | ❌ | 📖 V4 | confirmed missing in `freak.exe help` output |
+| `-o output_path` flag | ✅ | ✅ | `-o` / `--output` on `freak build` and `freak run` |
 
 ---
 
@@ -1257,7 +1258,7 @@ Both previously-SKIP'd tests (`test_maybe.fk`, `test_pipe.fk`) now PASS after th
 
 ### `build\freak.exe build tests/hello.fk`
 Both LLVM (default) and `--c` backends built `tests/hello.exe` successfully.
-Note: native CLI has no `-o` flag — output path is fixed to source-file basename + `.exe`.
+Note: this run predates the `-o`/`--output` flag, which `freak build` and `freak run` now have.
 
 ### `build\freakc_v3.exe tests/borrow_move_basic.fk --strict-borrow --c`
 ```
