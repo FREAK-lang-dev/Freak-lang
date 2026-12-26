@@ -379,16 +379,28 @@ task package_private_directory(parent: int, name: word) -> int {
     pilot publication = fs::publish_temp_dir_checked(directory, parent, name)
     pilot published = fs::result_completed(publication)
     pilot complete = fs::result_ok(publication)
-    if not complete { hangar_graph_fail("cannot publish private package directory " + name + ": " + fs::result_error(publication)) }
+    pilot problem = fs::result_error(publication)
     fs::result_release(publication)
     if not complete {
+        pilot mut theirs = 0
         if not published {
             pilot cleanup = fs::remove_temp_dir_checked(directory)
-            if not fs::result_ok(cleanup) { hangar_graph_fail("owned private directory cleanup failed; recovery is required") }
+            pilot cleaned = fs::result_ok(cleanup)
+            if not cleaned { hangar_graph_fail("owned private directory cleanup failed; recovery is required") }
             fs::result_release(cleanup)
+            -- Another freak command made the directory first: use that one.
+            -- (The lock taken in it checks that it is private.)
+            if cleaned {
+                theirs = fs::open_relative_dir_ticket(parent, name)
+                if not fs::result_ok(theirs) {
+                    fs::result_release(theirs)
+                    theirs = 0
+                }
+            }
         }
         fs::result_release(directory)
-        give back 0
+        if theirs == 0 { hangar_graph_fail("cannot publish private package directory " + name + ": " + problem) }
+        give back theirs
     }
     give back directory
 }
@@ -772,6 +784,29 @@ task package_lock_matches_graph(frozen: bool) -> bool {
     give back true
 }
 
+-- Two freak commands often meet in one project: an editor checks the file
+-- it just saved while the user runs the program. The lock is only held while
+-- the package graph is read, so the second command waits its turn. The
+-- runtime words every other failure (a folder that isn't private, a bad
+-- name) differently, and those are reported at once.
+fixed pilot PACKAGE_LOCK_WAIT_MS = 15000
+fixed pilot PACKAGE_LOCK_POLL_MS = 25
+-- A wait longer than this says what it is waiting for.
+fixed pilot PACKAGE_LOCK_NOTE_MS = 1000
+
+task package_hold_graph_lock(private: int) -> int {
+    pilot mut held = fs::lock_dir_ticket(private, "graph.lock")
+    pilot mut waited = 0
+    repeat until fs::result_ok(held) or waited >= PACKAGE_LOCK_WAIT_MS or not fs::result_error(held).contains("lock is held") {
+        if waited == PACKAGE_LOCK_NOTE_MS { say_err("note: waiting for another freak command in this project to finish") }
+        fs::result_release(held)
+        time::sleep(PACKAGE_LOCK_POLL_MS)
+        waited += PACKAGE_LOCK_POLL_MS
+        held = fs::lock_dir_ticket(private, "graph.lock")
+    }
+    give back held
+}
+
 task package_prepare_graph_impl(manifest_path: word, locked: bool, offline: bool, frozen: bool, update_name: word) -> bool {
     package_sources_clear()
     package_lock_release()
@@ -793,7 +828,7 @@ task package_prepare_graph_impl(manifest_path: word, locked: bool, offline: bool
     if private == 0 { fs::result_release(project) give back false }
     package_preparation_private = private
     if not snapshot_reader {
-        pilot operation = fs::lock_dir_ticket(private, "graph.lock")
+        pilot operation = package_hold_graph_lock(private)
         if not fs::result_ok(operation) { hangar_graph_fail("graph preparation is active or private cache lock is unavailable: " + fs::result_error(operation))
             fs::result_release(operation)
             fs::result_release(project)
