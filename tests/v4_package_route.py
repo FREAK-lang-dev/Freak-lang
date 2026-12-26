@@ -333,7 +333,6 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     assert output == f"FREAK V4 preview: checked {v4 / 'src/main.fk'}\n", output
     # Through a link the source is still the declared one, spelled whole.
     (work / "linked-src").symlink_to(v4 / "src", target_is_directory=True)
-    # (-o, because the preview refuses to write its output through a link.)
     linked = work / f"linked{'.exe' if os.name == 'nt' else ''}"
     freak("build", "linked-src/main.fk", "--v4", "-o", str(linked), cwd=work, env=offline)
     ran = subprocess.run([str(linked)], capture_output=True, timeout=60)
