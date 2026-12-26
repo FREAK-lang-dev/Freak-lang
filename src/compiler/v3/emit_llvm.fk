@@ -1669,6 +1669,11 @@ task llvm_v3_kind(vtype: word) -> word {
     give back "0"
 }
 
+task llvm_v3_list_kind(vtype: word) -> word {
+    if vtype == "b" { give back "5" }
+    give back llvm_v3_kind(vtype)
+}
+
 task llvm_v3_temporary(expr_id: word) -> bool {
     if not llvm_v3_owned_type(llvm_infer_expr_type(expr_id)) { give back false }
     pilot idx = word_to_int(expr_id)
@@ -2034,7 +2039,7 @@ task llvm_emit_expr(id: word) -> word {
         pilot arr_reg = next_reg()
         pilot arr_type = llvm_infer_expr_type(id)
         pilot element_type = arr_type.substring(2, arr_type.length() - 2)
-        ir_call_1(arr_reg, "@freak_v3_array_new", llvm_v3_kind(element_type))
+        ir_call_1(arr_reg, "@freak_v3_array_new", llvm_v3_list_kind(element_type))
         pilot cursor = 0
         repeat tc_arg_count(left) times {
             pilot finish = tc_arg_end(left, cursor)
@@ -2363,7 +2368,7 @@ task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
         llvm_v3_cleanup_temp(item_id, value)
         pilot count_reg = llvm_emit_expr(count_id)
         pilot array_result = next_reg()
-        ir_call_3(array_result, "@freak_v3_array_filled", llvm_v3_kind(item_type), count_reg, preserved_value)
+        ir_call_3(array_result, "@freak_v3_array_filled", llvm_v3_list_kind(item_type), count_reg, preserved_value)
         if llvm_v3_owned_type(item_type) { llvm_v3_release(preserved_value, item_type) }
         if item_type == "w" { ir_call_void_2("@freak_llvm_word_release_replaced", preserved_value, "0") }
         give back array_result
@@ -2942,7 +2947,8 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         if not plain and not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
         pilot push_reg = llvm_emit_expr(push_id)
         if elem_ty == "n" { push_reg = llvm_coerce_num_bits(push_reg, push_id) }
-        ir_call_void_2("@freak_v3_array_push", obj_reg, push_reg)
+        if elem_ty == "b" { ir_call_void_2("@freak_v3_array_push_bool", obj_reg, push_reg) }
+        else { ir_call_void_2("@freak_v3_array_push", obj_reg, push_reg) }
         llvm_v3_cleanup_temp(push_id, push_reg)
         if not plain { llvm_v3_release(obj_reg, recv_ty) }
         give back "0"
@@ -3537,7 +3543,7 @@ task llvm_emit_stmt_pilot(eid: word) -> void {
     pilot expr_left: word = array_get(ast_expr_lefts, expr_idx)
     if type_ann != "" and type_ann.starts_with("List<") {
         pilot ann_elem = type_ann.substring(5, type_ann.length() - 6)
-        pilot ann_kind = llvm_v3_kind(llvm_type_code(ann_elem))
+        pilot ann_kind = llvm_v3_list_kind(llvm_type_code(ann_elem))
         pilot is_empty_lit = expr_kind == EXPR_ARRAY_LIT and tc_arg_count(expr_left) == 0
         pilot is_new = expr_kind == EXPR_CALL and expr_val == "List::new"
         pilot is_with_cap = expr_kind == EXPR_CALL and expr_val == "List::with_capacity"
@@ -4019,7 +4025,12 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     pilot more = next_reg()
     ir_load(offset, "%" + index_slot)
     pilot scalar = element_type == "i" or element_type == "b" or element_type == "n"
-    if scalar {
+    pilot bool_value = ""
+    if element_type == "b" {
+        bool_value = next_reg()
+        ir_call_2(bool_value, "@freak_v3_array_bool_next", receiver, offset)
+        ir_icmp(more, "sge", bool_value, "0")
+    } else if scalar {
         pilot output_slot = next_reg()
         pilot present = next_reg()
         ir_ptrtoint_typed(output_slot, "i64*", "%" + binding_slot)
@@ -4031,7 +4042,8 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     }
     ir_cond_br(more, body, finish)
     ir_label(body)
-    if not scalar {
+    if element_type == "b" { ir_store(bool_value, "%" + binding_slot) }
+    else if not scalar {
         pilot value = next_reg()
         ir_call_2(value, "@freak_v3_array_get", receiver, offset)
         value = llvm_v3_preserve_element(value, element_type)
@@ -4699,6 +4711,8 @@ task llvm_emit_runtime_decls() -> void {
     ir_declare("void", "@freak_v3_array_set", 3)
     ir_declare("i64", "@freak_v3_array_get_at", 3)
     ir_declare("i64", "@freak_v3_array_scalar_next", 3)
+    ir_declare("i64", "@freak_v3_array_bool_next", 2)
+    ir_declare("void", "@freak_v3_array_push_bool", 2)
     ir_declare("void", "@freak_v3_array_set_at", 4)
     ir_declare("i64", "@freak_v3_array_len", 1)
     ir_declare("i64", "@freak_v3_array_retain", 1)
@@ -4965,7 +4979,7 @@ task llvm_emit_runtime_decls() -> void {
     ir_declare("void", "@freak_llvm_process_command_close_stdin", 1)
 
     llvm_decl_reset()
-    llvm_decl_add_list("|puts|printf|strlen|freak_llvm_word_from_int|freak_llvm_word_from_bool|freak_llvm_word_concat|freak_llvm_word_eq|freak_llvm_word_neq|freak_llvm_word_length|freak_llvm_word_byte_length|freak_llvm_word_share_or_clone|freak_llvm_word_release_assigned|freak_v3_array_scalar_next|freak_v3_array_equals|freak_v3_array_contains|freak_llvm_v3_array_join|freak_llvm_v3_word_split|freak_llvm_word_checksum|freak_llvm_word_byte_at|freak_llvm_word_code|freak_llvm_num_to_fixed|freak_llvm_word_snapshot_escape|freak_llvm_word_snapshot_unescape|freak_llvm_word_snapshot_line_count|freak_llvm_word_snapshot_line|freak_llvm_word_snapshot_field_count|freak_llvm_word_snapshot_field_raw|freak_llvm_word_char_at|freak_llvm_word_substring|freak_llvm_word_contains|freak_llvm_word_starts_with|freak_llvm_word_ends_with|freak_llvm_word_to_upper|freak_llvm_word_to_lower|freak_llvm_word_trim|freak_llvm_word_replace|freak_llvm_word_to_int|freak_llvm_say|freak_llvm_print_str|freak_llvm_print_int|freak_llvm_print_newline|freak_llvm_ask|freak_llvm_process_args_count|freak_llvm_process_arg|freak_llvm_process_exit|freak_llvm_process_exec|freak_llvm_process_exec_capture|freak_llvm_panic|freak_llvm_shape_alloc|freak_llvm_shape_get|freak_llvm_shape_set|freak_llvm_setup_args|freak_llvm_word_from_num|freak_llvm_print_num|freak_llvm_int_to_num|freak_llvm_num_to_int|freak_llvm_ui_create_window|freak_llvm_ui_destroy_window|freak_llvm_ui_poll_events|freak_llvm_ui_begin_frame|freak_llvm_ui_end_frame|freak_llvm_ui_event_kind|freak_llvm_ui_event_key|freak_llvm_ui_event_pressed|freak_llvm_ui_event_character|freak_llvm_ui_event_mouse_x|freak_llvm_ui_event_mouse_y|freak_llvm_ui_event_button|freak_llvm_ui_clear|freak_llvm_ui_fill_rect|freak_llvm_ui_stroke_rect|freak_llvm_ui_fill_circle|freak_llvm_ui_draw_line|freak_llvm_ui_draw_text|freak_llvm_ui_measure_text|freak_llvm_math_sqrt|freak_llvm_math_pow|freak_llvm_math_sin|freak_llvm_math_cos|freak_llvm_math_tan|freak_llvm_math_floor|freak_llvm_math_ceil|freak_llvm_parse_num|freak_llvm_word_parse_int|freak_llvm_word_parse_num|freak_parse_status|freak_parse_clear_status|freak_llvm_format_num|freak_llvm_array_new|freak_llvm_array_push|freak_llvm_array_get|freak_llvm_array_len|freak_llvm_array_set|freak_llvm_array_release|freak_llvm_word_compare|freak_llvm_tcp_connect|freak_llvm_tcp_send|freak_llvm_tcp_recv_all|freak_llvm_tcp_recv|freak_llvm_tcp_close|freak_llvm_time_now_ms|")
+    llvm_decl_add_list("|puts|printf|strlen|freak_llvm_word_from_int|freak_llvm_word_from_bool|freak_llvm_word_concat|freak_llvm_word_eq|freak_llvm_word_neq|freak_llvm_word_length|freak_llvm_word_byte_length|freak_llvm_word_share_or_clone|freak_llvm_word_release_assigned|freak_v3_array_scalar_next|freak_v3_array_bool_next|freak_v3_array_push_bool|freak_v3_array_equals|freak_v3_array_contains|freak_llvm_v3_array_join|freak_llvm_v3_word_split|freak_llvm_word_checksum|freak_llvm_word_byte_at|freak_llvm_word_code|freak_llvm_num_to_fixed|freak_llvm_word_snapshot_escape|freak_llvm_word_snapshot_unescape|freak_llvm_word_snapshot_line_count|freak_llvm_word_snapshot_line|freak_llvm_word_snapshot_field_count|freak_llvm_word_snapshot_field_raw|freak_llvm_word_char_at|freak_llvm_word_substring|freak_llvm_word_contains|freak_llvm_word_starts_with|freak_llvm_word_ends_with|freak_llvm_word_to_upper|freak_llvm_word_to_lower|freak_llvm_word_trim|freak_llvm_word_replace|freak_llvm_word_to_int|freak_llvm_say|freak_llvm_print_str|freak_llvm_print_int|freak_llvm_print_newline|freak_llvm_ask|freak_llvm_process_args_count|freak_llvm_process_arg|freak_llvm_process_exit|freak_llvm_process_exec|freak_llvm_process_exec_capture|freak_llvm_panic|freak_llvm_shape_alloc|freak_llvm_shape_get|freak_llvm_shape_set|freak_llvm_setup_args|freak_llvm_word_from_num|freak_llvm_print_num|freak_llvm_int_to_num|freak_llvm_num_to_int|freak_llvm_ui_create_window|freak_llvm_ui_destroy_window|freak_llvm_ui_poll_events|freak_llvm_ui_begin_frame|freak_llvm_ui_end_frame|freak_llvm_ui_event_kind|freak_llvm_ui_event_key|freak_llvm_ui_event_pressed|freak_llvm_ui_event_character|freak_llvm_ui_event_mouse_x|freak_llvm_ui_event_mouse_y|freak_llvm_ui_event_button|freak_llvm_ui_clear|freak_llvm_ui_fill_rect|freak_llvm_ui_stroke_rect|freak_llvm_ui_fill_circle|freak_llvm_ui_draw_line|freak_llvm_ui_draw_text|freak_llvm_ui_measure_text|freak_llvm_math_sqrt|freak_llvm_math_pow|freak_llvm_math_sin|freak_llvm_math_cos|freak_llvm_math_tan|freak_llvm_math_floor|freak_llvm_math_ceil|freak_llvm_parse_num|freak_llvm_word_parse_int|freak_llvm_word_parse_num|freak_parse_status|freak_parse_clear_status|freak_llvm_format_num|freak_llvm_array_new|freak_llvm_array_push|freak_llvm_array_get|freak_llvm_array_len|freak_llvm_array_set|freak_llvm_array_release|freak_llvm_word_compare|freak_llvm_tcp_connect|freak_llvm_tcp_send|freak_llvm_tcp_recv_all|freak_llvm_tcp_recv|freak_llvm_tcp_close|freak_llvm_time_now_ms|")
     llvm_decl_add_list("freak_v3_array_extremum_by|")
     llvm_decl_add_list("freak_llvm_word_repeated|freak_llvm_word_join|freak_llvm_word_join_owned|freak_llvm_word_append_owned|freak_llvm_word_builder_new|freak_llvm_word_builder_with_capacity|freak_llvm_word_builder_reserve|freak_llvm_word_builder_capacity|freak_llvm_word_builder_length|freak_llvm_word_builder_clear|freak_llvm_word_builder_append|freak_llvm_word_builder_append_char|freak_llvm_word_builder_append_int|freak_llvm_word_builder_finish|freak_llvm_word_builder_discard|freak_llvm_array_push_owned|freak_llvm_array_set_owned|freak_llvm_array_release_owned|freak_llvm_fs_list_dir|freak_llvm_fs_make_dir|freak_llvm_process_env|freak_llvm_process_set_env|freak_llvm_process_pid|freak_llvm_process_input|freak_llvm_time_monotonic_ns|")
     llvm_decl_add_list("freak_llvm_byte_buffer_new|freak_llvm_byte_buffer_with_capacity|freak_llvm_byte_buffer_release|freak_llvm_byte_buffer_status|freak_llvm_byte_buffer_clear_status|freak_llvm_byte_buffer_reserve|freak_llvm_byte_buffer_capacity|freak_llvm_byte_buffer_length|freak_llvm_byte_buffer_position|freak_llvm_byte_buffer_remaining|freak_llvm_byte_buffer_clear|freak_llvm_byte_buffer_truncate|freak_llvm_byte_buffer_seek|freak_llvm_byte_buffer_write_byte|freak_llvm_byte_buffer_write_int|freak_llvm_byte_buffer_write_int_be|freak_llvm_byte_buffer_write_word|freak_llvm_byte_buffer_read_byte|freak_llvm_byte_buffer_byte_at|freak_llvm_byte_buffer_set_byte|freak_llvm_byte_buffer_read_int|freak_llvm_byte_buffer_read_int_be|freak_llvm_byte_buffer_read_word|freak_llvm_byte_buffer_slice|freak_llvm_byte_buffer_to_word|")

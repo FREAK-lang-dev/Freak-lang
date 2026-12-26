@@ -6943,6 +6943,28 @@ static void *freak_v3_alloc(size_t count, size_t size) {
 FREAK_V3_HOT void freak_v3_kind(int64_t kind) {
     if ((uint64_t)kind > (uint64_t)FREAK_V3_C_WORD) freak_v3_fail("invalid array element kind");
 }
+/* Shape kind codes are unchanged. Only the list constructors admit the
+   experimental compact boolean kind. Logical capacity remains in elements. */
+FREAK_V3_HOT void freak_v3_list_kind(int64_t kind) {
+    if ((uint64_t)kind > (uint64_t)FREAK_V3_BOOL) freak_v3_fail("invalid array element kind");
+}
+FREAK_V3_HOT bool freak_v3_scalar_kind(int64_t kind) {
+    return kind <= FREAK_V3_NUM || kind == FREAK_V3_BOOL;
+}
+FREAK_V3_HOT size_t freak_v3_slot_bytes(int64_t kind) {
+    return kind == FREAK_V3_BOOL ? sizeof(uint8_t) : sizeof(int64_t);
+}
+FREAK_V3_HOT uint8_t freak_v3_bool_value(int64_t value) {
+    /* The language emits canonical booleans; never silently truncate a
+       malformed native caller's value. */
+    if ((uint64_t)value > 1) freak_v3_fail("invalid boolean list element");
+    return (uint8_t)value;
+}
+FREAK_V3_HOT int64_t freak_v3_slot_get(freak_v3_container *p, int64_t i) {
+    if (p->kind == FREAK_V3_BOOL) return ((const uint8_t*)p->data)[i];
+    return p->data[i];
+}
+
 FREAK_V3_HOT freak_v3_container *freak_v3_object(int64_t handle, bool shape) {
     uint64_t raw = (uint64_t)handle;
     uint32_t slot = (uint32_t)raw;
@@ -7062,7 +7084,7 @@ FREAK_V3_HOT void freak_v3_array_index(freak_v3_container *p, int64_t index, con
     if ((uint64_t)index >= (uint64_t)p->length) freak_v3_array_index_fail_at(p, index, site);
 }
 static int64_t freak_v3_new_capacity(bool shape, int64_t kind, int64_t count, int64_t requested_capacity) {
-    freak_v3_kind(kind);
+    if (shape) freak_v3_kind(kind); else freak_v3_list_kind(kind);
     if (count < 0 || (uint64_t)count > SIZE_MAX / sizeof(int64_t))
         freak_v3_fail("container length is negative or too large");
     int64_t slot = freak_v3_free;
@@ -7093,7 +7115,7 @@ static int64_t freak_v3_new_capacity(bool shape, int64_t kind, int64_t count, in
     size_t cells = (size_t)p->capacity;
     if (shape && cells > (SIZE_MAX - cells) / sizeof(int64_t))
         freak_v3_fail("container capacity is too large");
-    size_t bytes = cells * sizeof(int64_t) + (shape ? cells : 0);
+    size_t bytes = cells * freak_v3_slot_bytes(kind) + (shape ? cells : 0);
     if (p->data && p->spare_bytes >= bytes) {
         /* Reuse the allocation the free slot kept; zero it like calloc. */
         memset(p->data, 0, bytes);
@@ -7191,7 +7213,7 @@ static void freak_v3_destroy(int64_t handle) {
         bool shape_object = p->shape;
         int64_t length = p->length;
         /* Scalar arrays have no owned elements to examine. */
-        if (shape_object || p->kind > FREAK_V3_NUM)
+        if (shape_object || !freak_v3_scalar_kind(p->kind))
         for (int64_t i = 0; i < length; i++) {
             int64_t value = p->data[i];
             if (!value) continue;
@@ -7212,7 +7234,7 @@ static void freak_v3_destroy(int64_t handle) {
                 pending[used++] = (int64_t)(uint32_t)value;
             } else freak_v3_drop(kind, value);
         }
-        size_t bytes = (size_t)p->capacity * sizeof(int64_t) + (p->shape ? (size_t)p->capacity : 0);
+        size_t bytes = (size_t)p->capacity * freak_v3_slot_bytes(p->kind) + (p->shape ? (size_t)p->capacity : 0);
         p->kinds = NULL; p->live = false; p->key = FREAK_V3_KEY_DEAD;
         p->length = p->capacity = 0; p->shape_fields = 0;
         if (p->shape) freak_v3_shapes_live--; else freak_v3_arrays_live--;
@@ -7238,19 +7260,19 @@ void freak_v3_array_reserve(int64_t h, int64_t min_capacity) {
     if (min_capacity < 0 || (uint64_t)min_capacity > SIZE_MAX / sizeof(int64_t))
         freak_v3_fail("container length is negative or too large");
     if (min_capacity <= p->capacity) return;
-    void *grown = realloc(p->data, (size_t)min_capacity * sizeof(int64_t));
+    void *grown = realloc(p->data, (size_t)min_capacity * freak_v3_slot_bytes(p->kind));
     if (!grown) freak_v3_fail("out of memory growing array");
     p->data = grown; p->capacity = min_capacity;
 }
 int64_t freak_v3_array_with_capacity(int64_t kind, int64_t capacity) {
-    freak_v3_kind(kind);
+    freak_v3_list_kind(kind);
     if (capacity < 0 || (uint64_t)capacity > SIZE_MAX / sizeof(int64_t))
         freak_v3_fail("container length is negative or too large");
     return freak_v3_new_capacity(false, kind, 0, capacity);
 }
 void freak_v3_array_clear(int64_t h) {
     freak_v3_container *p = freak_v3_object(h, false);
-    if (p->kind > FREAK_V3_NUM)
+    if (!freak_v3_scalar_kind(p->kind))
         for (int64_t i = 0; i < p->length; i++) freak_v3_drop(p->kind, p->data[i]);
     p->length = 0;
 }
@@ -7258,39 +7280,58 @@ int64_t freak_v3_array_pop(int64_t h) {
     freak_v3_container *p = freak_v3_object(h, false);
     if (p->kind == FREAK_V3_C_WORD) freak_v3_fail("C word adapter used with a different element kind");
     if (p->length <= 0) freak_v3_index(p, 0);
-    int64_t value = p->data[--p->length];
+    int64_t value = freak_v3_slot_get(p, --p->length);
     if (p->kind == FREAK_V3_WORD && value) freak_v3_words_live--;
     return value;
 }
 int64_t freak_v3_array_get(int64_t h, int64_t i) {
     freak_v3_container *p = freak_v3_object(h, false); freak_v3_array_index(p, i, NULL);
-    return p->data[i];
+    return freak_v3_slot_get(p, i);
 }
 /* Private compiler/runtime iterator bridge: the output is a current
    compiler-owned scalar slot. The retained handle is qualified on every
    iteration, including after a body that might mutate the list. */
 int64_t freak_v3_array_scalar_next(int64_t h, int64_t i, int64_t out_slot) {
     freak_v3_container *p = freak_v3_object(h, false);
-    if (p->kind > FREAK_V3_NUM || !out_slot) freak_v3_fail("invalid scalar list iterator");
+    if (!freak_v3_scalar_kind(p->kind) || !out_slot) freak_v3_fail("invalid scalar list iterator");
     if (i < 0 || i >= p->length) return 0;
-    *(int64_t*)(intptr_t)out_slot = p->data[i];
+    *(int64_t*)(intptr_t)out_slot = freak_v3_slot_get(p, i);
     return 1;
+}
+/* -1 denotes iteration end, never an actual element. The current length
+   and complete handle generation remain checked every time. */
+int64_t freak_v3_array_bool_next(int64_t h, int64_t i) {
+    freak_v3_container *p = freak_v3_object(h, false);
+    if (p->kind != FREAK_V3_BOOL) freak_v3_fail("invalid boolean list iterator");
+    if (i < 0 || i >= p->length) return -1;
+    return ((const uint8_t*)p->data)[i];
 }
 int64_t freak_v3_array_get_at(int64_t h, int64_t i, int64_t site) {
     freak_v3_container *p = freak_v3_object(h, false);
     freak_v3_array_index(p, i, (const char *)(intptr_t)site);
-    return p->data[i];
+    return freak_v3_slot_get(p, i);
 }
 __attribute__((noinline)) static void freak_v3_array_grow_for_push(freak_v3_container *p) {
     if (p->capacity > INT64_MAX / 2 || (uint64_t)p->capacity > SIZE_MAX / sizeof(int64_t) / 2)
         freak_v3_fail("array capacity is too large");
     int64_t cap = p->capacity * 2;
-    void *grown = realloc(p->data, (size_t)cap * sizeof(int64_t));
+    void *grown = realloc(p->data, (size_t)cap * freak_v3_slot_bytes(p->kind));
     if (!grown) freak_v3_fail("out of memory growing array");
     p->data = grown; p->capacity = cap;
 }
+FREAK_V3_HOT void freak_v3_push_bool_slot(freak_v3_container* p, int64_t value) {
+    uint8_t compact = freak_v3_bool_value(value);
+    if (p->length == p->capacity) freak_v3_array_grow_for_push(p);
+    ((uint8_t*)p->data)[p->length++] = compact;
+}
+void freak_v3_array_push_bool(int64_t h, int64_t value) {
+    freak_v3_container *p = freak_v3_object(h, false);
+    if (p->kind != FREAK_V3_BOOL) freak_v3_fail("invalid boolean list push");
+    freak_v3_push_bool_slot(p, value);
+}
 void freak_v3_array_push(int64_t h, int64_t value) {
     freak_v3_container *p = freak_v3_object(h, false);
+    if (p->kind == FREAK_V3_BOOL) { freak_v3_push_bool_slot(p, value); return; }
     if (p->length == p->capacity) freak_v3_array_grow_for_push(p);
     if (p->kind > FREAK_V3_NUM) value = freak_v3_copy(p->kind, value);
     p->data[p->length++] = value;
@@ -7299,6 +7340,7 @@ void freak_v3_array_set_at(int64_t h, int64_t i, int64_t value, int64_t site) {
     freak_v3_container *p = freak_v3_object(h, false);
     freak_v3_array_index(p, i, (const char *)(intptr_t)site);
     /* int and num elements own nothing: nothing to copy in or drop out. */
+    if (p->kind == FREAK_V3_BOOL) { ((uint8_t*)p->data)[i] = freak_v3_bool_value(value); return; }
     if (p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM) { p->data[i] = value; return; }
     int64_t copy = freak_v3_copy(p->kind, value);
     freak_v3_drop(p->kind, p->data[i]); p->data[i] = copy;
@@ -7307,7 +7349,10 @@ void freak_v3_array_set(int64_t h, int64_t i, int64_t value) { freak_v3_array_se
 int64_t freak_v3_array_filled(int64_t kind, int64_t count, int64_t value) {
     int64_t h = freak_v3_new(false, kind, count);
     freak_v3_container *p = freak_v3_object(h, false);
-    if (kind <= FREAK_V3_NUM) {
+    if (kind == FREAK_V3_BOOL) {
+        uint8_t compact = freak_v3_bool_value(value);
+        memset(p->data, compact, (size_t)count);
+    } else if (kind <= FREAK_V3_NUM) {
         for (int64_t i = 0; i < count; i++) p->data[i] = value;
     } else {
         for (int64_t i = 0; i < count; i++) p->data[i] = freak_v3_copy(kind, value);
@@ -7481,6 +7526,7 @@ int64_t freak_v3_array_equals(int64_t a, int64_t b) {
     if (p->kind != q->kind) freak_v3_fail("list comparison between different element kinds");
     if (p->kind == FREAK_V3_SHAPE) freak_v3_fail("list comparison of shape elements is not supported");
     if (p->length != q->length) return 0;
+    if (p->kind == FREAK_V3_BOOL) return memcmp(p->data, q->data, (size_t)p->length) == 0;
     for (int64_t i = 0; i < p->length; i++) {
         int64_t x = p->data[i], y = q->data[i];
         if (p->kind == FREAK_V3_NUM) {
@@ -7509,6 +7555,7 @@ static bool freak_v3_word_slot_eq(freak_v3_container *p, int64_t stored, int64_t
 int64_t freak_v3_array_contains(int64_t h, int64_t value) {
     freak_v3_container *p = freak_v3_object(h, false);
     if (p->kind == FREAK_V3_SHAPE) freak_v3_fail("contains on a list of shapes is not supported");
+    if (p->kind == FREAK_V3_BOOL) return memchr(p->data, freak_v3_bool_value(value), (size_t)p->length) != NULL;
     for (int64_t i = 0; i < p->length; i++) {
         int64_t x = p->data[i];
         if (p->kind == FREAK_V3_NUM) {
@@ -7568,7 +7615,7 @@ static freak_word freak_v3_join_piece(freak_v3_container *p, int64_t x, int64_t 
         double d; memcpy(&d, &x, sizeof(d));
         return freak_format_num(d);
     }
-    if (tag == 2) return freak_word_lit(x ? "true" : "false");
+    if (tag == 2 || p->kind == FREAK_V3_BOOL) return freak_word_lit(x ? "true" : "false");
     return freak_word_from_int(x);
 }
 static char *freak_v3_join_bytes(int64_t h, const char *sep, size_t sep_len, int64_t tag, size_t *out_len) {
@@ -7578,7 +7625,7 @@ static char *freak_v3_join_bytes(int64_t h, const char *sep, size_t sep_len, int
     size_t total = 0, capacity = 64;
     char *buffer = freak_v3_alloc(capacity, 1);
     for (int64_t i = 0; i < p->length; i++) {
-        freak_word piece = freak_v3_join_piece(p, p->data[i], tag);
+        freak_word piece = freak_v3_join_piece(p, freak_v3_slot_get(p, i), tag);
         size_t need = piece.length + (i ? sep_len : 0);
         if (need > SIZE_MAX - total - 1) freak_v3_fail("joined word is too large");
         if (total + need + 1 > capacity) {
