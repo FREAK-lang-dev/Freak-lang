@@ -3638,11 +3638,15 @@ static freak_llvm_owned_word* freak_llvm_owned_adopt_record(int64_t pointer, siz
         freak_llvm_ownership_audit_registered = true;
     }
 #endif
+#ifdef FREAK_TINY_ARENA_ENABLED
+    /* No external heap adoption may register any address in our reserved
+       mapping, even in a chunk that has never been allocated. */
     if (freak_llvm_tiny_base &&
-            (uintptr_t)pointer - (uintptr_t)freak_llvm_tiny_base < freak_llvm_tiny_used_bytes) {
+            (uintptr_t)pointer - (uintptr_t)freak_llvm_tiny_base < FREAK_TINY_CHUNKS * FREAK_TINY_CHUNK_BYTES) {
         freak_llvm_owned_word* tiny = freak_llvm_tiny_lookup((void*)(uintptr_t)pointer);
         return tiny && tiny->length == length ? tiny : NULL;
     }
+#endif
     /* Grow first (at most one entry early) so one hash serves the lookup and
        the insertion. */
     if (!freak_llvm_owned_ensure_capacity()) {
