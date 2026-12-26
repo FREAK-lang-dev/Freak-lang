@@ -825,6 +825,8 @@ task freakc_cli_main() -> void {
         give back
     }
 
+    if subcmd == "uninstall" { process::exit(cli_uninstall(args_cnt)) }
+
     -- Doctor (setup diagnostics)
     if subcmd == "doctor" {
         pilot fix_mode = false

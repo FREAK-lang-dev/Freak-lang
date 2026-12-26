@@ -47,4 +47,6 @@ src/compiler/v4/tools/preview_protocol.fk
 src/cli/bootstrap.fk
 src/cli/v4_forward.fk
 src/cli/runtime_library.fk
+src/cli/uninstall_scripts.fk
+src/cli/uninstall.fk
 src/cli/main.fk

@@ -1,0 +1,77 @@
+-- `freak uninstall`: hand over to the uninstaller built into this binary
+-- (uninstall.sh and uninstall.ps1, see tools/embed_uninstallers.py).
+-- A script does the deleting because the work outlives this program: it
+-- removes the binary, edits shell profiles or the Windows user PATH, and
+-- calls the package manager that owns this copy.
+
+task cli_uninstall_usage() -> void {
+    say "Usage: freak uninstall [--dry-run] [--yes] [--show-script]"
+    say "  --dry-run      List what would be removed, remove nothing"
+    say "  --yes          Don't ask first"
+    say "  --show-script  Print the script this runs"
+}
+
+task cli_uninstall(args_cnt: int) -> int {
+    pilot is_win = cli_is_windows()
+    pilot mut script = ""
+    if is_win { script = cli_uninstall_script_windows() } else { script = cli_uninstall_script_posix() }
+
+    pilot mut assume_yes = false
+    pilot mut dry_run = false
+    pilot mut index = 2
+    repeat until index >= args_cnt {
+        pilot flag = cli_arg(index)
+        if flag == "--yes" or flag == "-y" { assume_yes = true }
+        else if flag == "--dry-run" { dry_run = true }
+        else if flag == "--show-script" { io::write(script) give back 0 }
+        else if flag == "--help" or flag == "-h" { cli_uninstall_usage() give back 0 }
+        else {
+            say "  " + C_BRED + SYM_CROSS + " ERROR" + C_RESET + " unknown uninstall flag " + flag
+            cli_uninstall_usage()
+            give back 1
+        }
+        index += 1
+    }
+
+    -- "" for a build inside a source checkout: only installs are removed.
+    pilot home = cli_executable_payload_home()
+
+    pilot stage = cli_runtime_cache_stage()
+    if stage == 0 {
+        say "  " + C_BRED + SYM_CROSS + " ERROR" + C_RESET + " cannot create a temporary folder for the uninstaller"
+        give back 1
+    }
+    pilot folder = fs::result_word(stage)
+    pilot mut command = ""
+    pilot script_path = cli_host_path_join(folder, "uninstall.sh")
+    pilot mut written = true
+    if is_win {
+        -- The switches go through a wrapper file so neither cmd.exe nor
+        -- PowerShell reparses the install path (the same as freak upgrade).
+        pilot ps_path = cli_host_path_join(folder, "uninstall.ps1")
+        pilot launch_path = cli_host_path_join(folder, "launch.ps1")
+        pilot mut launcher = "& " + hangar_powershell_quote(ps_path)
+        if home != "" { launcher = launcher + " -Root " + hangar_powershell_quote(home) }
+        if assume_yes { launcher = launcher + " -Yes" }
+        if dry_run { launcher = launcher + " -DryRun" }
+        fs::write(ps_path, script)
+        fs::write(launch_path, launcher + "\n")
+        written = fs::exists(ps_path) and fs::exists(launch_path)
+        command = "powershell -NoProfile -ExecutionPolicy Bypass -File " + cli_quote_cmd_path(launch_path)
+    } else {
+        fs::write(script_path, script)
+        written = fs::exists(script_path)
+        command = "sh " + hangar_shell_quote(script_path)
+        if home != "" { command = command + " --root " + hangar_shell_quote(home) }
+        if assume_yes { command = command + " --yes" }
+        if dry_run { command = command + " --dry-run" }
+    }
+    pilot mut code = 1
+    if written {
+        code = process::exec(command)
+    } else {
+        say "  " + C_BRED + SYM_CROSS + " ERROR" + C_RESET + " cannot write the uninstaller to " + folder
+    }
+    cli_runtime_cache_cleanup(stage)
+    give back code
+}
