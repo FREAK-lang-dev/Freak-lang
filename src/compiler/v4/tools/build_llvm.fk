@@ -350,6 +350,8 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         diag_mir += 1
     }
     if v4_build_llvm_abort(errors, "mir") { give back }
+    -- Nothing below changes MIR either.
+    v4_mir_facts_seal(mir)
     pilot borrowck = v4_borrowck_check_mir(0, mir)
     say "v4-build-stage=borrowck diagnostics=" + word_from_int(v4_borrowck_diag_count(borrowck))
     pilot diag_borrowck = 0
