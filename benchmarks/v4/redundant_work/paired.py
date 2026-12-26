@@ -78,6 +78,8 @@ def main():
     build = scale.load_build(Path.cwd())
     tools = [args.baseline.resolve(), args.candidate.resolve()]
     manifests = [checked_manifest(tool) for tool in tools]
+    if manifests[0]["generated_c_sha256"] == manifests[1]["generated_c_sha256"]:
+        raise ValueError("Both builds used the same generated compiler C. Unset FREAK_V4_COMPILER and rebuild.")
     for key in ("clang_version", "compiler_flags", "runtime_hashes", "measurement_stages"):
         if manifests[0][key] != manifests[1][key]:
             raise ValueError(f"Compiler manifests disagree on {key}")

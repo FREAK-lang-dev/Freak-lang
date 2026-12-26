@@ -70,7 +70,7 @@ Independent review found a pressure bug in the first draft. Holding the optional
 
 [Exclusive loan pairs](../../../src/compiler/v4/crates/freak_borrowck/src/lib.fk#L8134) can conflict only if at least one path is a mutable loan. The checker now finds the first mutable path once. It returns immediately if none exists and otherwise skips only impossible pairs before that path. The original conflict test, both directions, and diagnostic order remain intact. An early mutable loan can still leave quadratic work.
 
-[Exit state analysis](../../../src/compiler/v4/crates/freak_borrowck/src/lib.fk#L7673) uses the already computed final effect of each block. Block zero runs on every path. Start with its last effect if present, or the initial state otherwise. If every recorded effect agrees, induction over successors gives that same state along every path. A separate reachability fact distinguishes an unreachable exit. A bypassable write or any disagreement falls back to the original graph walk. No borrow checks or ownership diagnostics were removed.
+[Exit state analysis](../../../src/compiler/v4/crates/freak_borrowck/src/lib.fk#L7673) uses the already computed final effect of each block. Block zero runs on every path. Start with its last effect if present, or the initial state otherwise. If every recorded effect agrees, induction over successors gives that same state along every path. A separate reachability fact distinguishes an unreachable exit. Any disagreement, including a bypassable write that changes this state, triggers the original graph walk. No borrow checks or ownership diagnostics were removed.
 
 ## Evidence from operation counts
 
@@ -142,6 +142,7 @@ Run from the checkout containing these scripts with Python 3, Git, Clang, llvm-n
 
 ```bash
 set -eu
+unset FREAK_V4_COMPILER
 D=benchmarks/v4/redundant_work
 V=src/compiler/v4
 W=$(mktemp -d)
