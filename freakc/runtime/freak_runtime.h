@@ -172,6 +172,25 @@ typedef struct freak_llvm_owned_word {
    only by freak_runtime.c. */
 extern freak_llvm_owned_word** freak_llvm_owned_buckets;
 extern unsigned freak_llvm_owned_shift;
+/* Experimental tiny-word arena: one aligned machine-word payload, including
+   its terminator. The ordinary hash registry remains the fallback. */
+#define FREAK_LLVM_TINY_WORD_BYTES 8u
+typedef struct freak_llvm_tiny_word {
+    freak_llvm_owned_word record;
+    char bytes[FREAK_LLVM_TINY_WORD_BYTES];
+} freak_llvm_tiny_word;
+extern unsigned char* freak_llvm_tiny_base;
+extern size_t freak_llvm_tiny_used_bytes;
+static inline freak_llvm_owned_word* freak_llvm_tiny_lookup(const void* data) {
+    if (!freak_llvm_tiny_base || !data) return NULL;
+    uintptr_t offset = (uintptr_t)data - (uintptr_t)freak_llvm_tiny_base;
+    const size_t payload = offsetof(freak_llvm_tiny_word, bytes);
+    if (offset >= freak_llvm_tiny_used_bytes || offset < payload ||
+            (offset - payload) % sizeof(freak_llvm_tiny_word) != 0) return NULL;
+    freak_llvm_tiny_word* block = (freak_llvm_tiny_word*)(freak_llvm_tiny_base + offset - payload);
+    return block->record.pointer == data ? &block->record : NULL;
+}
+
 /* Fibonacci hashing: the multiplier is 2^64 divided by the golden ratio, and
    the top bits of the product spread neighbouring allocations. */
 static inline size_t freak_llvm_owned_bucket(const void* pointer, unsigned shift) {
@@ -182,6 +201,8 @@ static inline size_t freak_llvm_owned_bucket(const void* pointer, unsigned shift
    lookup, so it is inline. */
 static inline freak_llvm_owned_word* freak_llvm_word_record(int64_t pointer) {
     void* data = (void*)(uintptr_t)pointer;
+    freak_llvm_owned_word* tiny = freak_llvm_tiny_lookup(data);
+    if (tiny) return tiny;
     if (!data || !freak_llvm_owned_buckets) return NULL;
     freak_llvm_owned_word* owned = freak_llvm_owned_buckets[freak_llvm_owned_bucket(data, freak_llvm_owned_shift)];
     while (owned && owned->pointer != data) owned = owned->next;
