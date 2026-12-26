@@ -51,6 +51,7 @@ The following transitions are taken from the marker file's history on
 | 9 | `ui::draw_pixels` | [`ee86e9e8`](https://github.com/FREAK-lang-dev/Freak-lang/commit/ee86e9e856e6e506874f70a8c94bab6bdf154697) |
 | 10 | `freak_crypto_wipe` | [`225f07ae`](https://github.com/FREAK-lang-dev/Freak-lang/commit/225f07ae29743ada2b5438e3c6cdf4dd48316e9b) |
 | 11 | `freak_byte_buffer_byte_at` and `freak_byte_buffer_set_byte` | [`21b05391`](https://github.com/FREAK-lang-dev/Freak-lang/commit/21b053912ddbfa491c4dcf139c697ad57817f2ff) |
+| 12 | Byte-sized `List<bool>` storage and scalar list iteration (`freak_v3_array_push_bool`, `freak_v3_array_bool_next`, `freak_v3_array_bool_count`, `freak_v3_array_scalar_next`, `freak_v3_array_scalar_ro_view`) | Introduced with this row; not released yet |
 
 The file was introduced at level 3, not 1. Its tracked history changes
 directly from 4 to 6. Levels 1, 2 and 5 do not occur in that history; this
