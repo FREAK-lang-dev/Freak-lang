@@ -856,7 +856,8 @@ Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::algorithm` (`examples/std_algorithm_native.fk`), `std::string`
 (`examples/std_string_native.fk`), `std::json_document`
 (`examples/std_json_document_native.fk`), `std::http_server`
-(`examples/std_http_server_native.fk`) and V3.5's system
+(`examples/std_http_server_native.fk`), `std::time` (`tests/v35_std_time.fk`,
+strict, in `check_v4_native_std_time`) and V3.5's system
 builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
 `examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`,
 `examples/std_tcp_native.fk`).

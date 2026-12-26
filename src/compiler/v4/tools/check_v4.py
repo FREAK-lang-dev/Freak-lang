@@ -20212,6 +20212,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_incremental,
         check_v4_native_std,
         check_v4_native_std_http,
+        check_v4_native_std_time,
         check_v4_native_std_meiya,
         check_v4_native_ui,
     )
@@ -22892,6 +22893,21 @@ NATIVE_STD_HTTP_REQUESTS = (
 # tests/v35_std_http_client.fk's own check counts (offline, then online),
 # the same numbers tests/v3_std_library.py expects from V3.5.
 NATIVE_STD_HTTP_FIXTURE_CHECKS = (10, 18)
+
+
+def check_v4_native_std_time() -> None:
+    """std::time through V4: V3.5's own contract file, unchanged, as a strict program."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import v3_std_time  # noqa: E402  (the shared output check)
+    executable = RUNTIME_BUILD_ROOT / ("tier4_std_time" + (".exe" if sys.platform == "win32" else ".native"))
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(v3_std_time.CONTRACT), "-o", str(executable)],
+        label="V4 build command: std::time contract", timeout_seconds=300, memory_limit_mb=1024,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the std::time contract:\n{built.stdout}{built.stderr}")
+    print(f"V4 native std::time: {v3_std_time.run_contract(executable)} checks")
 
 
 def check_v4_native_std_http() -> None:
