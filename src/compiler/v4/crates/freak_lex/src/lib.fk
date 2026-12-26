@@ -155,10 +155,12 @@ task v4_lex_boundaries_handle(stream_id: int) -> int {
 }
 
 task v4_lex_index_token_span(stream_id: int, span: word) -> void {
+    v4_lex_index_token_range(stream_id, v4_span_start(span), v4_span_end(span))
+}
+
+task v4_lex_index_token_range(stream_id: int, start: int, end: int) -> void {
     pilot bounds = v4_lex_boundaries_handle(stream_id)
     if bounds < 0 { give back }
-    pilot start = v4_span_start(span)
-    pilot end = v4_span_end(span)
     pilot count = array_len(bounds)
     if count > 2 {
         if start < word_to_int(array_get(bounds, count - 2)) {
@@ -238,13 +240,26 @@ task v4_lex_stream_file(stream_id: int) -> int {
 }
 
 task v4_lex_add_token(stream_id: int, tok_type: word, value: word, span: word, line_no: int, col_no: int) -> void {
+    v4_lex_store_token(stream_id, tok_type, value, span, line_no, col_no)
+    v4_lex_index_token_span(stream_id, span)
+    v4_lex_advance_stream_revision(stream_id)
+}
+
+-- The lexer already has the offsets as numbers: index them directly instead of
+-- reading them back out of the span it just wrote. start and end are never
+-- negative here, so both routes index the same pair.
+task v4_lex_add_token_range(stream_id: int, tok_type: word, value: word, file_id: int, start: int, end: int, line_no: int, col_no: int) -> void {
+    v4_lex_store_token(stream_id, tok_type, value, v4_span_new(word_from_int(file_id), start, end), line_no, col_no)
+    v4_lex_index_token_range(stream_id, start, end)
+    v4_lex_advance_stream_revision(stream_id)
+}
+
+task v4_lex_store_token(stream_id: int, tok_type: word, value: word, span: word, line_no: int, col_no: int) -> void {
     array_push(v4_lex_types_handle(stream_id), tok_type)
     array_push(v4_lex_values_handle(stream_id), value)
     array_push(v4_lex_spans_handle(stream_id), span)
     array_push(v4_lex_lines_handle(stream_id), word_from_int(line_no))
     array_push(v4_lex_cols_handle(stream_id), word_from_int(col_no))
-    v4_lex_index_token_span(stream_id, span)
-    v4_lex_advance_stream_revision(stream_id)
 }
 
 task v4_lex_add_diag(stream_id: int, severity: int, span: word, message: word, help: word) -> void {
@@ -302,8 +317,13 @@ task v4_lex_token_syntax_value(stream_id: int, token_id: int) -> word {
         give back ""
     }
     pilot kind = v4_lex_token_type(stream_id, token_id)
-    if kind == v4_tok_string or kind == v4_tok_char or kind == v4_tok_trivia or kind == v4_tok_eof {
-        give back ""
+    -- Most tokens are names, keywords and numbers. Only a kind that starts
+    -- with c, e, s or t can be one of the four without a syntax value.
+    pilot initial = kind.byte_at(0)
+    if initial == 115 or initial == 116 or initial == 99 or initial == 101 {
+        if kind == v4_tok_string or kind == v4_tok_char or kind == v4_tok_trivia or kind == v4_tok_eof {
+            give back ""
+        }
     }
     give back v4_lex_token_value(stream_id, token_id)
 }
@@ -334,32 +354,54 @@ task v4_lex_char_at(text: word, pos: int) -> word {
     give back text.char_at(pos)
 }
 
+-- Character classes work on byte values. The word forms take one character;
+-- the _at forms read a position of the source without making a word for it.
+-- Outside the text both answer false (byte_at gives -1).
+task v4_lex_byte_is_digit(code: int) -> bool {
+    give back code >= 48 and code <= 57
+}
+
+task v4_lex_byte_is_alpha(code: int) -> bool {
+    give back (code >= 97 and code <= 122) or (code >= 65 and code <= 90)
+}
+
+task v4_lex_byte_is_ident_continue(code: int) -> bool {
+    give back v4_lex_byte_is_alpha(code) or code == 95 or v4_lex_byte_is_digit(code)
+}
+
+task v4_lex_single_byte(ch: word) -> int {
+    if ch.byte_at(1) >= 0 { give back 0 - 1 }
+    give back ch.byte_at(0)
+}
+
 task v4_lex_is_digit(ch: word) -> bool {
-    give back ch == "0" or ch == "1" or ch == "2" or ch == "3" or ch == "4" or ch == "5" or ch == "6" or ch == "7" or ch == "8" or ch == "9"
+    give back v4_lex_byte_is_digit(v4_lex_single_byte(ch))
 }
 
 task v4_lex_is_alpha(ch: word) -> bool {
-    if ch == "a" or ch == "b" or ch == "c" or ch == "d" or ch == "e" or ch == "f" or ch == "g" or ch == "h" or ch == "i" or ch == "j" or ch == "k" or ch == "l" or ch == "m" {
-        give back true
-    }
-    if ch == "n" or ch == "o" or ch == "p" or ch == "q" or ch == "r" or ch == "s" or ch == "t" or ch == "u" or ch == "v" or ch == "w" or ch == "x" or ch == "y" or ch == "z" {
-        give back true
-    }
-    if ch == "A" or ch == "B" or ch == "C" or ch == "D" or ch == "E" or ch == "F" or ch == "G" or ch == "H" or ch == "I" or ch == "J" or ch == "K" or ch == "L" or ch == "M" {
-        give back true
-    }
-    if ch == "N" or ch == "O" or ch == "P" or ch == "Q" or ch == "R" or ch == "S" or ch == "T" or ch == "U" or ch == "V" or ch == "W" or ch == "X" or ch == "Y" or ch == "Z" {
-        give back true
-    }
-    give back false
+    give back v4_lex_byte_is_alpha(v4_lex_single_byte(ch))
 }
 
 task v4_lex_is_ident_start(ch: word) -> bool {
-    give back v4_lex_is_alpha(ch) or ch == "_"
+    pilot code = v4_lex_single_byte(ch)
+    give back v4_lex_byte_is_alpha(code) or code == 95
 }
 
 task v4_lex_is_ident_continue(ch: word) -> bool {
-    give back v4_lex_is_ident_start(ch) or v4_lex_is_digit(ch)
+    give back v4_lex_byte_is_ident_continue(v4_lex_single_byte(ch))
+}
+
+task v4_lex_digit_at(text: word, pos: int) -> bool {
+    give back v4_lex_byte_is_digit(text.byte_at(pos))
+}
+
+task v4_lex_ident_start_at(text: word, pos: int) -> bool {
+    pilot code = text.byte_at(pos)
+    give back v4_lex_byte_is_alpha(code) or code == 95
+}
+
+task v4_lex_ident_continue_at(text: word, pos: int) -> bool {
+    give back v4_lex_byte_is_ident_continue(text.byte_at(pos))
 }
 
 task v4_lex_number_suffix_has_boundary(text: word, pos: int) -> bool {
@@ -427,7 +469,7 @@ task v4_lex_is_radix_literal_start(text: word, pos: int) -> bool {
     if v4_lex_char_at(text, pos) != "0" { give back false }
     pilot mark = v4_lex_char_at(text, pos + 1)
     if mark != "x" and mark != "X" and mark != "b" and mark != "B" { give back false }
-    give back v4_lex_is_ident_continue(v4_lex_char_at(text, pos + 2))
+    give back v4_lex_ident_continue_at(text, pos + 2)
 }
 
 task v4_lex_radix_digit_value(ch: word) -> int {
@@ -525,7 +567,7 @@ task v4_lex_char_literal_len(text: word, pos: int) -> int {
         }
         give back 0
     }
-    if v4_lex_is_newline(v4_lex_char_at(text, pos + 1)) {
+    if v4_lex_newline_at(text, pos + 1) {
         give back 0
     }
     if v4_lex_char_at(text, pos + 2) == "'" {
@@ -545,11 +587,11 @@ task v4_lex_lifetime_len(text: word, pos: int) -> int {
     if v4_lex_char_at(text, pos) != "'" {
         give back 0
     }
-    if v4_lex_is_ident_start(v4_lex_char_at(text, pos + 1)) == false {
+    if v4_lex_ident_start_at(text, pos + 1) == false {
         give back 0
     }
     pilot idx = pos + 2
-    repeat until v4_lex_is_ident_continue(v4_lex_char_at(text, idx)) == false {
+    repeat until v4_lex_ident_continue_at(text, idx) == false {
         idx += 1
     }
     give back idx - pos
@@ -557,6 +599,15 @@ task v4_lex_lifetime_len(text: word, pos: int) -> int {
 
 task v4_lex_is_horizontal_space(ch: word) -> bool {
     give back ch == " " or ch == "\t" or ch == "\r"
+}
+
+task v4_lex_horizontal_space_at(text: word, pos: int) -> bool {
+    pilot code = text.byte_at(pos)
+    give back code == 32 or code == 9 or code == 13
+}
+
+task v4_lex_newline_at(text: word, pos: int) -> bool {
+    give back text.byte_at(pos) == 10
 }
 
 task v4_lex_is_newline(ch: word) -> bool {
@@ -760,7 +811,7 @@ task v4_lex_text_find(text: word, needle: word, from: int) -> int {
 task v4_lex_text_has_line_start_done(text: word, base: int) -> bool {
     pilot at = v4_lex_text_find(text, "done", 0)
     repeat until at < 0 {
-        if not v4_lex_is_ident_continue(v4_lex_char_at(text, at + 4)) and (at == 0 or not v4_lex_is_ident_continue(v4_lex_char_at(text, at - 1))) and v4_lex_done_closes_block(text, at, base) {
+        if not v4_lex_ident_continue_at(text, at + 4) and (at == 0 or not v4_lex_ident_continue_at(text, at - 1)) and v4_lex_done_closes_block(text, at, base) {
             give back true
         }
         at = v4_lex_text_find(text, "done", at + 4)
@@ -776,7 +827,7 @@ task v4_lex_is_block_header_word(value: word) -> bool {
 
 task v4_lex_text_indent_at(text: word, line_start: int) -> int {
     pilot at = line_start
-    repeat until not v4_lex_is_horizontal_space(v4_lex_char_at(text, at)) { at += 1 }
+    repeat until not v4_lex_horizontal_space_at(text, at) { at += 1 }
     give back at - line_start
 }
 
@@ -897,47 +948,47 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
 
         if v4_lex_is_newline(ch) {
             if opens != "" and v4_lex_text_find(opens, "," + word_from_int(start_pos) + ",", 0) >= 0 {
-                v4_lex_add_token(stream_id, v4_tok_symbol, "{", v4_span_new(word_from_int(file_id), base + start_pos, base + start_pos), start_line, start_col)
+                v4_lex_add_token_range(stream_id, v4_tok_symbol, "{", file_id, base + start_pos, base + start_pos, start_line, start_col)
             }
             pos += 1
             line_no += 1
             col_no = 1
-            v4_lex_add_token(stream_id, v4_tok_trivia, "\n", v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, v4_tok_trivia, "\n", file_id, base + start_pos, base + pos, start_line, start_col)
         } else if v4_lex_is_horizontal_space(ch) {
-            repeat until pos >= text_len or not v4_lex_is_horizontal_space(v4_lex_char_at(text, pos)) {
+            repeat until pos >= text_len or not v4_lex_horizontal_space_at(text, pos) {
                 pos += 1
                 col_no += 1
             }
-            v4_lex_add_token(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), file_id, base + start_pos, base + pos, start_line, start_col)
         } else if ch == "-" and v4_lex_char_at(text, pos + 1) == "-" {
-            repeat until pos >= text_len or v4_lex_is_newline(v4_lex_char_at(text, pos)) {
+            repeat until pos >= text_len or v4_lex_newline_at(text, pos) {
                 pos += 1
                 col_no += 1
             }
-            v4_lex_add_token(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), file_id, base + start_pos, base + pos, start_line, start_col)
         } else if v4_lex_is_ident_start(ch) {
-            repeat until pos >= text_len or not v4_lex_is_ident_continue(v4_lex_char_at(text, pos)) {
+            repeat until pos >= text_len or not v4_lex_ident_continue_at(text, pos) {
                 pos += 1
                 col_no += 1
             }
             pilot ident_text = v4_slice(text, start_pos, pos)
             pilot canonical_keyword = v4_lex_canonical_keyword_word(ident_text)
             if v4_lex_is_bool_word(ident_text) {
-                v4_lex_add_token(stream_id, v4_tok_bool, ident_text, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+                v4_lex_add_token_range(stream_id, v4_tok_bool, ident_text, file_id, base + start_pos, base + pos, start_line, start_col)
             } else if canonical_keyword == "done" and v4_lex_done_closes_block(text, start_pos, base) {
                 -- Bible 1.2: `{}` and `done` are identical block delimiters.
                 -- A `done` that starts its line closes the innermost block,
                 -- so every later stage reads it as the `}` it stands for.
-                v4_lex_add_token(stream_id, v4_tok_symbol, "}", v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+                v4_lex_add_token_range(stream_id, v4_tok_symbol, "}", file_id, base + start_pos, base + pos, start_line, start_col)
             } else if canonical_keyword != "" {
-                v4_lex_add_token(stream_id, v4_tok_keyword, canonical_keyword, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+                v4_lex_add_token_range(stream_id, v4_tok_keyword, canonical_keyword, file_id, base + start_pos, base + pos, start_line, start_col)
             } else {
-                v4_lex_add_token(stream_id, v4_tok_ident, ident_text, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+                v4_lex_add_token_range(stream_id, v4_tok_ident, ident_text, file_id, base + start_pos, base + pos, start_line, start_col)
             }
         } else if v4_lex_is_radix_literal_start(text, pos) {
             pos += 2
             col_no += 2
-            repeat until pos >= text_len or not v4_lex_is_ident_continue(v4_lex_char_at(text, pos)) {
+            repeat until pos >= text_len or not v4_lex_ident_continue_at(text, pos) {
                 pos += 1
                 col_no += 1
             }
@@ -953,17 +1004,17 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
             }
             v4_lex_add_token(stream_id, v4_tok_int, radix_value, radix_span, start_line, start_col)
         } else if v4_lex_is_digit(ch) {
-            repeat until pos >= text_len or not v4_lex_is_digit(v4_lex_char_at(text, pos)) {
+            repeat until pos >= text_len or not v4_lex_digit_at(text, pos) {
                 pos += 1
                 col_no += 1
             }
             pilot number_type = v4_tok_int
             if v4_lex_char_at(text, pos) == "." {
-                if v4_lex_is_digit(v4_lex_char_at(text, pos + 1)) {
+                if v4_lex_digit_at(text, pos + 1) {
                     number_type = v4_tok_float
                     pos += 1
                     col_no += 1
-                    repeat until pos >= text_len or not v4_lex_is_digit(v4_lex_char_at(text, pos)) {
+                    repeat until pos >= text_len or not v4_lex_digit_at(text, pos) {
                         pos += 1
                         col_no += 1
                     }
@@ -981,43 +1032,43 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
             }
             -- A number may not run straight into letters: 0xFF, 0b101, 12abc.
             -- Keep the whole run in one token so recovery and editors see it.
-            if pos < text_len and v4_lex_is_ident_continue(v4_lex_char_at(text, pos)) {
-                repeat until pos >= text_len or not v4_lex_is_ident_continue(v4_lex_char_at(text, pos)) {
+            if pos < text_len and v4_lex_ident_continue_at(text, pos) {
+                repeat until pos >= text_len or not v4_lex_ident_continue_at(text, pos) {
                     pos += 1
                     col_no += 1
                 }
                 pilot bad_text = v4_slice(text, start_pos, pos)
                 v4_lex_add_diag(stream_id, v4_diag_error, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), v4_lex_malformed_number_message(bad_text), v4_lex_malformed_number_help(bad_text))
             }
-            v4_lex_add_token(stream_id, number_type, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, number_type, v4_slice(text, start_pos, pos), file_id, base + start_pos, base + pos, start_line, start_col)
         } else if v4_lex_char_literal_len(text, pos) > 0 {
             pilot char_len = v4_lex_char_literal_len(text, pos)
             pilot char_value = v4_lex_char_literal_value(text, pos, char_len)
             pos += char_len
             col_no += char_len
-            v4_lex_add_token(stream_id, v4_tok_char, char_value, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, v4_tok_char, char_value, file_id, base + start_pos, base + pos, start_line, start_col)
         } else if v4_lex_lifetime_len(text, pos) > 0 {
             pilot lifetime_len = v4_lex_lifetime_len(text, pos)
             pos += lifetime_len
             col_no += lifetime_len
-            v4_lex_add_token(stream_id, v4_tok_lifetime, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, v4_tok_lifetime, v4_slice(text, start_pos, pos), file_id, base + start_pos, base + pos, start_line, start_col)
         } else if ch == "\"" {
             pos += 1
             col_no += 1
             pilot string_start = pos
             pilot closed = false
             repeat until pos >= text_len or closed {
-                pilot str_ch = v4_lex_char_at(text, pos)
-                if str_ch == "\"" {
+                pilot str_code = text.byte_at(pos)
+                if str_code == 34 {
                     closed = true
-                } else if str_ch == "\\" {
+                } else if str_code == 92 {
                     pos += 1
                     col_no += 1
                     if pos < text_len {
                         pos += 1
                         col_no += 1
                     }
-                } else if v4_lex_is_newline(str_ch) {
+                } else if str_code == 10 {
                     closed = true
                 } else {
                     pos += 1
@@ -1031,7 +1082,7 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
             } else {
                 v4_lex_add_diag(stream_id, v4_diag_error, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), "unterminated string literal", "add a closing quote before the line ends")
             }
-            v4_lex_add_token(stream_id, v4_tok_string, v4_slice(text, string_start, string_end), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, v4_tok_string, v4_slice(text, string_start, string_end), file_id, base + start_pos, base + pos, start_line, start_col)
         } else if ch == "&" and v4_lex_char_at(text, pos + 1) == "&" {
             -- C-family '&&' is not FREAK: name the spelling instead of two bitwise '&'.
             pos += 2
@@ -1049,7 +1100,7 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
             }
             pos += sym_len
             col_no += sym_len
-            v4_lex_add_token(stream_id, v4_tok_symbol, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            v4_lex_add_token_range(stream_id, v4_tok_symbol, v4_slice(text, start_pos, pos), file_id, base + start_pos, base + pos, start_line, start_col)
         } else {
             pos += 1
             col_no += 1
@@ -1059,7 +1110,7 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
         }
     }
 
-    v4_lex_add_token(stream_id, v4_tok_eof, "", v4_span_new(word_from_int(file_id), base + pos, base + pos), line_no, col_no)
+    v4_lex_add_token_range(stream_id, v4_tok_eof, "", file_id, base + pos, base + pos, line_no, col_no)
     give back stream_id
 }
 
