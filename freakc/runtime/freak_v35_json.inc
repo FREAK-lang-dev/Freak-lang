@@ -392,6 +392,21 @@ static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *leng
     unsigned char *text = freak_json_reserve(p->doc, cap + 1);
     size_t used = 0;
     while (p->pos < p->length) {
+        /* Copy ordinary bytes in runs, leaving quotes, backslashes and
+           control bytes to the strict decoder below. The source copy has
+           the same 16-byte padding used by freak_json_scan above. */
+        unsigned high = 0;
+        const unsigned char *from = p->data + p->pos;
+        const unsigned char *stop = freak_json_scan(from, &high);
+        size_t span = (size_t)(stop - from);
+        if (span > cap - used) {
+            freak_json_error(p->doc, p->pos + cap - used, "string size limit exceeded"); break;
+        }
+        if (span) {
+            memcpy(text + used, from, span);
+            used += span; p->pos += span;
+            if (p->pos == p->length) break;
+        }
         size_t char_pos = p->pos;
         unsigned char ch = p->data[p->pos++];
         if (ch == '"') {
@@ -447,24 +462,34 @@ failed:
     return NULL;
 }
 static bool freak_json_digit(unsigned char ch) { return ch >= '0' && ch <= '9'; }
-static size_t freak_json_number_end(const unsigned char *data, size_t length, size_t start) {
+/* Only the parser's owned input has the zero-padded tail. Constructors pass
+   false and retain their exact bounded scan. One grammar, two safe bounds. */
+static inline size_t freak_json_number_end(const unsigned char *data, size_t length, size_t start, bool padded) {
     size_t i = start;
     if (i < length && data[i] == '-') i++;
     if (i == length) return start;
     if (data[i] == '0') i++;
-    else if (data[i] >= '1' && data[i] <= '9') { do i++; while (i < length && freak_json_digit(data[i])); }
+    else if (data[i] >= '1' && data[i] <= '9') { do i++; while ((padded || i < length) && freak_json_digit(data[i])); }
     else return start;
     if (i < length && data[i] == '.') {
         i++; size_t digits = i;
-        while (i < length && freak_json_digit(data[i])) i++;
+        while ((padded || i < length) && freak_json_digit(data[i])) i++;
         if (i == digits) return start;
     }
     if (i < length && (data[i] == 'e' || data[i] == 'E')) {
         i++; if (i < length && (data[i] == '+' || data[i] == '-')) i++;
-        size_t digits = i; while (i < length && freak_json_digit(data[i])) i++;
+        size_t digits = i; while ((padded || i < length) && freak_json_digit(data[i])) i++;
         if (i == digits) return start;
     }
     return i;
+}
+static inline uint32_t freak_json_parse_number(freak_json_parser *p, size_t start) {
+    size_t end = freak_json_number_end(p->data, p->length, start, true);
+    if (end == start) { freak_json_error(p->doc, start, "invalid JSON number grammar"); return 0; }
+    if (!freak_json_text_budget(p->doc, end - start, FREAK_JSON_NUMBER_LIMIT, start)) return 0;
+    uint32_t index = freak_json_add_node(p->doc, 3, start); if (!index) return 0;
+    p->doc->nodes[index - 1].text = (unsigned char *)p->data + start;
+    p->doc->nodes[index - 1].text_length = end - start; p->pos = end; return index;
 }
 static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
     if (depth > FREAK_JSON_DEPTH_LIMIT) { freak_json_error(p->doc, p->pos, "nesting depth limit exceeded"); return 0; }
@@ -501,7 +526,14 @@ static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
                 }
                 p->pos++;
             }
-            uint32_t child = freak_json_parse_value(p, depth + 1);
+            /* The array loop has already consumed whitespace and checked the
+               closing delimiter. Dispatch numbers directly to the same
+               checked implementation, with the original depth gate. */
+            uint32_t child;
+            if (kind == 5 && depth < FREAK_JSON_DEPTH_LIMIT && p->pos < p->length &&
+                (p->data[p->pos] == '-' || freak_json_digit(p->data[p->pos])))
+                child = freak_json_parse_number(p, p->pos);
+            else child = freak_json_parse_value(p, depth + 1);
             if (!child) return 0;
             if (dense && child == index + 1 + dense_count) {
                 p->doc->nodes[child - 1].parent = index;
@@ -537,14 +569,7 @@ static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
         p->pos += length; uint32_t index = freak_json_add_node(p->doc, ch == 'n' ? 1 : 2, start);
         if (index) p->doc->nodes[index - 1].boolean = ch == 't'; return index;
     }
-    if (ch == '-' || freak_json_digit(ch)) {
-        size_t end = freak_json_number_end(p->data, p->length, start);
-        if (end == start) { freak_json_error(p->doc, start, "invalid JSON number grammar"); return 0; }
-        if (!freak_json_text_budget(p->doc, end - start, FREAK_JSON_NUMBER_LIMIT, start)) return 0;
-        uint32_t index = freak_json_add_node(p->doc, 3, start); if (!index) return 0;
-        p->doc->nodes[index - 1].text = (unsigned char *)p->data + start;
-        p->doc->nodes[index - 1].text_length = end - start; p->pos = end; return index;
-    }
+    if (ch == '-' || freak_json_digit(ch)) return freak_json_parse_number(p, start);
     freak_json_error(p->doc, start, "expected JSON value"); return 0;
 }
 static int64_t freak_json_parse(const unsigned char *data, size_t length) {
@@ -617,7 +642,7 @@ int64_t freak_json_document_make_bool(int64_t doc, int64_t value) {
 }
 static int64_t freak_json_make_text(int64_t doc, const unsigned char *data, size_t length, int kind) {
     freak_json_document *d = freak_json_require(doc); if (d->error[0]) return 0;
-    if (kind == 3 && (!length || freak_json_number_end(data, length, 0) != length)) {
+    if (kind == 3 && (!length || freak_json_number_end(data, length, 0, false) != length)) {
         freak_json_error(d, 0, "invalid JSON number grammar"); return 0;
     }
     if (kind == 4 && !freak_system_utf8_valid((const char *)data, length)) {
