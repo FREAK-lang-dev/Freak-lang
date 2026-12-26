@@ -28,8 +28,10 @@ typedef struct {
     uint32_t parent;
     unsigned char *text;
     uint32_t text_length;
-    /* capacity 0 with count > 0: a parsed container whose edges live in the
-       document's chunks; attach copies them out before growing. */
+    /* capacity 0 with count > 0: parsed container. An array with NULL edges
+       has contiguous direct child indices immediately after the parent;
+       otherwise the edges live in document chunks. On append, materialize
+       either representation into ordinary owned edges before growing. */
     freak_json_edge *edges;
     uint32_t count, capacity;
     uint32_t *key_table;
@@ -270,7 +272,14 @@ static bool freak_json_attach(freak_json_document *d, uint32_t parent, uint32_t 
         size_t cap = n->count ? n->count * 2 : 4;
         freak_json_edge *grown = realloc(n->capacity ? n->edges : NULL, cap * sizeof(*grown));
         if (!grown) freak_json_fail("out of memory growing child list");
-        if (!n->capacity && n->count) memcpy(grown, n->edges, n->count * sizeof(*grown));
+        if (!n->capacity && n->count) {
+            if (n->edges) memcpy(grown, n->edges, n->count * sizeof(*grown));
+            else {
+                /* The implicit representation is used only by arrays. */
+                for (uint32_t i = 0; i < n->count; i++)
+                    grown[i] = (freak_json_edge){parent + 1 + i, 0, NULL};
+            }
+        }
         n->edges = grown; n->capacity = cap; d->node_heap = true;
     }
     if (n->kind == 6 && n->count >= 8 && (n->count + 1) * 2 >= n->key_capacity) { freak_json_key_grow(n, n->edges, n->count); d->node_heap = true; }
@@ -473,6 +482,10 @@ static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
         int kind = ch == '[' ? 5 : 6; unsigned char close = ch == '[' ? ']' : '}';
         uint32_t index = freak_json_add_node(p->doc, kind, start); if (!index) return 0;
         size_t base = freak_json_stack_used;
+        /* Flat parsed arrays need no edge array. Keep indices implicit until
+           a nested child creates a gap, then materialize the prefix. */
+        bool dense = kind == 5;
+        uint32_t dense_count = 0;
         p->pos++; freak_json_space(p);
         if (p->pos < p->length && p->data[p->pos] == close) { p->pos++; return index; }
         for (;;) {
@@ -490,10 +503,25 @@ static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
             }
             uint32_t child = freak_json_parse_value(p, depth + 1);
             if (!child) return 0;
-            if (!freak_json_push(p->doc, index, base, child, key, key_length, key_pos)) return 0;
+            if (dense && child == index + 1 + dense_count) {
+                p->doc->nodes[child - 1].parent = index;
+                dense_count++;
+            } else {
+                if (dense) {
+                    for (uint32_t i = 0; i < dense_count; i++)
+                        if (!freak_json_push(p->doc, index, base, index + 1 + i, NULL, 0, key_pos)) return 0;
+                    dense = false;
+                }
+                if (!freak_json_push(p->doc, index, base, child, key, key_length, key_pos)) return 0;
+            }
             freak_json_space(p);
             if (p->pos == p->length) { freak_json_error(p->doc, p->pos, "unterminated container"); return 0; }
-            if (p->data[p->pos] == close) { p->pos++; freak_json_close(p->doc, index, base); return index; }
+            if (p->data[p->pos] == close) {
+                p->pos++;
+                if (dense) p->doc->nodes[index - 1].count = dense_count;
+                else freak_json_close(p->doc, index, base);
+                return index;
+            }
             if (p->data[p->pos] != ',') { freak_json_error(p->doc, p->pos, "expected comma or container end"); return 0; }
             p->pos++; freak_json_space(p);
         }
@@ -547,7 +575,9 @@ int64_t freak_json_document_count(int64_t doc, int64_t node) {
 }
 int64_t freak_json_document_array_get(int64_t doc, int64_t node, int64_t index) {
     freak_json_document *d = freak_json_require(doc); freak_json_node *n = freak_json_typed(d, node, 5);
-    if (index < 0 || (uint64_t)index >= n->count) return 0; return freak_json_view(d, n->edges[index].child);
+    if (index < 0 || (uint64_t)index >= n->count) return 0;
+    uint32_t parent = (uint32_t)(n - d->nodes) + 1;
+    return freak_json_view(d, n->edges ? n->edges[index].child : parent + 1 + (uint32_t)index);
 }
 int64_t freak_json_document_object_get(int64_t doc, int64_t node, freak_word key) {
     freak_json_document *d = freak_json_require(doc); freak_json_node *n = freak_json_typed(d, node, 6);
@@ -606,7 +636,10 @@ int64_t freak_json_document_make_array(int64_t doc) { freak_json_document *d = f
 int64_t freak_json_document_make_object(int64_t doc) { freak_json_document *d = freak_json_require(doc); return freak_json_view(d, freak_json_add_node(d, 6, 0)); }
 static unsigned freak_json_height(freak_json_document *d, uint32_t index) {
     freak_json_node *n = &d->nodes[index - 1]; unsigned height = 1;
-    for (size_t i = 0; i < n->count; i++) { unsigned child = 1 + freak_json_height(d, n->edges[i].child); if (child > height) height = child; }
+    for (uint32_t i = 0; i < n->count; i++) {
+        unsigned child = 1 + freak_json_height(d, n->edges ? n->edges[i].child : index + 1 + i);
+        if (child > height) height = child;
+    }
     return height;
 }
 static bool freak_json_attachable(freak_json_document *d, uint32_t parent, uint32_t child) {
@@ -691,7 +724,7 @@ static bool freak_json_serialize_node(freak_json_output *out, uint32_t index) {
     for (size_t i = 0; i < n->count; i++) {
         if (i && !freak_json_emit_char(out, ',')) return false;
         if (n->kind == 6 && (!freak_json_quote(out, n->edges[i].key, n->edges[i].key_length) || !freak_json_emit_char(out, ':'))) return false;
-        if (!freak_json_serialize_node(out, n->edges[i].child)) return false;
+        if (!freak_json_serialize_node(out, n->edges ? n->edges[i].child : index + 1 + (uint32_t)i)) return false;
     }
     return freak_json_emit_char(out, n->kind == 5 ? ']' : '}');
 }
