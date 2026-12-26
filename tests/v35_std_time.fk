@@ -1,0 +1,213 @@
+-- std::time contract, one "ok" or "FAIL" line per check, run by
+-- tests/v3_std_time.py. The same file builds on V3.5 (LLVM and C) and on V4,
+-- which is why it has no root counters and clones a value it uses again.
+-- Expected values come from .NET 8 (InvariantCulture) and from Python's
+-- zoneinfo on the IANA database, never from std/time.fk.
+use std::time::{DateTime, Duration, DurationRead, Instant, PeriodicTimer, Stopwatch, TimeZone}
+use std::time::{datetime_days_in_month, datetime_epoch, datetime_from_filetime, datetime_from_ms, datetime_from_seconds, datetime_from_ticks, datetime_in, datetime_is_leap_year, datetime_local, datetime_now, datetime_now_in, datetime_parse, datetime_parse_exact, datetime_parse_in, datetime_today, datetime_utc, datetime_utc_now}
+use std::time::{duration_days, duration_from_seconds, duration_hours, duration_minutes, duration_ms, duration_of, duration_parse, duration_seconds, duration_ticks, duration_us}
+use std::time::{instant_now, periodic_timer, sleep_for, sleep_until, stopwatch_new, stopwatch_start_new, time_unix, timezone_count, timezone_data_version, timezone_find, timezone_local, timezone_name_at, timezone_utc}
+
+task same(label: word, want: word, got_: word) -> void {
+    if want == got_ {
+        say "ok " + label
+    } else {
+        say "FAIL " + label + ": wanted [" + want + "], got [" + got_ + "]"
+    }
+}
+
+task same_int(label: word, want: int, got_: int) -> void { same(label, "{want}", "{got_}") }
+
+task holds(label: word, ok_: bool) -> void {
+    if ok_ {
+        say "ok " + label
+    } else {
+        say "FAIL " + label
+    }
+}
+
+task instants() -> void {
+    pilot t = datetime_from_ms(1798308636123)
+    same("epoch ms", "2026-12-26T18:10:36.123Z", t.iso())
+    same("text", "2026-12-26 18:10:36", t.text())
+    same("bucharest", "2026-12-26T20:10:36.123+02:00", t.in_zone("Europe/Bucharest").iso())
+    same("windows name, any case", "2026-12-26T19:10:36.123+01:00", t.in_zone("w. europe standard time").iso())
+    same("offset zone", "2026-12-26T12:40:36.123-05:30", t.in_zone("-05:30").iso())
+    same("utc prefix", "UTC+05:45", t.in_zone("utc+05:45").zone_name())
+    same_int("ms back", 1798308636123, t.to_ms())
+    same_int("seconds back", 1798308636, t.to_seconds())
+    same_int("ticks back", 639339054361230000, t.utc_ticks())
+    same("from ticks", "2026-12-26T18:10:36.123Z", datetime_from_ticks(639339054361230000).iso())
+    same_int("filetime", 134427822361230000, t.to_filetime())
+    same("from filetime", "2026-12-26T18:10:36.123Z", datetime_from_filetime(134427822361230000).iso())
+    same("ms read as a filetime", "1601-01-03T01:57:10.8636123Z", datetime_from_filetime(1798308636123).iso())
+    same("before 1970", "1969-12-31T23:59:59.999Z", datetime_from_ms(-1).iso())
+    same_int("before 1970 back", -1, datetime_from_ms(-1).to_ms())
+    same("epoch", "1970-01-01T00:00:00Z", datetime_epoch().iso())
+    same("parts", "2026 12 26 18 10 36 123 6 360 52 2026", "{t.year()} {t.month()} {t.day()} {t.hour()} {t.minute()} {t.second()} {t.millisecond()} {t.day_of_week()} {t.day_of_year()} {t.iso_week()} {t.iso_week_year()}")
+    same("names", "Saturday December", t.day_name() + " " + t.month_name())
+    same("iso week over new year", "53 2026", "{datetime_utc(2027, 1, 3, 0, 0, 0).iso_week()} {datetime_utc(2027, 1, 3, 0, 0, 0).iso_week_year()}")
+    same("time of day", "18:10:36.1230000", t.time_of_day().text())
+    same("date", "2026-12-26T00:00:00Z", t.date().iso())
+}
+
+task curses() -> void {
+    holds("30 February", datetime_utc(2026, 2, 30, 0, 0, 0).cursed())
+    same("why", "no such date or time of day", datetime_utc(2026, 2, 30, 0, 0, 0).curse())
+    same("written out", "(cursed: no such date or time of day)", datetime_utc(2026, 2, 30, 0, 0, 0).iso())
+    same("no zone", "no such time zone", datetime_epoch().in_zone("Mars/Olympus").curse())
+    holds("find no zone", timezone_find("Mars/Olympus").cursed())
+    same("too far", "outside the years 0001 to 9999", datetime_utc(9999, 12, 31, 0, 0, 0).add_days(1).curse())
+    holds("huge step", datetime_epoch().add_seconds(9223372036854775807).cursed())
+    holds("huge months", datetime_epoch().add_months(-9223372036854775807).cursed())
+    holds("huge ms", datetime_from_ms(9223372036854775807).cursed())
+    holds("stays cursed", datetime_utc(2026, 13, 1, 0, 0, 0).add_days(1).add_months(1).to_utc().cursed())
+    holds("fine", not datetime_epoch().cursed())
+    same("bad pattern", "(cursed: 'q' isn't a date format)", datetime_epoch().format("q"))
+}
+
+task steps() -> void {
+    pilot jan = datetime_utc(2024, 1, 31, 12, 0, 0)
+    same("month end", "2024-02-29T12:00:00Z", jan.add_months(1).iso())
+    same("months back", "2023-11-30T12:00:00Z", jan.add_months(-2).iso())
+    same("leap day plus a year", "2025-02-28T00:00:00Z", datetime_utc(2024, 2, 29, 0, 0, 0).add_years(1).iso())
+    same("days", "2024-03-01T12:00:00Z", jan.add_days(30).iso())
+    same("plus", "2024-02-01T00:00:00.0000001Z", jan.plus(duration_ticks(432000000001)).iso())
+    same("minus", "2024-01-31T11:59:59.9Z", jan.minus(duration_ms(100)).iso())
+    pilot later = jan.add_hours(30).add_minutes(5).add_seconds(6).add_ms(7)
+    same("since", "1.06:05:06.0070000", later.since(jan.clone()).text())
+    same("until", "-1.06:05:06.0070000", later.until_(jan.clone()).text())
+    holds("before", jan.is_before(later.clone()) and later.is_after(jan.clone()))
+    same_int("compare", -1, jan.compare_to(later.clone()))
+    holds("same moment elsewhere", jan.same_moment(jan.in_zone("Asia/Tokyo")))
+    same("ago", "1 day ago|in 1 day|just now", jan.ago_from(later.clone()) + "|" + later.ago_from(jan.clone()) + "|" + jan.ago_from(jan.clone()))
+    same("ago units", "5 seconds ago|1 minute ago|3 hours ago|2 months ago|1 year ago", jan.ago_from(jan.add_seconds(5)) + "|" + jan.ago_from(jan.add_seconds(61)) + "|" + jan.ago_from(jan.add_hours(3)) + "|" + jan.ago_from(jan.add_days(70)) + "|" + jan.ago_from(jan.add_days(366)))
+    same_int("february", 29, datetime_days_in_month(2024, 2))
+    holds("leap years", datetime_is_leap_year(2000) and not datetime_is_leap_year(1900))
+}
+
+task zones() -> void {
+    -- Bucharest: forward at 03:00 on 2026-03-29, back at 04:00 on 2026-10-25.
+    pilot ro = timezone_find("europe/bucharest")
+    same("name", "Europe/Bucharest", ro.name())
+    pilot noon = ro.at(2026, 3, 28, 12, 0, 0)
+    same("a day later on the clock", "2026-03-29T12:00:00+03:00", noon.add_days(1).iso())
+    same("24 hours later", "2026-03-29T13:00:00+03:00", noon.add_hours(24).iso())
+    same("skipped time", "2026-03-29T04:30:00+03:00", ro.at(2026, 3, 29, 3, 30, 0).iso())
+    holds("skips", ro.skips(2026, 3, 29, 3, 30, 0) and not ro.skips(2026, 3, 29, 4, 30, 0))
+    pilot twice = ro.at(2026, 10, 25, 3, 30, 0)
+    same("twice, first", "2026-10-25T03:30:00+03:00", twice.iso())
+    same("twice, second", "2026-10-25T03:30:00+02:00", twice.twin().iso())
+    same("twin of the twin", "2026-10-25T03:30:00+03:00", twice.twin().twin().iso())
+    holds("ambiguous", twice.is_ambiguous() and not noon.is_ambiguous())
+    same("short names", "EET EEST", noon.zone_short() + " " + twice.zone_short())
+    holds("summer", twice.is_daylight_saving() and not noon.is_daylight_saving())
+    same("offset", "03:00:00", twice.offset().text())
+    same("history", "2006-04-01T12:00:00-05:00", datetime_in("America/New_York", 2006, 4, 1, 12, 0, 0).iso())
+    same("new rules", "2007-04-01T12:00:00-04:00", datetime_in("America/New_York", 2007, 4, 1, 12, 0, 0).iso())
+    same("south", "2027-01-01T00:00:00+11:00", datetime_in("Australia/Sydney", 2027, 1, 1, 0, 0, 0).iso())
+    same("half hour", "2027-07-01T00:00:00+10:30", datetime_in("Australia/Lord_Howe", 2027, 7, 1, 0, 0, 0).iso())
+    same("far future", "2099-07-01T00:00:00+02:00", datetime_in("Europe/Paris", 2099, 7, 1, 0, 0, 0).iso())
+    pilot dublin = datetime_in("Europe/Dublin", 2026, 7, 1, 0, 0, 0)
+    holds("Irish summer is summer", dublin.is_daylight_saving())
+    same("stored zone", "2026-07-01T01:00:00+02:00", dublin.seen_from(timezone_find("CET")).iso())
+    same("utc zone", "UTC", timezone_utc().name())
+    holds("list", timezone_count() > 500 and timezone_name_at(0) == "UTC" and timezone_name_at(-1) == "" and timezone_data_version().length() == 5)
+}
+
+task writing() -> void {
+    pilot t = datetime_utc(2026, 7, 4, 9, 5, 3).add_ms(70)
+    same("R", "Sat, 04 Jul 2026 09:05:03 GMT", t.in_zone("Asia/Tokyo").format("R"))
+    same("u", "2026-07-04 09:05:03Z", t.in_zone("Asia/Tokyo").format("u"))
+    same("o", "2026-07-04T18:05:03.0700000+09:00", t.in_zone("Asia/Tokyo").format("o"))
+    same("d", "07/04/2026", t.format("d"))
+    same("D", "Saturday, 04 July 2026", t.format("D"))
+    same("custom", "Sat 4 Jul 26 9:5:3 AM", t.format("ddd d MMM yy h:m:s tt"))
+    same("fractions", "070 07 .07", t.format("fff FFF .FFF"))
+    same("empty fraction", "09:05:03", datetime_utc(2026, 7, 4, 9, 5, 3).format("HH:mm:ss.FFF"))
+    same("quotes", "at 09h d", t.format("'at' HH\\h \\d"))
+    same("offsets", "+9 +09 +09:00", t.in_zone("Asia/Tokyo").format("z zz zzz"))
+    same("not ascii", "09 óra", t.format("HH 'óra'"))
+    same("one custom letter", "4", t.format("%d"))
+}
+
+task reading() -> void {
+    same("date", "2026-12-26T00:00:00Z", datetime_parse("2026-12-26").iso())
+    same("space, no seconds", "2026-12-26T20:10:00Z", datetime_parse(" 2026-12-26 20:10 ").iso())
+    same("offset kept", "2026-12-26T20:10:36.5+02:00", datetime_parse("2026-12-26T20:10:36.5+02:00").iso())
+    same("nanoseconds", "2026-12-26T20:10:36.1234567Z", datetime_parse("2026-12-26T20:10:36.123456789Z").iso())
+    same("named zone", "2026-07-01T10:00:00+03:00", datetime_parse("2026-07-01T10:00:00+03:00[Europe/Bucharest]").iso())
+    same("http", "2026-12-26T18:10:36Z", datetime_parse("Sat, 26 Dec 2026 18:10:36 GMT").iso())
+    same("clock there", "2026-07-01T10:00:00+03:00", datetime_parse_in("2026-07-01 10:00", "Europe/Bucharest").iso())
+    same("seen from there", "2026-07-01T13:00:00+03:00", datetime_parse_in("2026-07-01T10:00Z", "Europe/Bucharest").iso())
+    holds("junk", datetime_parse("tomorrow").cursed() and datetime_parse("").cursed() and datetime_parse("2026-12-26T20:10:36+02:00x").cursed() and datetime_parse("2026-1-2").cursed() and datetime_parse("2026-12-26T25:00").cursed())
+    same("exact", "2026-12-26T20:10:00+02:00", datetime_parse_exact("26/12/2026 8:10 PM", "dd/MM/yyyy h:mm tt", "Europe/Bucharest").iso())
+    same("exact names", "2026-12-05T00:00:00Z", datetime_parse_exact("December 5, 2026", "MMMM d, yyyy", "UTC").iso())
+    holds("wrong weekday", datetime_parse_exact("Sun, 26 Dec 2026", "ddd, dd MMM yyyy", "UTC").cursed())
+    holds("left over", datetime_parse_exact("2026-12-26 x", "yyyy-MM-dd", "UTC").cursed())
+}
+
+task lengths() -> void {
+    pilot d = duration_of(1, 2, 3, 4)
+    same("text", "1.02:03:04", d.text())
+    same("parts", "1 2 3 4 0", "{d.days()} {d.hours()} {d.minutes()} {d.seconds()} {d.milliseconds()}")
+    same("human", "1d 2h 3m 4s|250ms|12.5us|0s|-1m", d.human() + "|" + duration_ms(250).human() + "|" + duration_ticks(125).human() + "|" + duration_ticks(0).human() + "|" + duration_minutes(-1).human())
+    same("total", "1.500", duration_minutes(90).total_hours().to_fixed(3))
+    same("math", "03:00:00 01:00:00 06:00:00 01:00:00", duration_hours(2).plus(duration_hours(1)).text() + " " + duration_hours(2).minus(duration_hours(1)).text() + " " + duration_hours(2).times_by(3).text() + " " + duration_hours(2).divided_by(2).text())
+    same("negative", "-00:00:01.5000000 00:00:01.5000000", duration_from_seconds(-1.5).text() + " " + duration_from_seconds(-1.5).duration().text())
+    same("formats", "1:2:03:04.5|1:02:03:04.5000000|02h03", d.plus(duration_ms(500)).format("g") + "|" + d.plus(duration_ms(500)).format("G") + "|" + d.format("hh'h'mm"))
+    holds("compare", duration_days(1).longer_than(duration_hours(23)) and duration_seconds(1).same_as(duration_us(1000000)) and duration_ms(1).shorter_than(duration_ms(2)))
+    pilot read = duration_parse("1.02:03:04.5")
+    holds("reads", read.worked)
+    same("read", "1.02:03:04.5000000", read.duration.text())
+    pilot bad = duration_parse("25:00")
+    holds("refuses", not bad.worked)
+}
+
+task clocks() -> void {
+    pilot start = instant_now()
+    pilot mut w = stopwatch_new()
+    holds("not running", not w.is_running() and w.elapsed_ns() == 0)
+    w.start()
+    sleep_for(duration_ms(20))
+    w.stop()
+    pilot first = w.elapsed_ns()
+    holds("ran", first >= 19000000 and not w.is_running())
+    sleep_for(duration_ms(5))
+    holds("stopped", w.elapsed_ns() == first)
+    w.start()
+    sleep_for(duration_ms(5))
+    holds("goes on", w.elapsed_ns() > first and w.is_running())
+    w.reset()
+    holds("reset", w.elapsed_ns() == 0 and not w.is_running())
+    w.restart()
+    holds("restart", w.is_running() and stopwatch_start_new().is_running())
+    holds("instant", start.elapsed().whole_ms() >= 24 and instant_now().since(start.clone()).ticks > 0)
+    pilot mut beat = periodic_timer(duration_ms(10))
+    pilot beats = beat.wait()
+    sleep_for(duration_ms(35))
+    beats += beat.wait()
+    holds("beats", beats >= 3)
+    pilot wall = datetime_utc_now()
+    pilot unix = time_unix()
+    pilot raw = time::now_ms()
+    holds("now", raw - wall.to_ms() >= 0 and raw - wall.to_ms() < 60000 and raw / 1000 - unix < 60)
+    sleep_until(wall.clone())
+    same("local zone from FREAK_TIME_ZONE", process::env("FREAK_TIME_ZONE"), timezone_local().name())
+    same("today", "00:00:00", datetime_today().time_of_day().text())
+    same("now in", "Asia/Tokyo", datetime_now_in("Asia/Tokyo").zone_name())
+    same("local", timezone_local().name(), datetime_local(2026, 1, 1, 0, 0, 0).zone_name())
+    same("to local", timezone_local().name(), wall.to_local().zone_name())
+}
+
+task main() -> void {
+    instants()
+    curses()
+    steps()
+    zones()
+    writing()
+    reading()
+    lengths()
+    clocks()
+    say "std time checks done"
+}
