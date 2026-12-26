@@ -7311,6 +7311,18 @@ int64_t freak_v3_array_scalar_ro_view(int64_t h, int64_t expected_kind, int64_t 
     *(int64_t*)(intptr_t)out_length = p->length;
     return (int64_t)(intptr_t)p->data;
 }
+/* Count canonical byte booleans. A valid list's length is bounded by the
+   existing element-limit check, so the sum of 0/1 bytes cannot overflow.
+   The compiler separately checks the caller's accumulator addition. */
+int64_t freak_v3_array_bool_count(int64_t h, int64_t wanted) {
+    freak_v3_container *p = freak_v3_object(h, false);
+    if (p->kind != FREAK_V3_BOOL) freak_v3_fail("invalid boolean list count");
+    uint8_t want = freak_v3_bool_value(wanted);
+    const uint8_t *bytes = (const uint8_t*)p->data;
+    uint64_t count = 0;
+    for (int64_t i = 0; i < p->length; i++) count += bytes[i];
+    return want ? (int64_t)count : p->length - (int64_t)count;
+}
 int64_t freak_v3_array_bool_next(int64_t h, int64_t i) {
     freak_v3_container *p = freak_v3_object(h, false);
     if (p->kind != FREAK_V3_BOOL) freak_v3_fail("invalid boolean list iterator");
