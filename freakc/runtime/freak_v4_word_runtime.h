@@ -25,6 +25,7 @@
    UTF-8 must encode Unicode scalars; embedded U+0000 is valid. The source need
    only remain valid during the call. Null with zero length constructs empty.
    Invalid UTF-8, lengths, indexes, and ranges cause a named panic-abort. */
+int64_t freak_v4_word_adopt_registered(int64_t value);
 int64_t freak_v4_word_from_bytes(int64_t data, int64_t byte_length);
 /* The word for a literal: constant program data of exactly byte_length bytes
    plus a terminator, which must stay mapped for the whole run. The first

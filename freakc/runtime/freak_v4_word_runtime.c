@@ -152,6 +152,18 @@ static int64_t freak_v4_word_adopt(char* data, size_t length) {
     return result;
 }
 
+/* Takes over a word the V3.5 runtime just allocated. It is already a registry
+ * record with its bytes and terminator, so it needs the V4 UTF-8 check and the
+ * scalar count, not a second allocation and copy. 0: not such a word. */
+int64_t freak_v4_word_adopt_registered(int64_t value) {
+    freak_llvm_owned_word* owned = freak_llvm_word_record(value);
+    if (!owned || owned->storage == FREAK_LLVM_WORD_STATIC || owned->refs != 1) return 0;
+    if (owned->length > (size_t)INT64_MAX) freak_v4_word_panic("byte length overflow");
+    owned->scalar_count = freak_v4_word_count((const unsigned char*)owned->pointer, owned->length);
+    owned->scalar_length = owned->length;
+    return value;
+}
+
 int64_t freak_v4_word_from_bytes(int64_t data, int64_t byte_length) {
     if (byte_length < 0) freak_v4_word_panic("negative byte length");
     uint64_t length64 = (uint64_t)byte_length;
@@ -341,8 +353,11 @@ int64_t freak_v4_word_from_num(double value) {
 }
 
 int64_t freak_v4_word_to_int(int64_t value) {
-    (void)freak_v4_word_scalar_count(value);
-    return freak_word_to_int(freak_llvm_word_view(value));
+    /* One registry lookup: the live record already has the bytes and length. */
+    freak_llvm_owned_word* owned = freak_v4_word_live(value);
+    (void)freak_v4_word_scalars(owned);
+    freak_word view = {(const char*)owned->pointer, owned->length, owned->length, false, false};
+    return freak_word_to_int(view);
 }
 
 void freak_v4_word_parse_int_checked(int64_t value, int64_t* out_is_some,
