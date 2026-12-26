@@ -3355,6 +3355,118 @@ freak_llvm_owned_word** freak_llvm_owned_buckets = NULL;
 unsigned freak_llvm_owned_shift = 0;
 static size_t freak_llvm_owned_bucket_count = 0;
 static size_t freak_llvm_owned_count = 0;
+unsigned char* freak_llvm_tiny_base = NULL;
+size_t freak_llvm_tiny_used_bytes = 0;
+static size_t freak_llvm_tiny_live = 0;
+
+/* The reserve is virtual, and chunks are faulted in on use. Only Linux
+   x86-64 with the ordinary mmap/madvise ABI uses this pilot; sanitized builds
+   retain the individually allocated reference path. One empty chunk stays
+   warm; other empty chunks are discarded without exposing their addresses to
+   unrelated allocations. The word ABI stays a plain pointer to bytes. */
+#if defined(__linux__) && defined(__x86_64__) && defined(MADV_DONTNEED) && !defined(FREAK_SLAB_ASAN_ACTIVE)
+#define FREAK_TINY_ARENA_ENABLED 1
+#define FREAK_TINY_ARENA_BYTES (128u * 1024u * 1024u)
+#define FREAK_TINY_CHUNK_SLOTS 512u /* nine 4 KiB pages for 72-byte LP64 blocks */
+#define FREAK_TINY_CHUNK_BYTES (FREAK_TINY_CHUNK_SLOTS * sizeof(freak_llvm_tiny_word))
+#define FREAK_TINY_CHUNKS (FREAK_TINY_ARENA_BYTES / FREAK_TINY_CHUNK_BYTES)
+#define FREAK_TINY_NO_SLOT UINT16_MAX
+typedef struct {
+    uint16_t used, live, free_head;
+    int32_t next;
+} freak_tiny_chunk;
+static freak_tiny_chunk freak_tiny_chunks[FREAK_TINY_CHUNKS];
+static size_t freak_tiny_chunk_count;
+static int32_t freak_tiny_available = -1;
+static int32_t freak_tiny_cached_empty = -1;
+static bool freak_tiny_unavailable;
+
+static freak_llvm_tiny_word* freak_tiny_block(size_t chunk, size_t slot) {
+    return (freak_llvm_tiny_word*)(freak_llvm_tiny_base + chunk * FREAK_TINY_CHUNK_BYTES) + slot;
+}
+static freak_llvm_owned_word* freak_tiny_allocate(size_t length) {
+    if (!freak_llvm_tiny_base) {
+        if (freak_tiny_unavailable) return NULL;
+        long page = sysconf(_SC_PAGESIZE);
+        if (page <= 0 || FREAK_TINY_CHUNK_BYTES % (size_t)page) {
+            freak_tiny_unavailable = true;
+            return NULL;
+        }
+        void* base = mmap(NULL, FREAK_TINY_CHUNKS * FREAK_TINY_CHUNK_BYTES,
+                         PROT_READ | PROT_WRITE, MAP_PRIVATE | FREAK_SLAB_MAP_ANON, -1, 0);
+        if (base == MAP_FAILED) {
+            freak_tiny_unavailable = true;
+            return NULL;
+        }
+        freak_llvm_tiny_base = (unsigned char*)base;
+    }
+    if (freak_tiny_available < 0) {
+        if (freak_tiny_chunk_count >= FREAK_TINY_CHUNKS) return NULL;
+        size_t i = freak_tiny_chunk_count++;
+        freak_tiny_chunks[i].free_head = FREAK_TINY_NO_SLOT;
+        freak_tiny_chunks[i].next = -1;
+        freak_tiny_available = (int32_t)i;
+        freak_llvm_tiny_used_bytes = freak_tiny_chunk_count * FREAK_TINY_CHUNK_BYTES;
+    }
+    size_t i = (size_t)freak_tiny_available;
+    freak_tiny_chunk* chunk = &freak_tiny_chunks[i];
+    if (freak_tiny_cached_empty == (int32_t)i) freak_tiny_cached_empty = -1;
+    size_t slot;
+    if (chunk->free_head != FREAK_TINY_NO_SLOT) {
+        slot = chunk->free_head;
+        /* Free slots keep only the next index in the otherwise dead length. */
+        chunk->free_head = (uint16_t)freak_tiny_block(i, slot)->record.length;
+    } else slot = chunk->used++;
+    freak_llvm_tiny_word* block = freak_tiny_block(i, slot);
+    freak_llvm_owned_word* record = &block->record;
+    record->pointer = block->bytes;
+    record->length = length;
+    record->capacity = FREAK_LLVM_TINY_WORD_BYTES;
+    record->scalar_length = SIZE_MAX;
+    record->scalar_count = 0;
+    record->refs = 1;
+    record->storage = FREAK_LLVM_WORD_INLINE;
+    record->next = NULL;
+    if (++chunk->live == FREAK_TINY_CHUNK_SLOTS) {
+        freak_tiny_available = chunk->next;
+        chunk->next = -1;
+    }
+    freak_llvm_tiny_live++;
+    freak_llvm_owned_count++;
+    return record;
+}
+static void freak_tiny_release(freak_llvm_owned_word* record) {
+    size_t offset = (size_t)((unsigned char*)record - freak_llvm_tiny_base);
+    size_t i = offset / FREAK_TINY_CHUNK_BYTES;
+    size_t slot = (offset % FREAK_TINY_CHUNK_BYTES) / sizeof(freak_llvm_tiny_word);
+    freak_tiny_chunk* chunk = &freak_tiny_chunks[i];
+    if (chunk->live == FREAK_TINY_CHUNK_SLOTS) {
+        chunk->next = freak_tiny_available;
+        freak_tiny_available = (int32_t)i;
+    }
+    record->pointer = NULL;
+    record->refs = 0;
+    record->length = chunk->free_head;
+    chunk->free_head = (uint16_t)slot;
+    if (--chunk->live == 0) {
+        chunk->used = 0;
+        chunk->free_head = FREAK_TINY_NO_SLOT;
+        /* Discard the previous empty chunk, keeping exactly one warm.
+           Registry probes into a discarded chunk see zeroed records. */
+        if (freak_tiny_cached_empty >= 0) {
+            size_t old = (size_t)freak_tiny_cached_empty;
+            if (freak_tiny_chunks[old].live == 0) {
+                (void)madvise(freak_llvm_tiny_base + old * FREAK_TINY_CHUNK_BYTES,
+                              FREAK_TINY_CHUNK_BYTES, MADV_DONTNEED);
+            }
+        }
+        freak_tiny_cached_empty = (int32_t)i;
+    }
+    freak_llvm_tiny_live--;
+    freak_llvm_owned_count--;
+}
+#endif
+
 /* Released registry records are kept for reuse: every owned word needs one,
    and a malloc/free pair per word showed up in request-heavy servers. */
 static freak_llvm_owned_word* freak_llvm_owned_spare = NULL;
@@ -3443,7 +3555,7 @@ static bool freak_llvm_owned_resize(size_t new_bucket_count) {
 static bool freak_llvm_owned_ensure_capacity(void) {
     if (freak_llvm_owned_bucket_count == 0) {
         return freak_llvm_owned_resize(64);
-    } else if (freak_llvm_owned_count >= freak_llvm_owned_bucket_count - freak_llvm_owned_bucket_count / 4 - 1) {
+    } else if (freak_llvm_owned_count - freak_llvm_tiny_live >= freak_llvm_owned_bucket_count - freak_llvm_owned_bucket_count / 4 - 1) {
         if (freak_llvm_owned_bucket_count > SIZE_MAX / 2) return false;
         return freak_llvm_owned_resize(freak_llvm_owned_bucket_count * 2);
     }
@@ -3459,6 +3571,8 @@ static bool freak_llvm_owned_ensure_capacity(void) {
 static freak_llvm_owned_word* freak_llvm_owned_find(
         void* pointer, freak_llvm_owned_word*** link_out) {
     if (link_out) *link_out = NULL;
+    freak_llvm_owned_word* tiny = freak_llvm_tiny_lookup(pointer);
+    if (tiny) return tiny;
     if (!pointer || freak_llvm_owned_bucket_count == 0) return NULL;
     size_t bucket = freak_llvm_owned_bucket(pointer, freak_llvm_owned_shift);
     freak_llvm_owned_word** link = &freak_llvm_owned_buckets[bucket];
@@ -3524,6 +3638,11 @@ static freak_llvm_owned_word* freak_llvm_owned_adopt_record(int64_t pointer, siz
         freak_llvm_ownership_audit_registered = true;
     }
 #endif
+    if (freak_llvm_tiny_base &&
+            (uintptr_t)pointer - (uintptr_t)freak_llvm_tiny_base < freak_llvm_tiny_used_bytes) {
+        freak_llvm_owned_word* tiny = freak_llvm_tiny_lookup((void*)(uintptr_t)pointer);
+        return tiny && tiny->length == length ? tiny : NULL;
+    }
     /* Grow first (at most one entry early) so one hash serves the lookup and
        the insertion. */
     if (!freak_llvm_owned_ensure_capacity()) {
@@ -3557,6 +3676,12 @@ int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
 
 freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length, bool* untracked) {
     *untracked = false;
+#ifdef FREAK_TINY_ARENA_ENABLED
+    if (length < FREAK_LLVM_TINY_WORD_BYTES && freak_llvm_owned_bucket_count != 0) {
+        freak_llvm_owned_word* tiny = freak_tiny_allocate(length);
+        if (tiny) return tiny;
+    }
+#endif
 #ifndef FREAK_SLAB_ASAN_ACTIVE
     if (length < FREAK_LLVM_WORD_INLINE_BYTES) {
         /* The first word goes through try_adopt_sized below, which also
@@ -3765,6 +3890,14 @@ void freak_llvm_word_release_replaced(int64_t previous, int64_t replacement) {
 }
 
 bool freak_llvm_word_release_owned(int64_t previous) {
+#ifdef FREAK_TINY_ARENA_ENABLED
+    freak_llvm_owned_word* tiny = freak_llvm_tiny_lookup((void*)(uintptr_t)previous);
+    if (tiny) {
+        if (tiny->refs > 1) tiny->refs--;
+        else freak_tiny_release(tiny);
+        return true;
+    }
+#endif
     if (freak_llvm_owned_bucket_count == 0) return false;
     size_t bucket = freak_llvm_owned_bucket((void*)previous, freak_llvm_owned_shift);
     freak_llvm_owned_word** link = &freak_llvm_owned_buckets[bucket];
