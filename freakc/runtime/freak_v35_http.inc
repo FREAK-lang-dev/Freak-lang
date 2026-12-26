@@ -1487,6 +1487,10 @@ static void freak_http_mark_hot(freak_http_conn *conn) {
 static void freak_http_service(freak_http_conn *conn) {
     int round=0;
     for(;round<64 && !conn->dead;round++) {
+        /* Once queued or in the application's turn, the loop has no read or
+           write deadline to evaluate. Retain the old pending-output flush. */
+        if ((conn->state==FREAK_HTTP_CONN_QUEUED || conn->state==FREAK_HTTP_CONN_APP) &&
+            (conn->held || !freak_http_out_pending(conn) || !conn->writable)) return;
         uint64_t now=freak_http_now_ms();
         /* An expired write must not resume just because the socket woke up
            before the sweep saw the deadline. */
@@ -1925,7 +1929,19 @@ static int64_t freak_http_add_response_header(freak_http_request *request,freak_
     if(request->response_count==request->response_capacity) { size_t capacity=request->response_capacity?request->response_capacity*2:16; if(capacity>request->limits.count) capacity=request->limits.count; request->response_headers=freak_http_grow_headers(request->response_headers,request->response_inline,request->response_count,capacity); request->response_capacity=capacity; }
     freak_http_header *header=&request->response_headers[request->response_count++];
     header->name=(freak_http_text){0}; header->value=(freak_http_text){0}; header->trailer=false;
-    freak_http_field_append(request,&header->name,name.data,name.length,request->limits.headers); freak_http_field_append(request,&header->value,value.data,value.length,request->limits.headers);
+    /* Both new fields are already bounded and validated above. If both fit
+       without relocation, write the two consecutive spans in one reservation. */
+    if(name.length+value.length<=request->arena_capacity-request->arena_length) {
+        unsigned char *tail=request->arena+request->arena_length;
+        memcpy(tail,name.data,name.length);
+        if(value.length) memcpy(tail+name.length,value.data,value.length);
+        header->name=(freak_http_text){tail,name.length};
+        header->value=(freak_http_text){tail+name.length,value.length};
+        request->arena_length+=name.length+value.length;
+    } else {
+        freak_http_field_append(request,&header->name,name.data,name.length,request->limits.headers);
+        freak_http_field_append(request,&header->value,value.data,value.length,request->limits.headers);
+    }
     request->response_wire+=name.length+value.length+4; return 1;
 invalid:
     snprintf(request->error,sizeof(request->error),"invalid, framing-owned, or oversized response header"); return 0;
@@ -2366,7 +2382,10 @@ static size_t freak_http_path_end(const freak_http_request *request) {
 }
 int64_t freak_llvm_http_server_request_method(int64_t ticket) {
     freak_http_request *request=freak_http_parsed(ticket); const unsigned char *m=request->method.data; size_t n=request->method.length;
-    if((n==3 && memcmp(m,"GET",3)==0) || (n==4 && memcmp(m,"HEAD",4)==0)) return freak_llvm_word_take(freak_http_server_request_method(ticket));
+    /* Already resolved and validated this request. Return the same static
+       literals as the C adapter without another ticket-table lookup. */
+    if(n==3 && memcmp(m,"GET",3)==0) return (int64_t)(uintptr_t)"GET";
+    if(n==4 && memcmp(m,"HEAD",4)==0) return (int64_t)(uintptr_t)"HEAD";
     return freak_http_llvm_word(m,n);
 }
 int64_t freak_llvm_http_server_request_peer_ip(int64_t request) { return freak_llvm_word_take(freak_http_server_request_peer_ip(request)); }
