@@ -25,6 +25,8 @@ typedef struct {
 } freak_json_edge;
 typedef struct {
     uint8_t kind, boolean;
+    /* Small constructed child lists share the document arena. */
+    bool arena_edges;
     uint32_t parent;
     /* Scalar and container payloads are mutually exclusive. Their tag is
        fixed at allocation; null/boolean use neither payload. Boundaries
@@ -120,7 +122,7 @@ static void freak_json_dispose(freak_json_document *d) {
     for (size_t i = 0; d->node_heap && i < d->count; i++) {
         freak_json_node *n = &d->nodes[i];
         if (n->kind != 5 && n->kind != 6) continue;
-        if (n->capacity) free(n->edges);
+        if (n->capacity && !n->arena_edges) free(n->edges);
         free(n->key_table);
     }
     if (d->capacity <= FREAK_JSON_SPARE_NODES && d->capacity > freak_json_spare_capacity) {
@@ -300,17 +302,31 @@ static bool freak_json_attach(freak_json_document *d, uint32_t parent, uint32_t 
     }
     if (n->count >= n->capacity) {
         size_t cap = n->count ? n->count * 2 : 4;
-        freak_json_edge *grown = realloc(n->capacity ? n->edges : NULL, cap * sizeof(*grown));
-        if (!grown) freak_json_fail("out of memory growing child list");
-        if (!n->capacity && n->count) {
-            if (n->edges) memcpy(grown, n->edges, n->count * sizeof(*grown));
-            else {
-                /* The implicit representation is used only by arrays. */
-                for (uint32_t i = 0; i < n->count; i++)
-                    grown[i] = (freak_json_edge){parent + 1 + i, 0, NULL};
+        freak_json_edge *grown;
+        if (!n->count && !n->capacity) {
+            /* The initial four edges have the same lifetime as the
+               document. Consume aligned arena bytes instead of a separate
+               malloc/free pair for every small constructed container. */
+            size_t alignment = _Alignof(freak_json_edge);
+            freak_json_reserve(d, cap * sizeof(*grown) + alignment - 1);
+            d->chunks->used = (d->chunks->used + alignment - 1) & ~(alignment - 1);
+            grown = (freak_json_edge *)((unsigned char *)(d->chunks + 1) + d->chunks->used);
+            d->chunks->used += cap * sizeof(*grown);
+            n->arena_edges = true;
+        } else {
+            grown = realloc(n->capacity && !n->arena_edges ? n->edges : NULL, cap * sizeof(*grown));
+            if (!grown) freak_json_fail("out of memory growing child list");
+            if ((!n->capacity || n->arena_edges) && n->count) {
+                if (n->edges) memcpy(grown, n->edges, n->count * sizeof(*grown));
+                else {
+                    /* The implicit representation is used only by arrays. */
+                    for (uint32_t i = 0; i < n->count; i++)
+                        grown[i] = (freak_json_edge){parent + 1 + i, 0, NULL};
+                }
             }
+            n->arena_edges = false; d->node_heap = true;
         }
-        n->edges = grown; n->capacity = cap; d->node_heap = true;
+        n->edges = grown; n->capacity = cap;
     }
     if (n->kind == 6 && n->count >= 8 && (n->count + 1) * 2 >= n->key_capacity) { freak_json_key_grow(n, n->edges, n->count); d->node_heap = true; }
     size_t index = n->count++;
