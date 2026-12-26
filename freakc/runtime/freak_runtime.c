@@ -7054,9 +7054,9 @@ FREAK_V3_COLD static void freak_v3_array_index_fail_at(freak_v3_container *p, in
     exit(1);
 }
 FREAK_V3_HOT void freak_v3_array_index(freak_v3_container *p, int64_t index, const char *site) {
-    if (index < 0 || index >= p->length) freak_v3_array_index_fail_at(p, index, site);
+    if ((uint64_t)index >= (uint64_t)p->length) freak_v3_array_index_fail_at(p, index, site);
 }
-static int64_t freak_v3_new(bool shape, int64_t kind, int64_t count) {
+static int64_t freak_v3_new_capacity(bool shape, int64_t kind, int64_t count, int64_t requested_capacity) {
     freak_v3_kind(kind);
     if (count < 0 || (uint64_t)count > SIZE_MAX / sizeof(int64_t))
         freak_v3_fail("container length is negative or too large");
@@ -7080,7 +7080,9 @@ static int64_t freak_v3_new(bool shape, int64_t kind, int64_t count) {
     freak_v3_container *p = &freak_v3_objects[slot];
     p->generation++;
     p->shape = shape; p->kind = (unsigned char)kind; p->refs = 1; p->live = true;
-    p->length = count; p->capacity = count ? count : 8; p->next_free = -1;
+    p->length = count; p->capacity = count ? count : 8;
+    if (requested_capacity > p->capacity) p->capacity = requested_capacity;
+    p->next_free = -1;
     p->shape_fields = 0;
     /* A shape's field kinds live in the same allocation, after its values. */
     size_t cells = (size_t)p->capacity;
@@ -7106,6 +7108,9 @@ static int64_t freak_v3_new(bool shape, int64_t kind, int64_t count) {
         freak_v3_arrays_live++;
     }
     return handle;
+}
+static int64_t freak_v3_new(bool shape, int64_t kind, int64_t count) {
+    return freak_v3_new_capacity(shape, kind, count, 0);
 }
 int64_t freak_v3_array_new(int64_t kind) { return freak_v3_new(false, kind, 0); }
 int64_t freak_v3_shape_new(int64_t fields) { return freak_v3_new(true, 0, fields); }
@@ -7180,6 +7185,8 @@ static void freak_v3_destroy(int64_t handle) {
         p = &freak_v3_objects[slot];
         bool shape_object = p->shape;
         int64_t length = p->length;
+        /* Scalar arrays have no owned elements to examine. */
+        if (shape_object || p->kind > FREAK_V3_NUM)
         for (int64_t i = 0; i < length; i++) {
             int64_t value = p->data[i];
             if (!value) continue;
@@ -7234,13 +7241,12 @@ int64_t freak_v3_array_with_capacity(int64_t kind, int64_t capacity) {
     freak_v3_kind(kind);
     if (capacity < 0 || (uint64_t)capacity > SIZE_MAX / sizeof(int64_t))
         freak_v3_fail("container length is negative or too large");
-    int64_t h = freak_v3_new(false, kind, 0);
-    if (capacity > 0) freak_v3_array_reserve(h, capacity);
-    return h;
+    return freak_v3_new_capacity(false, kind, 0, capacity);
 }
 void freak_v3_array_clear(int64_t h) {
     freak_v3_container *p = freak_v3_object(h, false);
-    for (int64_t i = 0; i < p->length; i++) freak_v3_drop(p->kind, p->data[i]);
+    if (p->kind > FREAK_V3_NUM)
+        for (int64_t i = 0; i < p->length; i++) freak_v3_drop(p->kind, p->data[i]);
     p->length = 0;
 }
 int64_t freak_v3_array_pop(int64_t h) {
@@ -7260,17 +7266,19 @@ int64_t freak_v3_array_get_at(int64_t h, int64_t i, int64_t site) {
     freak_v3_array_index(p, i, (const char *)(intptr_t)site);
     return p->data[i];
 }
+__attribute__((noinline)) static void freak_v3_array_grow_for_push(freak_v3_container *p) {
+    if (p->capacity > INT64_MAX / 2 || (uint64_t)p->capacity > SIZE_MAX / sizeof(int64_t) / 2)
+        freak_v3_fail("array capacity is too large");
+    int64_t cap = p->capacity * 2;
+    void *grown = realloc(p->data, (size_t)cap * sizeof(int64_t));
+    if (!grown) freak_v3_fail("out of memory growing array");
+    p->data = grown; p->capacity = cap;
+}
 void freak_v3_array_push(int64_t h, int64_t value) {
     freak_v3_container *p = freak_v3_object(h, false);
-    if (p->length == p->capacity) {
-        if (p->capacity > INT64_MAX / 2 || (uint64_t)p->capacity > SIZE_MAX / sizeof(int64_t) / 2)
-            freak_v3_fail("array capacity is too large");
-        int64_t cap = p->capacity * 2;
-        void *grown = realloc(p->data, (size_t)cap * sizeof(int64_t));
-        if (!grown) freak_v3_fail("out of memory growing array");
-        p->data = grown; p->capacity = cap;
-    }
-    p->data[p->length++] = (p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM) ? value : freak_v3_copy(p->kind, value);
+    if (p->length == p->capacity) freak_v3_array_grow_for_push(p);
+    if (p->kind > FREAK_V3_NUM) value = freak_v3_copy(p->kind, value);
+    p->data[p->length++] = value;
 }
 void freak_v3_array_set_at(int64_t h, int64_t i, int64_t value, int64_t site) {
     freak_v3_container *p = freak_v3_object(h, false);
@@ -7284,7 +7292,11 @@ void freak_v3_array_set(int64_t h, int64_t i, int64_t value) { freak_v3_array_se
 int64_t freak_v3_array_filled(int64_t kind, int64_t count, int64_t value) {
     int64_t h = freak_v3_new(false, kind, count);
     freak_v3_container *p = freak_v3_object(h, false);
-    for (int64_t i = 0; i < count; i++) p->data[i] = freak_v3_copy(kind, value);
+    if (kind <= FREAK_V3_NUM) {
+        for (int64_t i = 0; i < count; i++) p->data[i] = value;
+    } else {
+        for (int64_t i = 0; i < count; i++) p->data[i] = freak_v3_copy(kind, value);
+    }
     return h;
 }
 /* Reject cycles before a shape takes ownership. Refcounts then reclaim every
