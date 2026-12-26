@@ -9,6 +9,8 @@ task borrow_cfg_semantic_source() -> word {
     pilot open = "{"
     pilot close = "}"
     pilot src = "task eat(value: word) -> int " + open + "\n give back value.length()\n" + close + "\n"
+    -- n is initialized in entry and both arms agree. w is only moved
+    -- on one arm. The cold comparison below checks both drop kinds.
     src = src + "task branch(ready: bool) -> int " + open + "\n pilot w = \"ab\"\n pilot n = 0\n if ready " + open + "\n n = eat(w)\n" + close + " else " + open + "\n n = 1\n" + close + "\n give back n\n" + close + "\n"
     src = src + "task reinit() -> int " + open + "\n pilot w = \"a\"\n pilot t = eat(w)\n w = \"bb\"\n t = t + eat(w)\n give back t\n" + close + "\n"
     src = src + "task looped(limit: int) -> int " + open + "\n pilot t = 0\n pilot k = 0\n training arc until k >= limit max 4 sessions " + open + "\n k += 1\n pilot w = \"abc\"\n if k > 1 " + open + "\n t = t + eat(w)\n" + close + "\n" + close + "\n give back t\n" + close + "\n"
@@ -155,7 +157,34 @@ task borrow_cfg_reaches_match(mir_id: int, body_id: int) -> bool {
     give back same
 }
 
+-- Exercise sparse exit facts in isolation before any body is active.
+task borrow_cfg_constant_exits() -> bool {
+    v4_borrowck_drop_table_entry_blocks = array_new()
+    v4_borrowck_drop_table_entry_next = array_new()
+    v4_borrowck_drop_table_entry_states = array_new()
+    array_push(v4_borrowck_drop_table_entry_blocks, "0")
+    array_push(v4_borrowck_drop_table_entry_blocks, "2")
+    array_push(v4_borrowck_drop_table_entry_next, "1")
+    array_push(v4_borrowck_drop_table_entry_next, "-1")
+    array_push(v4_borrowck_drop_table_entry_states, "1")
+    array_push(v4_borrowck_drop_table_entry_states, "1")
+    v4_borrowck_drop_table_exit_reachable = true
+    pilot matches: bool = v4_borrowck_drop_table_constant_exit(0, false) == 2
+    -- Starting at the second entry alone leaves a path around the write.
+    matches = matches and v4_borrowck_drop_table_constant_exit(1, false) == 0 - 1
+    matches = matches and v4_borrowck_drop_table_constant_exit(1, true) == 2
+    v4_borrowck_drop_table_exit_reachable = false
+    matches = matches and v4_borrowck_drop_table_constant_exit(0, false) == 0
+    v4_borrowck_drop_table_exit_reachable = true
+    array_set(v4_borrowck_drop_table_entry_states, 1, "0")
+    matches = matches and v4_borrowck_drop_table_constant_exit(0, true) == 0 - 1
+    matches = matches and v4_borrowck_drop_table_constant_exit(1, false) == 1
+    v4_borrowck_drop_table_release()
+    give back matches
+}
+
 task borrow_cfg_run() -> void {
+    if not borrow_cfg_constant_exits() { panic("sparse exit state mismatch") }
     pilot borrow = borrow_cfg_check(31, borrow_cfg_semantic_source())
     pilot semantic: bool = borrow >= 0 and v4_borrowck_diag_count(borrow) == 0
     pilot drops = true
@@ -185,12 +214,16 @@ task borrow_cfg_run() -> void {
     repairs = repairs and v4_borrowck_repair_summary_answers > summary_answers
 
     -- 24 sibling loops: the path-seen walk would take 2^24 paths per query.
+    pilot skipped = v4_borrowck_drop_table_skipped_walks
     pilot builds = v4_borrowck_drop_table_builds
     pilot queries = v4_borrowck_repair_memo_queries
     pilot fallbacks = v4_borrowck_drop_table_fallbacks + v4_borrowck_repair_memo_fallbacks
     pilot chain = borrow_cfg_check(32, borrow_cfg_chain_source(24))
     pilot bounded: bool = chain >= 0 and v4_borrowck_diag_count(chain) == 0
     bounded = bounded and v4_borrowck_drop_table_builds > builds
+    -- Each loop moves its own freshly initialized word, leaving the
+    -- same uninitialized state as entry even when the loop is skipped.
+    bounded = bounded and v4_borrowck_drop_table_skipped_walks >= skipped + 24
     if bounded {
         -- From the first loop's move to the last loop's move: every path through
         -- the 23 loops in between. The memo answers it in one block-linear walk.
