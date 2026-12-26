@@ -571,7 +571,7 @@ task cli_test_decimal(text: word, maximum: int) -> int {
 
 task cli_test_command(args_cnt: int) -> int {
     cli_test_clear()
-    pilot manifest = "" pilot snapshot = "" pilot backend = "llvm"
+    pilot manifest = "" pilot snapshot = "" pilot backend = "" pilot compiler_choice = cli_compiler_requested(2, args_cnt, "test")
     pilot jobs = 1 pilot timeout_ms = 30000 pilot stdout_limit = 1048576 pilot stderr_limit = 1048576
     pilot build_timeout_ms = 120000
     pilot locked = false pilot offline = false pilot frozen = false pilot json_mode = false
@@ -589,6 +589,7 @@ task cli_test_command(args_cnt: int) -> int {
         else if flag == "--c" { backend = "c" }
         else if flag == "--llvm" { backend = "llvm" }
         else if flag == "--v4" { backend = "v4" }
+        else if flag == "--v3.5" {}
         else if flag == "--backend" {
             index += 1
             if index >= args_cnt { cli_test_fail("--backend requires c, llvm or v4") }
@@ -607,6 +608,10 @@ task cli_test_command(args_cnt: int) -> int {
         else { cli_test_fail("unknown test option " + flag) }
         index += 1
     }
+    if compiler_choice == "conflict" { cli_test_fail("--v4 and --v3.5 name two compilers; pass one") }
+    if compiler_choice == "v3.5" and backend == "v4" { cli_test_fail("--backend=v4 and --v3.5 name two compilers; pass one") }
+    pilot chooses_backend = backend == "" and compiler_choice == ""
+    if backend == "" { backend = "llvm" }
     if backend != "c" and backend != "llvm" and backend != "v4" { cli_test_fail("tests require the c, llvm or v4 backend") }
     if jobs < 1 or jobs > 4 { cli_test_fail("--jobs must be between 1 and 4") }
     if timeout_ms < 1 or timeout_ms > 3600000 { cli_test_fail("--timeout-ms must be between 1 and 3600000") }
@@ -620,6 +625,12 @@ task cli_test_command(args_cnt: int) -> int {
         if package_graph_no_manifest { cli_test_fail("tests require an enclosing or explicit package manifest") }
     } else if not package_prepare_selected_manifest(manifest) { cli_test_fail(hangar_graph_error) }
     if cli_test_error != "" { give back cli_test_setup_failure(json_mode) }
+    -- No backend named: V4 when it is the default and can build this project.
+    if chooses_backend and cli_compiler_default() == "v4" {
+        pilot mut reason = cli_graph_needs_v35()
+        if cli_v4_launcher() == "" { reason = "this install has no V4 compiler" }
+        if reason == "" { backend = "v4" } else { cli_note_v35(reason) }
+    }
     pilot root = array_get(package_source_original_roots, 0)
     pilot selected_manifest = package_graph_manifest_path
     pilot selected_snapshot = package_graph_snapshot_path
