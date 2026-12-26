@@ -24,16 +24,16 @@ typedef struct {
     unsigned char *key;
 } freak_json_edge;
 typedef struct {
-    int kind, boolean;
+    uint8_t kind, boolean;
     uint32_t parent;
     unsigned char *text;
-    size_t text_length;
+    uint32_t text_length;
     /* capacity 0 with count > 0: a parsed container whose edges live in the
        document's chunks; attach copies them out before growing. */
     freak_json_edge *edges;
-    size_t count, capacity;
+    uint32_t count, capacity;
     uint32_t *key_table;
-    size_t key_capacity;
+    uint32_t key_capacity;
 } freak_json_node;
 /* String and number text lives in per-document chunks, freed with the document. */
 typedef struct freak_json_chunk { struct freak_json_chunk *next; size_t used, capacity; } freak_json_chunk;
@@ -42,6 +42,8 @@ typedef struct {
     bool in_use;
     freak_json_node *nodes;
     size_t count, capacity, text_bytes, error_position;
+    /* some node owns an edge array or a key table that dispose must free */
+    bool node_heap;
     char error[160];
     freak_json_chunk *chunks;
 } freak_json_document;
@@ -104,7 +106,7 @@ static freak_json_node *freak_json_typed(freak_json_document *d, int64_t view, i
     return n;
 }
 static void freak_json_dispose(freak_json_document *d) {
-    for (size_t i = 0; i < d->count; i++) {
+    for (size_t i = 0; d->node_heap && i < d->count; i++) {
         freak_json_node *n = &d->nodes[i];
         if (n->capacity) free(n->edges);
         free(n->key_table);
@@ -269,9 +271,9 @@ static bool freak_json_attach(freak_json_document *d, uint32_t parent, uint32_t 
         freak_json_edge *grown = realloc(n->capacity ? n->edges : NULL, cap * sizeof(*grown));
         if (!grown) freak_json_fail("out of memory growing child list");
         if (!n->capacity && n->count) memcpy(grown, n->edges, n->count * sizeof(*grown));
-        n->edges = grown; n->capacity = cap;
+        n->edges = grown; n->capacity = cap; d->node_heap = true;
     }
-    if (n->kind == 6 && n->count >= 8 && (n->count + 1) * 2 >= n->key_capacity) freak_json_key_grow(n, n->edges, n->count);
+    if (n->kind == 6 && n->count >= 8 && (n->count + 1) * 2 >= n->key_capacity) { freak_json_key_grow(n, n->edges, n->count); d->node_heap = true; }
     size_t index = n->count++;
     n->edges[index] = (freak_json_edge){child, (uint32_t)length, key};
     if (n->kind == 6 && n->key_capacity) freak_json_key_put(n, &n->edges[index], index);
@@ -292,7 +294,7 @@ static bool freak_json_push(freak_json_document *d, uint32_t parent, size_t base
     if (n->kind == 6 && freak_json_key_find(freak_json_stack + base, count, n->key_table, n->key_capacity, key, length) != SIZE_MAX) {
         freak_json_error(d, pos, "duplicate object key"); return false;
     }
-    if (n->kind == 6 && count >= 8 && (count + 1) * 2 >= n->key_capacity) freak_json_key_grow(n, freak_json_stack + base, count);
+    if (n->kind == 6 && count >= 8 && (count + 1) * 2 >= n->key_capacity) { freak_json_key_grow(n, freak_json_stack + base, count); d->node_heap = true; }
     freak_json_edge *e = &freak_json_stack[freak_json_stack_used++];
     *e = (freak_json_edge){child, (uint32_t)length, key};
     if (n->kind == 6 && n->key_capacity) freak_json_key_put(n, e, count);
@@ -714,13 +716,27 @@ freak_word freak_json_document_serialize_word(int64_t doc) {
 #define FREAK_JSON_WRAP3(name) int64_t freak_llvm_json_document_##name(int64_t a,int64_t b,int64_t c) { return freak_json_document_##name(a,b,c); }
 #define FREAK_JSON_WORD1(name) int64_t freak_llvm_json_document_##name(int64_t a) { return freak_llvm_word_take(freak_json_document_##name(a)); }
 #define FREAK_JSON_WORD2(name) int64_t freak_llvm_json_document_##name(int64_t a,int64_t b) { return freak_llvm_word_take(freak_json_document_##name(a,b)); }
+/* number_text and string_word for compiled programs: the registry record and
+   the bytes are made in one step instead of a C word that is then adopted. */
+static int64_t freak_json_llvm_text(freak_json_node *n) {
+    size_t length = n->text_length;
+    if (length && memchr(n->text, 0, length)) freak_json_fail("NUL-containing string requires string_bytes");
+    bool untracked;
+    freak_llvm_owned_word *owned = freak_llvm_word_record_alloc(length, &untracked);
+    if (!owned) freak_json_fail("out of memory");
+    if (length) memcpy(owned->pointer, n->text, length);
+    ((char *)owned->pointer)[length] = 0;
+    return (int64_t)(uintptr_t)owned->pointer;
+}
+int64_t freak_llvm_json_document_number_text(int64_t doc,int64_t node) { return freak_json_llvm_text(freak_json_typed(freak_json_require(doc), node, 3)); }
+int64_t freak_llvm_json_document_string_word(int64_t doc,int64_t node) { return freak_json_llvm_text(freak_json_typed(freak_json_require(doc), node, 4)); }
 FREAK_JSON_WRAP0(new)
 FREAK_JSON_WRAP1(parse_bytes) FREAK_JSON_WRAP1(ok) FREAK_JSON_WRAP1(error_position) FREAK_JSON_WRAP1(root)
 FREAK_JSON_WRAP2(set_root) FREAK_JSON_WRAP2(kind) FREAK_JSON_WRAP2(count) FREAK_JSON_WRAP3(array_get)
 FREAK_JSON_WRAP3(object_get_bytes) FREAK_JSON_WRAP3(object_key_bytes) FREAK_JSON_WRAP2(bool_value) FREAK_JSON_WRAP2(string_bytes)
 FREAK_JSON_WRAP1(make_null) FREAK_JSON_WRAP2(make_bool) FREAK_JSON_WRAP2(make_string_bytes)
 FREAK_JSON_WRAP1(make_array) FREAK_JSON_WRAP1(make_object) FREAK_JSON_WRAP3(array_append) FREAK_JSON_WRAP1(serialize_bytes)
-FREAK_JSON_WORD1(error) FREAK_JSON_WORD2(number_text) FREAK_JSON_WORD2(string_word) FREAK_JSON_WORD1(serialize_word)
+FREAK_JSON_WORD1(error) FREAK_JSON_WORD1(serialize_word)
 int64_t freak_llvm_json_document_parse(int64_t source) { return freak_json_document_parse(freak_llvm_word_view(source)); }
 int64_t freak_llvm_json_document_object_get(int64_t doc,int64_t node,int64_t key) { return freak_json_document_object_get(doc,node,freak_llvm_word_view(key)); }
 int64_t freak_llvm_json_document_make_number(int64_t doc,int64_t text) { return freak_json_document_make_number(doc,freak_llvm_word_view(text)); }
