@@ -1,0 +1,37 @@
+task main() {
+    pilot which = process::env("CPU_CASE")
+    if which == "foreach_int" {
+        pilot xs: List<int> = List::with_capacity(1000000)
+        pilot mut i = 0
+        repeat 1000000 times { xs.push(i)
+            i += 1 }
+        pilot mut s = 0
+        repeat 20 times { for each x in xs { s = (s + x) % 1000003 } }
+        say s
+    }
+    if which == "foreach_bool_ro" {
+        pilot xs: List<bool> = List::filled(true, 1000000)
+        pilot mut s = 0
+        pilot mut t = 0
+        repeat 20 times { for each x in xs { if x { s += 2 } else { t += 1 } } }
+        say s + t
+    }
+    if which == "words16" {
+        pilot mut i = 0
+        pilot mut h = 0
+        repeat 1000000 times {
+            pilot w = "user-" + i.to_word()
+            h += w.length()
+            i += 1 }
+        say h
+    }
+    if which == "bufwords" {
+        pilot b = ByteBuffer::new()
+        repeat 1000000 times { b.write_word("abcde") }
+        b.seek(0)
+        pilot mut h = 0
+        repeat 1000000 times { h += b.read_word(5).length() }
+        say h
+        b.release()
+    }
+}
