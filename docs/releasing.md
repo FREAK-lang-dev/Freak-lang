@@ -19,8 +19,7 @@ lands in the release window. This is the normal way for every release.
 
 2. **Prebuild.** The merge changes `VERSION`, which starts
    `.github/workflows/release-prebuild.yml` on that commit. It builds, packages
-   and gates all four platforms and the editor packages with the release's own
-   version, then rehearses the publishing steps: checksums, package manager
+   and gates all four platforms with the release's own version, then rehearses the publishing steps: checksums, package manager
    files and the complete list of assets. It publishes nothing.
 
    If it fails, fix the cause on `main` and run *Release prebuild* from the

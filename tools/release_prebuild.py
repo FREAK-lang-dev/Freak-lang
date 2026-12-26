@@ -25,8 +25,9 @@ TARGETS = (
     ("macos-arm64", ".tar.gz", ""),
     ("windows-x64", ".zip", ".exe"),
 )
-# Artifacts release.yml publishes from: one per target, plus the editors.
-ARTIFACTS = frozenset({f"freak-{target}" for target, _, _ in TARGETS} | {"editor-packages"})
+# Artifacts release.yml publishes from, one per target. The editor plugins are
+# released by FREAK-lang-dev/freak-editors.
+ARTIFACTS = frozenset(f"freak-{target}" for target, _, _ in TARGETS)
 
 
 def release_assets(version: str) -> list[str]:
@@ -35,10 +36,6 @@ def release_assets(version: str) -> list[str]:
     for target, _, exe in TARGETS:
         assets += [f"freak-{target}/{name}-{target}{exe}" for name in ("freak", "hangar")]
     assets += [
-        f"editor-packages/freak-vscode-{version}.vsix",
-        f"editor-packages/freak-zed-{version}.zip",
-        f"editor-packages/freak-vim-{version}.zip",
-        f"editor-packages/freak-litexl-{version}.zip",
         "SHA256SUMS",
         "package-manager/freak.rb",
         "package-manager/freak.json",
