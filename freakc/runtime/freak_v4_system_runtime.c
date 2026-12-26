@@ -370,15 +370,20 @@ extern void freak_llvm_process_exit(int64_t code);
 
 /* Copy a V3.5 word answer into a fresh V4 owner and release the answer when
    the registry owns it (static answers such as platform names are not). */
-static int64_t freak_v4_system_adopt_v35_word(freak_word value) {
-    int64_t answer = freak_llvm_word_take(value);
+static int64_t freak_v4_system_adopt_llvm_word(int64_t answer) {
     if (!answer) return freak_v4_word_from_bytes(0, 0);
+    /* A registry word becomes the V4 owner in place, with no second copy. */
+    if (freak_v4_word_adopt_registered(answer)) return answer;
     size_t length = 0;
     int owned = freak_llvm_word_owned_size(answer, &length) != 0;
     if (!owned) length = freak_llvm_word_size(answer);
     int64_t result = freak_v4_word_from_bytes(answer, (int64_t)length);
     if (owned) freak_llvm_word_release_replaced(answer, 0);
     return result;
+}
+
+static int64_t freak_v4_system_adopt_v35_word(freak_word value) {
+    return freak_v4_system_adopt_llvm_word(freak_llvm_word_take(value));
 }
 
 int64_t freak_v4_time_now_ms(void) { return freak_time_now_ms(); }
@@ -772,8 +777,10 @@ int64_t freak_v4_json_document_object_get(int64_t a0, int64_t a1, int64_t a2) { 
 int64_t freak_v4_json_document_object_get_bytes(int64_t a0, int64_t a1, int64_t a2) { return freak_json_document_object_get_bytes(a0, a1, a2); }
 int64_t freak_v4_json_document_object_key_bytes(int64_t a0, int64_t a1, int64_t a2) { return freak_json_document_object_key_bytes(a0, a1, a2); }
 int64_t freak_v4_json_document_bool_value(int64_t a0, int64_t a1) { return freak_json_document_bool_value(a0, a1); }
-int64_t freak_v4_json_document_number_text(int64_t a0, int64_t a1) { return freak_v4_system_adopt_v35_word(freak_json_document_number_text(a0, a1)); }
-int64_t freak_v4_json_document_string_word(int64_t a0, int64_t a1) { return freak_v4_system_adopt_v35_word(freak_json_document_string_word(a0, a1)); }
+extern int64_t freak_llvm_json_document_number_text(int64_t doc, int64_t node);
+int64_t freak_v4_json_document_number_text(int64_t a0, int64_t a1) { return freak_v4_system_adopt_llvm_word(freak_llvm_json_document_number_text(a0, a1)); }
+extern int64_t freak_llvm_json_document_string_word(int64_t doc, int64_t node);
+int64_t freak_v4_json_document_string_word(int64_t a0, int64_t a1) { return freak_v4_system_adopt_llvm_word(freak_llvm_json_document_string_word(a0, a1)); }
 int64_t freak_v4_json_document_string_bytes(int64_t a0, int64_t a1) { return freak_json_document_string_bytes(a0, a1); }
 int64_t freak_v4_json_document_make_null(int64_t a0) { return freak_json_document_make_null(a0); }
 int64_t freak_v4_json_document_make_bool(int64_t a0, int64_t a1) { return freak_json_document_make_bool(a0, a1); }
@@ -799,6 +806,18 @@ static int64_t freak_v4_system_adopt_v35_text(freak_word value) {
     int owned = freak_llvm_word_owned_size(answer, &length) != 0;
     if (!owned) length = freak_llvm_word_size(answer);
     const unsigned char *data = (const unsigned char *)(uintptr_t)answer;
+    if (owned) {
+        /* Text that is already valid UTF-8 needs no replacement pass: the
+           registry word becomes the V4 owner as it is. */
+        size_t at = 0;
+        while (at < length) {
+            if (data[at] < 0x80) { at++; continue; }
+            int width = freak_v4_tcp_scalar_width(data, length, at);
+            if (width <= 0) break;
+            at += (size_t)width;
+        }
+        if (at == length && freak_v4_word_adopt_registered(answer)) return answer;
+    }
     unsigned char *out = malloc(length * 3 + 1);
     if (!out) { fputs("FREAK: out of memory adopting V3.5 text\n", stderr); abort(); }
     size_t offset = 0, written = 0;
