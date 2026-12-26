@@ -31,6 +31,7 @@ std/path.fk|std/path.fk
 std/random.fk|std/random.fk
 std/crypto.fk|std/crypto.fk
 std/tls.fk|std/tls.fk
+std/time.fk|std/time.fk
 std/ui/window.fk|std/ui/window.fk
 std/freak_abi|std/freak_abi
 std/freak_std_api|std/freak_std_api
