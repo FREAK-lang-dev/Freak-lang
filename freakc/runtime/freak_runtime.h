@@ -70,6 +70,8 @@ freak_word freak_v3_array_pop_word(int64_t handle);
    out-of-bounds failure names the file, line, column, task and collection.
    The site is only read when the access fails. */
 int64_t freak_v3_array_get_at(int64_t handle, int64_t index, int64_t site);
+/* Private scalar foreach bridge, with compiler-owned output slot. */
+int64_t freak_v3_array_scalar_next(int64_t handle, int64_t index, int64_t out_slot);
 void freak_v3_array_set_at(int64_t handle, int64_t index, int64_t value, int64_t site);
 freak_word freak_v3_array_get_word_at(int64_t handle, int64_t index, int64_t site);
 void freak_v3_array_set_word_at(int64_t handle, int64_t index, freak_word value, int64_t site);

@@ -1428,7 +1428,8 @@ task emit_c_method(expr_id: word, val: word, left: word, right: word) -> void {
         if val == "pop" {
             pilot pop_code = emt_raw_type_code(tc_list_element(tc_expr_type(word_to_int(left))))
             emit("(\{ ")
-            emit_c_value_decl(left, "__freak_recv")
+            if array_get(ast_expr_kinds, word_to_int(left)) == EXPR_IDENT { emit_c_borrowed_receiver(left) }
+            else { emit_c_value_decl(left, "__freak_recv") }
             if pop_code == "w" { emit("freak_word __freak_popped = freak_v3_array_pop_word(__freak_recv); __freak_popped; \})") }
             else if pop_code == "d" { emit("freak_v3_bits_num(freak_v3_array_pop(__freak_recv)); \})") }
             else { emit("freak_v3_array_pop(__freak_recv); \})") }
