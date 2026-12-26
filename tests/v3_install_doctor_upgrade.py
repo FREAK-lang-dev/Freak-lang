@@ -1779,7 +1779,7 @@ def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payloa
 
     healthy = verbose()
     assert "Runtime ABI: expected=freak-v3-abi-1 installed=freak-v3-abi-1 (match)" in healthy
-    assert "Runtime API: expected=freak-v3-runtime-api-11 installed=freak-v3-runtime-api-11 (match)" in healthy
+    assert "Runtime API: expected=freak-v3-runtime-api-12 installed=freak-v3-runtime-api-12 (match)" in healthy
     assert "Bundled std API: expected=freak-v3-std-api-1 installed=freak-v3-std-api-1 (match)" in healthy
     assert "Resolved stdlib bundle:" in healthy and "(override)" in healthy
     assert "Run cache: freak-run-cache-v8" in healthy
@@ -1802,13 +1802,13 @@ def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payloa
             assert result.returncode == 0 and result.stdout == healthy, (args, result)
 
     try:
-        marker.write_text("freak-v3-runtime-api-10\n", encoding="utf-8")
-        assert "Runtime API: expected=freak-v3-runtime-api-11 installed=freak-v3-runtime-api-10 (mismatch)" in verbose()
+        marker.write_text("freak-v3-runtime-api-11\n", encoding="utf-8")
+        assert "Runtime API: expected=freak-v3-runtime-api-12 installed=freak-v3-runtime-api-11 (mismatch)" in verbose()
         marker.unlink()
-        assert "Runtime API: expected=freak-v3-runtime-api-11 installed=missing (mismatch)" in verbose()
-        marker.write_bytes(b"freak-v3-runtime-api-11\x1b[2J\n")
+        assert "Runtime API: expected=freak-v3-runtime-api-12 installed=missing (mismatch)" in verbose()
+        marker.write_bytes(b"freak-v3-runtime-api-12\x1b[2J\n")
         malformed = verbose()
-        assert "Runtime API: expected=freak-v3-runtime-api-11 installed=invalid-marker (mismatch)" in malformed
+        assert "Runtime API: expected=freak-v3-runtime-api-12 installed=invalid-marker (mismatch)" in malformed
         assert "\x1b" not in malformed
     finally:
         marker.write_bytes(original)
@@ -1927,8 +1927,8 @@ def check_doctor(
     }
     assert report["checks"]["runtime_api"] == {
         "ok": True,
-        "expected": "freak-v3-runtime-api-11",
-        "runtime": "freak-v3-runtime-api-11",
+        "expected": "freak-v3-runtime-api-12",
+        "runtime": "freak-v3-runtime-api-12",
     }
     assert report["checks"]["upgrade"]["pending"] is False
 
@@ -1975,7 +1975,7 @@ def check_doctor(
     assert missing_api_report["checks"]["abi"]["ok"] is True
     assert missing_api_report["checks"]["runtime_api"] == {
         "ok": False,
-        "expected": "freak-v3-runtime-api-11",
+        "expected": "freak-v3-runtime-api-12",
         "runtime": "missing",
     }
     missing_api_human = run_cli(compiler, cwd, env, "doctor")
@@ -2010,7 +2010,7 @@ def check_doctor(
             "param([switch]$Upgrade,[switch]$SkipDeps)\n"
             "$runtime = Join-Path $env:FREAK_HOME 'runtime'\n"
             "$marker = Join-Path $runtime 'freak_runtime_api'\n"
-            "[IO.File]::WriteAllText($marker, \"freak-v3-runtime-api-11`n\")\n"
+            "[IO.File]::WriteAllText($marker, \"freak-v3-runtime-api-12`n\")\n"
             "[IO.File]::WriteAllText($env:FREAK_DOCTOR_RUNTIME_API_FIX_SENTINEL, "
             "\"$Upgrade|$SkipDeps|$env:FREAK_RELEASE_TAG|$env:FREAK_INSTALL_UPGRADE\")\n"
             "$bin = Join-Path $env:FREAK_HOME 'bin'\n"
@@ -2024,7 +2024,7 @@ def check_doctor(
         fix_script = root / "doctor-runtime-api-fix.sh"
         fix_script.write_text(
             "#!/usr/bin/env bash\nset -e\n"
-            "printf 'freak-v3-runtime-api-11\\n' > "
+            "printf 'freak-v3-runtime-api-12\\n' > "
             '"$FREAK_HOME/runtime/freak_runtime_api"\n'
             "printf '%s|%s|%s' \"$FREAK_RELEASE_TAG\" \"$FREAK_HOME\" \"$*\" > "
             '"$FREAK_DOCTOR_RUNTIME_API_FIX_SENTINEL"\n',
@@ -2040,7 +2040,7 @@ def check_doctor(
     assert "Repairing the compiler/runtime/stdlib payload" in fixed_api.stdout
     assert "Upgrade payload staged successfully" in fixed_api.stdout
     assert runtime_api.read_text(encoding="utf-8").strip() == (
-        "freak-v3-runtime-api-11"
+        "freak-v3-runtime-api-12"
     )
     fix_record = fix_sentinel.read_text(encoding="utf-8")
     if sys.platform == "win32":
@@ -2074,8 +2074,8 @@ def check_doctor(
     repaired_api_report = json.loads(repaired_api.stdout)
     assert repaired_api_report["checks"]["runtime_api"] == {
         "ok": True,
-        "expected": "freak-v3-runtime-api-11",
-        "runtime": "freak-v3-runtime-api-11",
+        "expected": "freak-v3-runtime-api-12",
+        "runtime": "freak-v3-runtime-api-12",
     }
 
     runtime_api.write_text("freak-v3-runtime-api-1099\n", encoding="utf-8")
