@@ -154,6 +154,9 @@ pilot v4_borrowck_mention_blocks = 0 - 1
 pilot v4_borrowck_mention_budget = 0
 pilot v4_borrowck_mention_failed = false
 pilot v4_borrowck_mention_tables = 0
+-- During flat index construction only, local leaves prepend this statement.
+pilot v4_borrowck_mention_stmt = 0 - 1
+pilot v4_borrowck_mention_locals = 0
 pilot v4_borrowck_mention_skipped_blocks = 0
 -- Walk tables opened with the mention window: four cells per block (first
 -- statement, terminator, target, else target), an all-"0" seen table of two
@@ -9671,6 +9674,33 @@ task v4_borrowck_mention_end() -> void {
     v4_borrowck_mention_body = 0 - 1
 }
 
+-- A flat block has two seen cells followed by one list head per local
+-- and pairs (statement, next). Building backwards gives execution order.
+-- Record each statement once per local even for x = take(x) or f(x, x).
+task v4_borrowck_mention_local(local_id: int) -> word {
+    if v4_borrowck_mention_stmt < 0 { give back word_from_int(local_id) + "," }
+    if local_id < 0 or local_id >= v4_borrowck_mention_locals {
+        v4_borrowck_mention_failed = true
+        give back ""
+    }
+    pilot table = v4_borrowck_mention_seen
+    pilot head: word = array_get(table, 2 + local_id)
+    pilot link = word_to_int(head)
+    if link >= 0 and word_to_int(array_get(table, link)) == v4_borrowck_mention_stmt { give back "" }
+    pilot node = array_len(table)
+    array_push(table, word_from_int(v4_borrowck_mention_stmt))
+    array_push(table, head)
+    if array_len(table) != node + 2 {
+        v4_borrowck_mention_failed = true
+        give back ""
+    }
+    pilot next = word_from_int(node)
+    array_set(table, 2 + local_id, next)
+    pilot stored: word = array_get(table, 2 + local_id)
+    if stored != next { v4_borrowck_mention_failed = true }
+    give back ""
+}
+
 task v4_borrowck_mention_place(mir_id: int, body_id: int, place: int, depth: int) -> word {
     v4_borrowck_mention_budget -= 1
     if depth > 256 or v4_borrowck_mention_budget < 0 or place < 0 or place >= v4_mir_body_place_count(mir_id, body_id) {
@@ -9678,7 +9708,7 @@ task v4_borrowck_mention_place(mir_id: int, body_id: int, place: int, depth: int
         give back ""
     }
     pilot kind = v4_mir_place_kind(mir_id, body_id, place)
-    if kind == v4_mir_place_local { give back word_from_int(v4_mir_place_base(mir_id, body_id, place)) + "," }
+    if kind == v4_mir_place_local { give back v4_borrowck_mention_local(v4_mir_place_base(mir_id, body_id, place)) }
     if kind == v4_mir_place_field or kind == v4_mir_place_index {
         pilot out = v4_borrowck_mention_place(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place), depth + 1)
         if kind == v4_mir_place_index { out = out + v4_borrowck_mention_rvalue(mir_id, body_id, v4_mir_place_index(mir_id, body_id, place), depth + 1) }
@@ -9702,7 +9732,7 @@ task v4_borrowck_mention_rvalue(mir_id: int, body_id: int, value: int, depth: in
         give back ""
     }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
-    if kind == v4_mir_rvalue_use_local { give back word_from_int(v4_mir_rvalue_local_id(mir_id, body_id, value)) + "," }
+    if kind == v4_mir_rvalue_use_local { give back v4_borrowck_mention_local(v4_mir_rvalue_local_id(mir_id, body_id, value)) }
     if kind == v4_mir_rvalue_use_place { give back v4_borrowck_mention_place(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value), depth + 1) }
     pilot out = ""
     if v4_mir_rvalue_is_aggregate_kind(kind) {
@@ -9710,7 +9740,7 @@ task v4_borrowck_mention_rvalue(mir_id: int, body_id: int, value: int, depth: in
         repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) or v4_borrowck_mention_failed {
             if kind == v4_mir_rvalue_closure {
                 pilot captured = v4_mir_closure_capture_local(mir_id, body_id, value, child)
-                if captured >= 0 { out = out + word_from_int(captured) + "," }
+                if captured >= 0 { out = out + v4_borrowck_mention_local(captured) }
             }
             out = out + v4_borrowck_mention_rvalue(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child), depth + 1)
             child += 1
@@ -9732,9 +9762,67 @@ task v4_borrowck_mention_rvalue(mir_id: int, body_id: int, value: int, depth: in
     give back out + v4_borrowck_mention_rvalue(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, value), depth + 1)
 }
 
+-- A skipped statement cannot change a local it never mentions, except
+-- across a lexical scope exit. Require a single scope and the exact dense
+-- statement order. Limit storage by MIR size even for shared expression
+-- graphs. Any uncertainty discards the entire index before the first walk.
+task v4_borrowck_mention_flat_begin(mir_id: int, body_id: int) -> void {
+    pilot count = v4_mir_body_stmt_count(mir_id, body_id)
+    pilot locals = v4_mir_body_local_count(mir_id, body_id)
+    if count < 2 or locals < 2 or v4_mir_block_first_stmt(mir_id, body_id, 0) != 0 {
+        v4_borrowck_mention_end()
+        give back
+    }
+    -- Reuse the seen handle so the window needs no extra live arrays.
+    pilot table = v4_borrowck_walk_seen_new(1)
+    if table < 0 {
+        v4_borrowck_mention_end()
+        give back
+    }
+    v4_borrowck_mention_seen = table
+    v4_borrowck_mention_locals = locals
+    pilot local = 0
+    repeat until local >= locals {
+        array_push(table, "-1")
+        if array_len(table) != local + 3 {
+            v4_borrowck_mention_end()
+            give back
+        }
+        local += 1
+    }
+    pilot scope = v4_mir_stmt_scope_span(mir_id, body_id, 0)
+    pilot limit = 2 + locals + 2 * (count + v4_mir_body_rvalue_count(mir_id, body_id) + v4_mir_body_place_count(mir_id, body_id))
+    pilot stmt = count - 1
+    pilot successor = 0 - 1
+    repeat until stmt < 0 {
+        if v4_mir_stmt_block(mir_id, body_id, stmt) != 0 or v4_mir_block_next_stmt(mir_id, body_id, 0, stmt) != successor or v4_mir_stmt_scope_span(mir_id, body_id, stmt) != scope {
+            v4_borrowck_mention_end()
+            give back
+        }
+        v4_borrowck_mention_stmt = stmt
+        v4_borrowck_mention_budget = 8192
+        v4_borrowck_mention_failed = false
+        v4_borrowck_mention_rvalue(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, stmt), 0)
+        pilot place = v4_mir_stmt_place(mir_id, body_id, stmt)
+        if place >= 0 { v4_borrowck_mention_place(mir_id, body_id, place, 0) }
+        v4_borrowck_mention_stmt = 0 - 1
+        if v4_borrowck_mention_failed or array_len(table) > limit {
+            v4_borrowck_mention_end()
+            give back
+        }
+        successor = stmt
+        stmt -= 1
+    }
+}
+
 task v4_borrowck_mention_begin(mir_id: int, body_id: int) -> void {
     v4_borrowck_mention_end()
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
+    if block_count == 1 {
+        -- Defer indexing until a binding actually needs a walk.
+        v4_borrowck_mention_mir = mir_id
+        v4_borrowck_mention_body = body_id
+    }
     if block_count <= 1 { give back }
     -- Pass one scans each statement once; pass two joins each block's texts
     -- once, so long blocks cost linear copying.
@@ -9899,7 +9987,9 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
     -- The mention window's tables serve walks of its own body; any other walk,
     -- or a nested one, builds its own seen table.
-    pilot in_window: bool = v4_borrowck_mention_blocks >= 0 and mir_id == v4_borrowck_mention_mir and body_id == v4_borrowck_mention_body
+    pilot in_window: bool = mir_id == v4_borrowck_mention_mir and body_id == v4_borrowck_mention_body
+    if in_window and block_count == 1 and v4_borrowck_mention_seen < 0 { v4_borrowck_mention_flat_begin(mir_id, body_id) }
+    pilot indexed: bool = in_window and block_count == 1 and v4_borrowck_mention_seen >= 0 and not v4_borrowck_mention_seen_busy and local_id >= 0 and local_id < v4_borrowck_mention_locals
     pilot skeleton = 0 - 1
     pilot seen = 0 - 1
     pilot ids = 0 - 1
@@ -9908,7 +9998,7 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
         skeleton = v4_borrowck_mention_skeleton
         ids = v4_borrowck_mention_ids
         if skeleton >= 0 and array_len(skeleton) != block_count * 4 { skeleton = 0 - 1 }
-        if v4_borrowck_mention_seen >= 0 and not v4_borrowck_mention_seen_busy and array_len(v4_borrowck_mention_seen) == block_count * 2 {
+        if v4_borrowck_mention_seen >= 0 and not v4_borrowck_mention_seen_busy and (indexed or array_len(v4_borrowck_mention_seen) == block_count * 2) {
             seen = v4_borrowck_mention_seen
             shared_seen = true
             v4_borrowck_mention_seen_busy = true
@@ -9941,7 +10031,11 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
         pilot block = state_index / 2
         pilot initialized: bool = state_index - block * 2 == 1
         pilot stmt_id = 0 - 1
-        if skeleton >= 0 { stmt_id = word_to_int(array_get(skeleton, block * 4)) } else { stmt_id = v4_mir_block_first_stmt(mir_id, body_id, block) }
+        pilot link = 0 - 1
+        if indexed {
+            link = word_to_int(array_get(seen, 2 + local_id))
+            if link >= 0 { stmt_id = word_to_int(array_get(seen, link)) }
+        } else if skeleton >= 0 { stmt_id = word_to_int(array_get(skeleton, block * 4)) } else { stmt_id = v4_mir_block_first_stmt(mir_id, body_id, block) }
         if not initialized and v4_borrowck_mention_misses_text(mir_id, body_id, block, needle) {
             v4_borrowck_mention_skipped_blocks += 1
             stmt_id = 0 - 1
@@ -9967,7 +10061,13 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
             }
             if v4_borrowck_word_stmt_initializes_local(mir_id, body_id, stmt_id, local_id) { initialized = true }
             previous = stmt_id
-            stmt_id = v4_mir_block_next_stmt(mir_id, body_id, block, stmt_id)
+            if indexed {
+                link = word_to_int(array_get(seen, link + 1))
+                stmt_id = 0 - 1
+                if link >= 0 { stmt_id = word_to_int(array_get(seen, link)) }
+            } else {
+                stmt_id = v4_mir_block_next_stmt(mir_id, body_id, block, stmt_id)
+            }
         }
         pilot term = ""
         pilot target = 0 - 1
