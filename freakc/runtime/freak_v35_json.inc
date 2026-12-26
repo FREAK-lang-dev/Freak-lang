@@ -244,7 +244,11 @@ static bool freak_json_hex4(freak_json_parser *p, uint32_t *code) {
 }
 static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *length) {
     size_t start = p->pos++;
-    size_t cap = p->length - p->pos;
+    /* Size the buffer to this string, not to the rest of the document: a
+       decoded string is never longer than its source span. */
+    size_t end = p->pos;
+    while (end < p->length && p->data[end] != '"') end += p->data[end] == '\\' ? 2 : 1;
+    size_t cap = (end < p->length ? end : p->length) - p->pos;
     if (cap > FREAK_JSON_STRING_LIMIT) cap = FREAK_JSON_STRING_LIMIT;
     unsigned char *text = freak_json_allocate(cap + 1, 1);
     size_t used = 0;
