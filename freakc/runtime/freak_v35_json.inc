@@ -767,12 +767,29 @@ static freak_json_output freak_json_serialize(int64_t doc) {
     if (!freak_json_serialize_node(&out, d->root)) { free(out.data); freak_json_fail("serialized output limit exceeded"); }
     return out;
 }
+/* Transfer the serializer's private allocation, after requesting the same
+   exact observable capacity as the former copy. realloc may itself move the
+   allocation; the fast path removes the unconditional second allocation and
+   memcpy. If shrinking fails the prior copying path remains available. */
 int64_t freak_json_document_serialize_bytes(int64_t doc) {
-    freak_json_output out = freak_json_serialize(doc); int64_t bytes = freak_json_bytes(out.data, out.length); free(out.data); return bytes;
+    freak_json_output out = freak_json_serialize(doc);
+    unsigned char *data = out.capacity == out.length ? out.data : realloc(out.data, out.length);
+    if (!data) { int64_t bytes = freak_json_bytes(out.data, out.length); free(out.data); return bytes; }
+    int64_t bytes = freak_byte_buffer_create_with_status(0, FREAK_BYTE_BUFFER_OK);
+    freak_byte_buffer_record *b = freak_byte_buffer_require(bytes, "JSON serialize output");
+    b->data = data; b->length = b->capacity = out.length;
+    freak_word_foundation_audit_byte_buffer_allocation(0, false);
+    return bytes;
 }
 freak_word freak_json_document_serialize_word(int64_t doc) {
     freak_json_output out = freak_json_serialize(doc);
-    freak_word result = freak_word_own((char *)freak_json_copy(out.data, out.length), out.length); free(out.data); return result;
+    /* The existing bound leaves room for the terminator. Keep independent
+       ownership and the same exact-sized allocation contract. */
+    size_t size = out.length + 1;
+    unsigned char *data = out.capacity == size ? out.data : realloc(out.data, size);
+    if (!data) { freak_word result = freak_word_own((char *)freak_json_copy(out.data, out.length), out.length); free(out.data); return result; }
+    data[out.length] = 0;
+    return freak_word_own((char *)data, out.length);
 }
 /* Scalar LLVM ABI adapters share the same document ownership model. */
 #define FREAK_JSON_WRAP0(name) int64_t freak_llvm_json_document_##name(void) { return freak_json_document_##name(); }
