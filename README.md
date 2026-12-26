@@ -261,6 +261,25 @@ instead of substituting a different compiler.
 
 `freak upgrade` remains the supported upgrade command. Current clients route it through the staged tagged installer. Windows keeps `.next` binaries plus a durable `.freak-upgrade-pending` marker, waits for the invoking installer process to exit, then hash-verifies and swaps both binaries as one rollback-capable transaction; Doctor reports the pending state and builds refuse to mix the old compiler with the newly staged payload. A failed attempt retains recovery state for retry. The immutable v0.14.0 updater predates recursive payloads and deferred self-replacement: on Linux/macOS, run `freak upgrade` once for the retained standalone-binary hop and again with the new client to install the complete payload; on Windows, bootstrap once with the PowerShell installer above, then use `freak upgrade` normally. Package-manager installs should likewise refresh through their manager or the installer so `FREAK_HOME` stays aligned.
 
+### Uninstall (one command)
+
+```bash
+freak uninstall            # lists what goes, then asks
+freak uninstall --dry-run  # only lists it
+```
+
+This removes the compiler, Hangar, the runtime and stdlib, FREAK's build cache, your Hangar sign-in, and the PATH line (on Windows also `FREAK_CLANG`) that the installer added. A copy from Homebrew, Scoop or WinGet is removed by that package manager. Your projects stay, even one saved inside `~/.freak`: only files FREAK created are deleted, and anything else found there is listed. Clang/LLVM stays too, since other tools may use it. `--yes` skips the question.
+
+FREAK 0.16.2 and older have no `freak uninstall`. For those, or when `freak` no longer starts, run the same script directly:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/uninstall.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/uninstall.ps1 | iex
+```
+
 ### Your First Program
 
 Create `hello.fk`:
