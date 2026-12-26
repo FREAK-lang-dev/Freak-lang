@@ -54,6 +54,13 @@ extern int sendfile(int,int,off_t,off_t *,struct sf_hdtr *,int);
 #define FREAK_HTTP_BODY_PRERESERVE (64u*1024u)
 #define FREAK_HTTP_INLINE_HEADERS 8
 #define FREAK_HTTP_DISPATCH_CREDIT 32
+/* Pipelined requests of one connection dispatched back to back before the
+   next one queues behind the other connections again. */
+#define FREAK_HTTP_PIPELINE_RUN 32
+#if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+#include <emmintrin.h>
+#define FREAK_HTTP_SSE2 1
+#endif
 #define FREAK_HTTP_INLINE_ARENA 384
 #ifdef _WIN32
 #define FREAK_HTTP_POLL_IN POLLRDNORM
@@ -129,6 +136,8 @@ struct freak_http_request {
     bool headers_done,message_done,line_done,chunk_line,expect_continue,responded,head_method,started,persistent;
     /* Queued complete, then its client left: skipped at dispatch, never handed out. */
     bool abandoned;
+    /* Buffered behind a held response: runs next, ahead of other connections. */
+    bool pipelined;
     freak_native_socket socket;
     int status,response_status;
     int64_t server,body;
@@ -162,6 +171,12 @@ struct freak_http_conn {
     bool held,listed;
     /* peer_closed: an event reported a hangup; reads then go to EOF. */
     bool peer_closed;
+    /* run: pipelined requests queued at the front in a row. host: the last
+       Host value this connection sent that passed validation. */
+    uint8_t run,host_length;
+    unsigned char host[62];
+    /* Last poll before the current run of pipelined requests began. */
+    uint64_t run_ms;
     freak_http_request *request;
     freak_http_conn *grave_next,*hot_next,*held_next;
     unsigned char *in,*out; size_t in_length,in_offset,out_length,out_offset;
@@ -544,6 +559,16 @@ static void freak_http_deliver(freak_http_server *server,freak_http_request *req
     request->ready_next=NULL;
     if(server->ready_tail) server->ready_tail->ready_next=request; else server->ready_head=request;
     server->ready_tail=request;
+    freak_http_kick_acceptor(server);
+}
+
+/* A request that was already in its connection's input when the response
+   before it was held is that connection's unfinished batch: dispatching it
+   next lets the whole batch leave in one write, instead of interleaving it one
+   request at a time with every other busy connection. The run is bounded. */
+static void freak_http_deliver_next(freak_http_server *server,freak_http_request *request) {
+    request->pipelined=true;
+    request->ready_next=server->ready_head; server->ready_head=request; if(!server->ready_tail) server->ready_tail=request;
     freak_http_kick_acceptor(server);
 }
 
@@ -1118,6 +1143,23 @@ static const unsigned char freak_http_token_table[256]={
     ['0']=1,['1']=1,['2']=1,['3']=1,['4']=1,['5']=1,['6']=1,['7']=1,['8']=1,['9']=1,
     ['A']=1,['B']=1,['C']=1,['D']=1,['E']=1,['F']=1,['G']=1,['H']=1,['I']=1,['J']=1,['K']=1,['L']=1,['M']=1,['N']=1,['O']=1,['P']=1,['Q']=1,['R']=1,['S']=1,['T']=1,['U']=1,['V']=1,['W']=1,['X']=1,['Y']=1,['Z']=1,
     ['a']=1,['b']=1,['c']=1,['d']=1,['e']=1,['f']=1,['g']=1,['h']=1,['i']=1,['j']=1,['k']=1,['l']=1,['m']=1,['n']=1,['o']=1,['p']=1,['q']=1,['r']=1,['s']=1,['t']=1,['u']=1,['v']=1,['w']=1,['x']=1,['y']=1,['z']=1};
+/* First index at or after i that is not visible ASCII, SP or HTAB. */
+static size_t freak_http_value_end(const unsigned char *bytes,size_t i,size_t length) {
+#ifdef FREAK_HTTP_SSE2
+    const __m128i space=_mm_set1_epi8(32),del=_mm_set1_epi8(127);
+    while(length-i>=16) {
+        __m128i v=_mm_loadu_si128((const __m128i *)(const void *)(bytes+i));
+        /* Signed compare: catches 0..31 and every byte of 128 and above. */
+        int stop=_mm_movemask_epi8(_mm_or_si128(_mm_cmplt_epi8(v,space),_mm_cmpeq_epi8(v,del)));
+        if(!stop) { i+=16; continue; }
+        i+=(size_t)__builtin_ctz((unsigned)stop);
+        if(bytes[i]!='\t') return i;
+        i++;
+    }
+#endif
+    while(i<length && ((bytes[i]>=32 && bytes[i]<127) || bytes[i]=='\t')) i++;
+    return i;
+}
 static size_t freak_http_fast_request(freak_http_conn *conn,const unsigned char *bytes,size_t length,uint64_t tick) {
     freak_http_request *request=conn->request;
     size_t method_length,at;
@@ -1149,15 +1191,20 @@ static size_t freak_http_fast_request(freak_http_conn *conn,const unsigned char 
         at++; while(at<length && (bytes[at]==' ' || bytes[at]=='\t')) at++;
         size_t value=at;
         /* One pass to the CR: visible ASCII, SP and HTAB only. */
-        size_t end=value; while(end<length && ((bytes[end]>=32 && bytes[end]<127) || bytes[end]=='\t')) end++;
+        size_t end=freak_http_value_end(bytes,value,length);
         size_t value_length=end-value;
         if(!value_length || end+1>=length || bytes[end]!='\r' || bytes[end+1]!='\n') return 0;
         if(bytes[end-1]==' ' || bytes[end-1]=='\t') return 0;
-        if(!freak_http_field_value_ok(bytes+value,value_length)) return 0;
-        for(size_t i=value;i<end;i++) if(bytes[i]>=128) return 0;
         const unsigned char *n=bytes+name;
         switch(name_length) {
-        case 4: if(freak_http_equal(n,4,"host")) { if(hosts++ || !freak_http_valid_host(bytes+value,value_length)) return 0; } break;
+        case 4: if(freak_http_equal(n,4,"host")) {
+            if(hosts++) return 0;
+            /* A keep-alive connection repeats the same Host: validate it once. */
+            if(value_length!=conn->host_length || memcmp(conn->host,bytes+value,value_length)!=0) {
+                if(!freak_http_valid_host(bytes+value,value_length)) return 0;
+                if(value_length<=sizeof(conn->host)) { memcpy(conn->host,bytes+value,value_length); conn->host_length=(uint8_t)value_length; }
+            }
+        } break;
         case 6: if(freak_http_equal(n,6,"expect")) return 0; break;
         case 7: if(freak_http_equal(n,7,"upgrade") || freak_http_equal(n,7,"trailer")) return 0; break;
         case 10: if(freak_http_equal(n,10,"connection") && !freak_http_equal(bytes+value,value_length,"keep-alive")) return 0; break;
@@ -1288,7 +1335,13 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
 static void freak_http_conclude(freak_http_conn *conn) {
     freak_http_request *request=conn->request;
     if(request->status) freak_http_reject(conn);
-    else if(request->message_done) { conn->state=FREAK_HTTP_CONN_QUEUED; freak_http_deliver(conn->server,request); }
+    else if(request->message_done) {
+        conn->state=FREAK_HTTP_CONN_QUEUED;
+        /* The run is bounded by count and by the poll clock: a slow handler
+           moves the clock, so other connections wait at most one more turn. */
+        if(conn->held && conn->run<FREAK_HTTP_PIPELINE_RUN-1 && conn->server->polled_ms-conn->run_ms<=1) { conn->run++; freak_http_deliver_next(conn->server,request); }
+        else { conn->run=0; conn->run_ms=conn->server->polled_ms; freak_http_deliver(conn->server,request); }
+    }
 }
 #if defined(__linux__) && !defined(FREAK_HTTP_NO_SENDFILE)
 /* sendfile has no MSG_NOSIGNAL: a peer that vanished mid-download would
@@ -1759,11 +1812,13 @@ int64_t freak_http_server_next_request(int64_t server_ticket) {
         /* A blocking caller polls again as soon as the clock has moved since
            the last poll, so a slow handler still polls before every request;
            fast handlers drain what one epoll_wait found. */
-        if(server->ready_head && (polled || (server->dispatch_credit>0 && (oni || freak_http_now_ms()==server->polled_ms)))) {
+        /* The rest of a connection's buffered batch costs a blocking caller no
+           credit; the run bound and the clock check still make it poll. */
+        if(server->ready_head && (polled || ((server->dispatch_credit>0 || (!oni && server->ready_head->pipelined)) && (oni || freak_http_now_ms()==server->polled_ms)))) {
             freak_http_request *request=server->ready_head; server->ready_head=request->ready_next; if(!server->ready_head) server->ready_tail=NULL;
             if(!request->conn && server->detached_queued) server->detached_queued--;
             if(request->abandoned) { freak_http_free_request(request); continue; }
-            if(!polled) server->dispatch_credit--;
+            if(!polled && (oni || !request->pipelined)) server->dispatch_credit--;
             int64_t ticket=freak_http_ticket_for(request); if(!oni) server->active=ticket;
             if(request->conn) { request->conn->state=FREAK_HTTP_CONN_APP; request->socket=request->conn->socket; }
             return ticket;
