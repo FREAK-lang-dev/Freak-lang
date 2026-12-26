@@ -84,6 +84,7 @@ typedef struct freak_http_server {
     /* Requests next_request may still hand out before it polls again, so
        queued work cannot keep other connections waiting for long. */
     int dispatch_credit;
+    uint64_t polled_ms; /* coarse time of the last poll (blocking-caller dispatch credit) */
     /* oni::poll count when the poller was last read to empty: while it is
        unchanged no readiness can be waiting unseen (oni mode). */
     uint64_t drained_epoch; bool drained;
@@ -188,6 +189,15 @@ static unsigned char *freak_http_shared_out;
 
 static void freak_http_poll_hook(void); static bool freak_http_flush(freak_http_conn *conn);
 static _Noreturn void freak_http_fail(const char *message) { fprintf(stderr,"FREAK: HTTP floor: %s\n",message); exit(1); }
+/* Request deadlines are tens of milliseconds and up, so the kernel's tick
+   clock is precise enough and costs no clocksource read per request. */
+static uint64_t freak_http_now_ms(void) {
+#if defined(__linux__) && defined(CLOCK_MONOTONIC_COARSE)
+    struct timespec ts;
+    if(clock_gettime(CLOCK_MONOTONIC_COARSE,&ts)==0) return (uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;
+#endif
+    return freak_command_now_ms();
+}
 static void *freak_http_allocate(size_t size) {
     if(size>SIZE_MAX-sizeof(freak_http_allocation) || size>SIZE_MAX-freak_http_owned_bytes) freak_http_fail("allocation overflow");
     freak_http_allocation *block=calloc(1,sizeof(*block)+(size?size:1));
@@ -702,7 +712,7 @@ static void freak_http_stop_children(freak_http_server *server) {
     bool any=false;
     for(int i=1;i<FREAK_HTTP_MAX_WORKERS;i++) if(server->children[i]>0) { kill(server->children[i],SIGTERM); any=true; }
     if(!any) return;
-    uint64_t deadline=freak_command_now_ms()+2000;
+    uint64_t deadline=freak_http_now_ms()+2000;
     for(;;) {
         bool waiting=false;
         for(int i=1;i<FREAK_HTTP_MAX_WORKERS;i++) if(server->children[i]>0) {
@@ -710,7 +720,7 @@ static void freak_http_stop_children(freak_http_server *server) {
             if(done==server->children[i] || (done<0 && errno==ECHILD)) server->children[i]=0; else waiting=true;
         }
         if(!waiting) return;
-        if(freak_command_now_ms()>=deadline) {
+        if(freak_http_now_ms()>=deadline) {
             for(int i=1;i<FREAK_HTTP_MAX_WORKERS;i++) if(server->children[i]>0) { kill(server->children[i],SIGKILL); waitpid(server->children[i],NULL,0); server->children[i]=0; }
             return;
         }
@@ -856,7 +866,7 @@ static bool freak_http_start(freak_http_server *server) {
     }
 #endif
     if(!server->worker_index) for(int i=1;i<server->workers;i++) {
-        if(!freak_http_spawn_worker(server,i)) server->respawn_after[i]=freak_command_now_ms()+1000;
+        if(!freak_http_spawn_worker(server,i)) server->respawn_after[i]=freak_http_now_ms()+1000;
         else if(server->worker_index) break; /* child: stop spawning */
     }
     }
@@ -1068,7 +1078,7 @@ static bool freak_http_flush(freak_http_conn *conn) {
         long sent=freak_http_send_some(conn->socket,conn->out+conn->out_offset,conn->out_length-conn->out_offset);
         if(sent<0) return false;
         if(sent==0) { conn->writable=false; break; }
-        conn->out_offset+=(size_t)sent; conn->write_idle=freak_command_now_ms()+conn->server->limits.idle_ms;
+        conn->out_offset+=(size_t)sent; conn->write_idle=freak_http_now_ms()+conn->server->limits.idle_ms;
     }
     freak_http_queue_trim(&conn->out,&conn->out_length,&conn->out_offset);
     return true;
@@ -1089,7 +1099,7 @@ static void freak_http_reject(freak_http_conn *conn) {
     int size=snprintf(response,sizeof(response),"HTTP/1.1 %d %s\r\nContent-Length: %zu\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n%s%s",request->status,reason,strlen(reason)+1,request->head_method?"":reason,request->head_method?"":"\n");
     if(size<=0 || (size_t)size>=sizeof(response)) { freak_http_conn_destroy(conn); return; }
     conn->in_length=conn->in_offset=0;
-    uint64_t now=freak_command_now_ms();
+    uint64_t now=freak_http_now_ms();
     freak_http_queue_out(conn,response,(size_t)size); conn->close_after_write=true; conn->drain_after_write=true;
     conn->state=FREAK_HTTP_CONN_WRITE; conn->write_deadline=now+request->limits.idle_ms; conn->write_idle=now+request->limits.idle_ms; freak_http_due(server,conn->write_idle);
 }
@@ -1239,7 +1249,7 @@ static bool freak_http_pump_file(freak_http_conn *conn) {
         if(sent<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) { conn->writable=false; break; }
         if(sent<=0) return false; /* a failed read or send, or the file shrank */
         conn->file_offset+=(uint64_t)sent; conn->file_remaining-=(uint64_t)sent; moved+=(uint64_t)sent;
-        conn->write_idle=freak_command_now_ms()+conn->server->limits.idle_ms;
+        conn->write_idle=freak_http_now_ms()+conn->server->limits.idle_ms;
 #elif defined(FREAK_HTTP_BSD_SENDFILE)
         uint64_t turn=FREAK_HTTP_FILE_TURN-moved,sent=0;
         uint64_t wanted=conn->file_remaining>turn?turn:conn->file_remaining;
@@ -1247,7 +1257,7 @@ static bool freak_http_pump_file(freak_http_conn *conn) {
         if(sent>wanted) sent=wanted;
         if(sent) {
             conn->file_offset+=sent; conn->file_remaining-=sent; moved+=sent;
-            conn->write_idle=freak_command_now_ms()+conn->server->limits.idle_ms;
+            conn->write_idle=freak_http_now_ms()+conn->server->limits.idle_ms;
         }
         if(result<0 && error==EINTR) continue;
         if(result<0 && (error==EAGAIN || error==EWOULDBLOCK)) { conn->writable=false; break; }
@@ -1269,7 +1279,7 @@ static bool freak_http_pump_file(freak_http_conn *conn) {
             long sent=freak_http_send_some(conn->socket,freak_http_scratch+offset,(size_t)got-offset);
             if(sent<0) return false;
             if(sent==0) conn->writable=false;
-            else { offset+=(size_t)sent; conn->write_idle=freak_command_now_ms()+conn->server->limits.idle_ms; }
+            else { offset+=(size_t)sent; conn->write_idle=freak_http_now_ms()+conn->server->limits.idle_ms; }
         }
         if(offset<(size_t)got) freak_http_queue_out(conn,freak_http_scratch+offset,(size_t)got-offset);
 #endif
@@ -1312,7 +1322,7 @@ static void freak_http_mark_hot(freak_http_conn *conn) {
 static void freak_http_service(freak_http_conn *conn) {
     int round=0;
     for(;round<64 && !conn->dead;round++) {
-        uint64_t now=freak_command_now_ms();
+        uint64_t now=freak_http_now_ms();
         /* An expired write must not resume just because the socket woke up
            before the sweep saw the deadline. */
         if(conn->state==FREAK_HTTP_CONN_WRITE && (now>=conn->write_deadline || now>=conn->write_idle)) { freak_http_conn_destroy(conn); return; }
@@ -1407,7 +1417,7 @@ static void freak_http_peer_text(const struct sockaddr_storage *peer,char *text,
 }
 static void freak_http_accept(freak_http_server *server) {
     for(int accepted=0;accepted<64;accepted++) {
-        if(server->conn_count+server->detached_queued>=server->max_connections) { freak_http_listener_arm(server,false); freak_http_due(server,freak_command_now_ms()+FREAK_HTTP_SWEEP_MS); return; }
+        if(server->conn_count+server->detached_queued>=server->max_connections) { freak_http_listener_arm(server,false); freak_http_due(server,freak_http_now_ms()+FREAK_HTTP_SWEEP_MS); return; }
         struct sockaddr_storage peer; socklen_t peer_size=sizeof(peer); memset(&peer,0,sizeof(peer));
 #if defined(__linux__)
         freak_native_socket socket_value=accept4(server->listener,(struct sockaddr *)&peer,&peer_size,SOCK_NONBLOCK|SOCK_CLOEXEC);
@@ -1435,7 +1445,7 @@ static void freak_http_accept(freak_http_server *server) {
             if(WSAGetLastError()==WSAECONNRESET) continue;
 #endif
             /* Out of descriptors or memory: back off instead of spinning. */
-            freak_http_listener_arm(server,false); server->accept_pause_until=freak_command_now_ms()+50; freak_http_due(server,server->accept_pause_until); return;
+            freak_http_listener_arm(server,false); server->accept_pause_until=freak_http_now_ms()+50; freak_http_due(server,server->accept_pause_until); return;
         }
         freak_http_socket_live++;
         freak_tcp_socket_configure_no_sigpipe(socket_value);
@@ -1447,11 +1457,11 @@ static void freak_http_accept(freak_http_server *server) {
         int enabled=1; setsockopt(socket_value,IPPROTO_TCP,TCP_NODELAY,(const char *)&enabled,sizeof(enabled));
         if(!configured) { freak_http_close_socket(&socket_value); continue; }
         freak_http_conn *conn=freak_http_allocate(sizeof(freak_http_conn));
-        conn->socket=socket_value; conn->server=server; conn->readable=true; conn->writable=true; conn->file=-1; conn->accepted_at=freak_command_now_ms();
+        conn->socket=socket_value; conn->server=server; conn->readable=true; conn->writable=true; conn->file=-1; conn->accepted_at=freak_http_now_ms();
         freak_http_peer_text(&peer,conn->peer_ip,sizeof(conn->peer_ip),&conn->peer_port);
         if(server->conn_count==server->conn_capacity) { size_t next=server->conn_capacity?server->conn_capacity*2:64; server->conns=freak_http_grow(server->conns,next*sizeof(*server->conns)); server->conn_capacity=next; }
         conn->index=server->conn_count; server->conns[server->conn_count++]=conn; freak_http_connection_live++;
-        freak_http_begin_read(conn,freak_command_now_ms());
+        freak_http_begin_read(conn,freak_http_now_ms());
         if(!freak_http_poller_add(conn)) { freak_http_conn_destroy(conn); continue; }
         freak_http_service(conn);
     }
@@ -1512,7 +1522,7 @@ static bool freak_http_poll_once(freak_http_server *server,bool nowait) {
     /* Blocking (or polling only because the dispatch credit ran out): send
        what is held first. An oni server leaves that to the poll hook. */
     if(server->held && (!nowait || server->ready_head)) freak_http_release_held(server);
-    uint64_t now=freak_command_now_ms();
+    uint64_t now=freak_http_now_ms();
     int timeout=server->conn_count?FREAK_HTTP_SWEEP_MS:50;
     if(server->ready_head || server->hot || nowait) timeout=0;
 #if defined(FREAK_HTTP_EPOLL)
@@ -1585,7 +1595,7 @@ static bool freak_http_poll_once(freak_http_server *server,bool nowait) {
 #endif
     freak_http_conn *hot=server->hot; server->hot=NULL;
     while(hot) { freak_http_conn *conn=hot; hot=conn->hot_next; conn->hot=false; if(!conn->dead) freak_http_service(conn); }
-    now=freak_command_now_ms();
+    now=freak_http_now_ms();
     if(now>=server->next_sweep && now-server->last_sweep>=FREAK_HTTP_SWEEP_MS) { server->last_sweep=now; freak_http_sweep(server,now); }
     freak_http_bury(server);
     return true;
@@ -1645,7 +1655,10 @@ int64_t freak_http_server_next_request(int64_t server_ticket) {
             freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); if(!oni) server->active=ticket;
             freak_http_error(failed,503,server->status?"HTTP server is stopped or failed":"HTTP server stopped"); return ticket;
         }
-        if(server->ready_head && (polled || (oni && server->dispatch_credit>0))) {
+        /* A blocking caller polls again as soon as the clock has moved since
+           the last poll, so a slow handler still polls before every request;
+           fast handlers drain what one epoll_wait found. */
+        if(server->ready_head && (polled || (server->dispatch_credit>0 && (oni || freak_http_now_ms()==server->polled_ms)))) {
             freak_http_request *request=server->ready_head; server->ready_head=request->ready_next; if(!server->ready_head) server->ready_tail=NULL;
             if(!request->conn && server->detached_queued) server->detached_queued--;
             if(request->abandoned) { freak_http_free_request(request); continue; }
@@ -1674,7 +1687,7 @@ int64_t freak_http_server_next_request(int64_t server_ticket) {
             freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); if(!oni) server->active=ticket;
             freak_http_error(failed,500,"could not wait for HTTP connection"); return ticket;
         }
-        server->dispatch_credit=FREAK_HTTP_DISPATCH_CREDIT; polled=true;
+        server->dispatch_credit=FREAK_HTTP_DISPATCH_CREDIT; server->polled_ms=freak_http_now_ms(); polled=true;
     }
 }
 
@@ -1796,7 +1809,7 @@ static freak_http_conn *freak_http_begin_response(freak_http_request *request,ui
     bool omit=request->response_status==204 || request->response_status==205 || request->response_status==304 || freak_http_equal(request->method.data,request->method.length,"head");
     *omit_body=omit;
     request->responded=true; conn->request=NULL; request->conn=NULL; request->socket=FREAK_INVALID_NATIVE_SOCKET;
-    uint64_t now=freak_command_now_ms();
+    uint64_t now=freak_http_now_ms();
     /* A persistent client may have pipelined more requests: closing with them
        unread can reset the connection before the last response is read. */
     conn->state=FREAK_HTTP_CONN_WRITE; conn->close_after_write=!keep; conn->drain_after_write=!keep && request->persistent;
