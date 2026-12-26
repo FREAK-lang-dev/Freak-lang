@@ -2163,6 +2163,78 @@ task v4_parse_validate_while_keyword_uses(tree_id: int, stream_id: int) -> void 
     }
 }
 
+-- `when` and `check` arms are written `pattern -> result` (bible 5.3). An arm
+-- spelled with `=>` (the Rust and C# habit) used to pass every stage and
+-- match nothing, so the whole `when` silently did nothing. Flag a `=>` that
+-- sits directly in a when or check block: not inside brackets, and not after
+-- closure parameters. `stack` holds one entry per open brace, "w" for a when
+-- or check block and "o" for any other, each followed by the bracket depth to
+-- restore when it closes.
+task v4_parse_validate_when_arm_arrows(tree_id: int, stream_id: int) -> void {
+    pilot idx = 0
+    pilot count = v4_lex_token_count(stream_id)
+    pilot stack = ""
+    pilot bracket_depth = 0
+    pilot waiting_for_block: bool = false
+    pilot waiting_depth = 0
+    pilot previous = ""
+    repeat until idx >= count {
+        pilot token_type = v4_lex_token_type(stream_id, idx)
+        if token_type != v4_tok_trivia and token_type != v4_tok_eof {
+            pilot value = v4_lex_token_syntax_value(stream_id, idx)
+            if token_type == v4_tok_keyword and (value == "when" or value == "check") and previous != "." {
+                waiting_for_block = true
+                waiting_depth = bracket_depth
+            } else if value == "(" or value == "[" {
+                bracket_depth += 1
+            } else if value == ")" or value == "]" {
+                if bracket_depth > 0 { bracket_depth -= 1 }
+            } else if value == "{" {
+                pilot kind = "o"
+                if waiting_for_block and bracket_depth == waiting_depth {
+                    kind = "w"
+                    waiting_for_block = false
+                }
+                stack = stack + kind + word_from_int(bracket_depth) + ","
+                bracket_depth = 0
+            } else if value == "}" {
+                pilot cut = v4_parse_arm_stack_cut(stack)
+                if cut >= 0 {
+                    bracket_depth = v4_parse_arm_stack_depth(stack, cut)
+                    stack = stack.substring(0, cut)
+                }
+                waiting_for_block = false
+            } else if value == ";" {
+                waiting_for_block = false
+            } else if value == "=>" and bracket_depth == 0 and previous != "|" and previous != "||" {
+                pilot cut = v4_parse_arm_stack_cut(stack)
+                if cut >= 0 and stack.char_at(cut) == "w" {
+                    v4_parse_add_diag(tree_id, v4_diag_error, v4_lex_token_span(stream_id, idx), "when and check arms use -> not =>", "write pattern -> result; => only follows closure parameters or a task signature")
+                }
+            }
+            previous = value
+        }
+        idx += 1
+    }
+}
+
+-- Where the innermost entry of a v4_parse_validate_when_arm_arrows stack
+-- starts, or -1 when the stack is empty.
+task v4_parse_arm_stack_cut(stack: word) -> int {
+    if stack == "" { give back 0 - 1 }
+    pilot at = stack.length() - 2
+    repeat until at < 0 or stack.char_at(at) == "," {
+        at -= 1
+    }
+    give back at + 1
+}
+
+-- The bracket depth saved in the stack entry that starts at `cut`.
+task v4_parse_arm_stack_depth(stack: word, cut: int) -> int {
+    pilot digits = stack.substring(cut + 1, stack.length() - cut - 2)
+    give back digits.to_int()
+}
+
 -- Next non-trivia token at or after idx, or the token count.
 task v4_parse_surface_next(stream_id: int, idx: int) -> int {
     pilot at = idx
@@ -2678,6 +2750,7 @@ task v4_parse_stream_mode(file_id: int, stream_id: int, mode: word) -> int {
         v4_parse_add_diag(tree_id, v4_diag_error, V4_NO_SPAN, "unknown parse mode", mode)
     }
     v4_parse_validate_while_keyword_uses(tree_id, stream_id)
+    v4_parse_validate_when_arm_arrows(tree_id, stream_id)
     v4_parse_validate_unsupported_surface(tree_id, stream_id)
     if not v4_parse_validate_brackets(tree_id, stream_id) { v4_parse_validate_broken_syntax(tree_id, stream_id) }
     pilot idx = 0
