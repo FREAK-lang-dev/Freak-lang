@@ -19,6 +19,8 @@ import subprocess
 import tempfile
 import time
 
+import v4_launcher_places
+
 NATIVE_PROGRAM_STDOUT = b'native-v4\r\n' if os.name == 'nt' else b'native-v4\n'
 # The required negative control is bound to the workflow's immutable UCRT SDK,
 # not a claim about every Windows Clang configuration.
@@ -1350,6 +1352,7 @@ def main() -> int:
                     executed = subprocess.run([requested], cwd=root, env=contradictory, capture_output=True, timeout=30)
                     assert executed.returncode == 42 and executed.stdout == NATIVE_PROGRAM_STDOUT and not executed.stderr, executed
             checks.append('POSIX trailing-backslash parents, repeated separators and literal output leaves preserve unrelated slash-path bytes')
+        checks += v4_launcher_places.verify(preview, contradictory, root / 'places')
         # Public preview error contracts include stale-output invalidation and aliases.
         program.write_text('task main() -> int { pilot broken = }\n', encoding='utf-8')
         stale = root / 'stale.ll'
