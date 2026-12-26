@@ -1920,6 +1920,7 @@ def audit_conformance(paths: List[Path]) -> int:
         "std::random": "std/random.fk",
         "std::crypto": "std/crypto.fk",
         "std::tls": "std/tls.fk",
+        "std::time (dates)": "std/time.fk",
     }
     runtime_c = repo / "freakc" / "runtime" / "freak_runtime.c"
     runtime_src = runtime_c.read_text(encoding="utf-8") if runtime_c.exists() else ""
