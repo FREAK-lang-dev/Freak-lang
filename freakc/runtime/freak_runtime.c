@@ -3904,21 +3904,28 @@ int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t r
  * @return Owned word containing the decimal representation of `n`.
  */
 int64_t freak_llvm_word_from_int(int64_t n) {
-    char* buf = (char*)malloc(32);
-    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    /* Same text as "%lld", without the printf machinery or a strlen. */
+    /* Compute the exact length once, then use the existing LLVM inline
+       registry allocation. The signed magnitude handles INT64_MIN. */
     char digits[24];
-    int count = 0;
+    size_t count = 0;
     uint64_t magnitude = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
     do {
         digits[count++] = (char)('0' + (int)(magnitude % 10));
         magnitude /= 10;
     } while (magnitude != 0);
-    size_t len = 0;
-    if (n < 0) buf[len++] = '-';
-    while (count > 0) buf[len++] = digits[--count];
+    size_t len = count + (n < 0);
+    bool untracked;
+    freak_llvm_owned_word* owned = freak_llvm_word_record_alloc(len, &untracked);
+    if (!owned) {
+        fprintf(stderr, "%s\n", untracked ? "FREAK: out of memory tracking an owned word" : "FREAK: out of memory");
+        exit(1);
+    }
+    char* buf = (char*)owned->pointer;
+    size_t at = 0;
+    if (n < 0) buf[at++] = '-';
+    while (count > 0) buf[at++] = digits[--count];
     buf[len] = '\0';
-    return freak_llvm_word_adopt_sized((int64_t)buf, len);
+    return (int64_t)(uintptr_t)buf;
 }
 
 int64_t freak_llvm_word_from_bool(int64_t b) {
@@ -5271,6 +5278,29 @@ void freak_llvm_byte_buffer_set_byte(int64_t handle, int64_t index, int64_t valu
 int64_t freak_llvm_byte_buffer_read_int(int64_t handle) { return freak_byte_buffer_read_int(handle); }
 int64_t freak_llvm_byte_buffer_read_int_be(int64_t handle) { return freak_byte_buffer_read_int_be(handle); }
 int64_t freak_llvm_byte_buffer_read_word(int64_t handle, int64_t length) {
+    /* A short validated slice can be copied directly into an owned LLVM
+       inline record. All other cases retain the exact C reader. The source
+       buffer is independent of the word registry and remains live throughout. */
+    if (length > 0 && length < FREAK_LLVM_WORD_INLINE_BYTES) {
+        freak_byte_buffer_record* buffer = freak_byte_buffer_require(handle, "read_word");
+        size_t requested = (size_t)length;
+        if (buffer->status == FREAK_BYTE_BUFFER_OK &&
+                buffer->cursor <= buffer->length &&
+                requested <= buffer->length - buffer->cursor) {
+            const uint8_t* src = buffer->data + buffer->cursor;
+            if (freak_byte_buffer_utf8_valid(src, requested)) {
+                bool untracked;
+                freak_llvm_owned_word* owned = freak_llvm_word_record_alloc(requested, &untracked);
+                if (owned) {
+                    char* dst = (char*)owned->pointer;
+                    memcpy(dst, src, requested);
+                    dst[requested] = '\0';
+                    buffer->cursor += requested;
+                    return (int64_t)(uintptr_t)dst;
+                }
+            }
+        }
+    }
     freak_word result = freak_byte_buffer_read_word(handle, length);
     return freak_llvm_word_take(result);
 }
