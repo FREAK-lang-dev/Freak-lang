@@ -344,7 +344,7 @@ static void freak_json_close(freak_json_document *d, uint32_t index, size_t base
     freak_json_stack_used = base;
 }
 /* Parser state is stack-local, never shared between documents. */
-typedef struct { freak_json_document *doc; const unsigned char *data; size_t length, pos; } freak_json_parser;
+typedef struct { freak_json_document *doc; unsigned char *data; size_t length, pos; } freak_json_parser;
 static void freak_json_space(freak_json_parser *p) {
     while (p->pos < p->length && (p->data[p->pos] == ' ' || p->data[p->pos] == '\t' ||
             p->data[p->pos] == '\n' || p->data[p->pos] == '\r')) p->pos++;
@@ -405,14 +405,13 @@ static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *leng
         }
     }
     size_t start = p->pos++;
-    /* Size the buffer to this string, not to the rest of the document: a
-       decoded string is never longer than its source span. */
-    size_t end = p->pos;
-    while (end < p->length && p->data[end] != '"') end += p->data[end] == '\\' ? 2 : 1;
-    size_t cap = (end < p->length ? end : p->length) - p->pos;
-    if (cap > FREAK_JSON_STRING_LIMIT) cap = FREAK_JSON_STRING_LIMIT;
-    unsigned char *text = freak_json_reserve(p->doc, cap + 1);
-    size_t used = 0;
+    /* The parser owns a private, padded copy. Decoding cannot expand the
+       encoded token, so the write cursor never passes the read cursor.
+       Keep the same strict byte offsets; no NUL terminator is required
+       for internal text slices. Never modify caller-owned storage. */
+    unsigned char *text = p->data + p->pos;
+    size_t cap = FREAK_JSON_STRING_LIMIT, used = 0;
+    unsigned decoded_high = 0;
     while (p->pos < p->length) {
         /* Copy ordinary bytes in runs, leaving quotes, backslashes and
            control bytes to the strict decoder below. The source copy has
@@ -425,18 +424,18 @@ static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *leng
             freak_json_error(p->doc, p->pos + cap - used, "string size limit exceeded"); break;
         }
         if (span) {
-            memcpy(text + used, from, span);
+            if (text + used != from) memmove(text + used, from, span);
+            decoded_high |= high;
             used += span; p->pos += span;
             if (p->pos == p->length) break;
         }
         size_t char_pos = p->pos;
         unsigned char ch = p->data[p->pos++];
         if (ch == '"') {
-            if (!freak_system_utf8_valid((const char *)text, used)) {
+            if (decoded_high && !freak_system_utf8_valid((const char *)text, used)) {
                 freak_json_error(p->doc, start, "string is not valid UTF-8"); break;
             }
             if (!freak_json_text_budget(p->doc, used, FREAK_JSON_STRING_LIMIT, start)) break;
-            text[used] = 0; p->doc->chunks->used += used + 1;
             *length = used; return text;
         }
         if (ch < 0x20) { freak_json_error(p->doc, char_pos, "unescaped control byte in string"); break; }
@@ -477,6 +476,7 @@ static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *leng
             }
         }
         if (n > cap - used) { freak_json_error(p->doc, char_pos, "string size limit exceeded"); break; }
+        decoded_high |= n > 1 || (encoded[0] & 0x80u);
         memcpy(text + used, encoded, n); used += n;
     }
     if (!p->doc->error[0]) freak_json_error(p->doc, p->pos, "unterminated string");
