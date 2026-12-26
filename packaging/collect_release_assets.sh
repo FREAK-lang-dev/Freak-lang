@@ -30,7 +30,7 @@ ls -la ./*.tar.gz ./*.zip 2>/dev/null || true
 # Release downloads are flattened to their basenames by GitHub.
 # Record those exact public asset names, not artifact-directory paths.
 # Release assets sit at most one directory deep (archives here,
-# standalone binaries and editor packages in their artifact folder).
+# standalone binaries in their artifact folder).
 # Deeper files are archive payload (freak/v4/freak-v4, ...) or
 # gate evidence, which are not assets and repeat per platform.
 while IFS= read -r -d '' file; do

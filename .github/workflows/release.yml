@@ -62,13 +62,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B -u tools/release_prebuild.py find --commit "${{ steps.source.outputs.commit }}"
 
-  editors:
-    needs: version-invariant
-    if: needs.version-invariant.outputs.prebuilt_run == ''
-    uses: ./.github/workflows/editor-packages.yml
-    with:
-      source_ref: ${{ needs.version-invariant.outputs.source_commit }}
-
   build:
     needs: version-invariant
     if: needs.version-invariant.outputs.prebuilt_run == ''
@@ -79,12 +72,12 @@ jobs:
       version: ${{ needs.version-invariant.outputs.version }}
 
   publish:
-    needs: [version-invariant, build, editors]
-    # Skipped builds are fine only when a prebuild stands in for them.
+    needs: [version-invariant, build]
+    # A skipped build is fine only when a prebuild stands in for it.
     if: >-
       !cancelled() && needs.version-invariant.result == 'success' &&
       (needs.version-invariant.outputs.prebuilt_run != '' ||
-       (needs.build.result == 'success' && needs.editors.result == 'success'))
+       needs.build.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write

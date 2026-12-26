@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import release_prebuild  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-FILES = ["freak-linux-x64", "freak-linux-arm64", "freak-macos-arm64", "freak-windows-x64", "editor-packages"]
+FILES = ["freak-linux-x64", "freak-linux-arm64", "freak-macos-arm64", "freak-windows-x64"]
 
 
 def run(number=1, sha="aaa", event="push", conclusion="success", created="2026-12-24T18:00:00Z"):
@@ -55,7 +55,7 @@ class Find(unittest.TestCase):
 
     def test_missing_or_expired_files_mean_build(self) -> None:
         self.assertEqual(find([run()], {1: files(FILES[:-1])}), "")
-        self.assertEqual(find([run()], {1: files(expired=["editor-packages"])}), "")
+        self.assertEqual(find([run()], {1: files(expired=["freak-linux-x64"])}), "")
 
     def test_failed_lookup_means_build(self) -> None:
         failure = subprocess.CalledProcessError(1, "gh", stderr="HTTP 502")
@@ -72,7 +72,7 @@ class Assets(unittest.TestCase):
             for path in release_prebuild.release_assets("1.2.3"):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text("x", encoding="utf-8")
-            self.assertEqual(len(release_prebuild.checked_assets(root, "1.2.3")), 22)
+            self.assertEqual(len(release_prebuild.checked_assets(root, "1.2.3")), 18)
             (root / "freak-windows-x64.zip").write_text("", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "freak-windows-x64.zip"):
                 release_prebuild.checked_assets(root, "1.2.3")

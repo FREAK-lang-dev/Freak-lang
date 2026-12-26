@@ -139,8 +139,9 @@ payoff victory   -- promise kept
 
 VS Code, Zed, Lite XL and Vim/Neovim plugins are maintained in
 [FREAK-lang-dev/freak-editors](https://github.com/FREAK-lang-dev/freak-editors).
-FREAK 0.16.2 attaches a VS Code `.vsix` plus Zed, Lite XL and Vim/Neovim
-source archives, with highlighting and snippet completions. Follow the
+[Its releases](https://github.com/FREAK-lang-dev/freak-editors/releases/latest)
+have the VS Code `.vsix` and the Zed, Lite XL and Vim/Neovim archives, with
+highlighting and snippet completions. Follow the
 [editor installation guide](https://github.com/FREAK-lang-dev/freak-editors#readme).
 VS Code also includes the editors repository's lightweight Python language
 server; compiler-backed type and borrow analysis are not included.
