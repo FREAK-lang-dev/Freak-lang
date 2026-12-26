@@ -346,7 +346,8 @@ static freak_word freak_http_word(const unsigned char *bytes,size_t length) {
 }
 /* Bytes the parser already admitted as visible ASCII (target, method). */
 static freak_word freak_http_ascii_word(const unsigned char *bytes,size_t length) {
-    char *copy=freak_command_allocate(length+1,1); if(length) memcpy(copy,bytes,length); return freak_word_own(copy,length);
+    char *copy=malloc(length+1); if(!copy) freak_http_fail("out of memory");
+    if(length) memcpy(copy,bytes,length); copy[length]=0; return freak_word_own(copy,length);
 }
 static int64_t freak_http_bytes(const unsigned char *bytes,size_t length) {
     int64_t ticket=freak_byte_buffer_with_capacity((int64_t)length);
@@ -2348,14 +2349,33 @@ void freak_llvm_http_server_close(int64_t server) { freak_http_server_close(serv
 int64_t freak_llvm_http_server_next_request(int64_t server) { return freak_http_server_next_request(server); }
 int64_t freak_llvm_http_server_request_status(int64_t request) { return freak_http_server_request_status(request); }
 int64_t freak_llvm_http_server_request_error(int64_t request) { return freak_llvm_word_take(freak_http_server_request_error(request)); }
-int64_t freak_llvm_http_server_request_method(int64_t request) { return freak_llvm_word_take(freak_http_server_request_method(request)); }
+/* Compiled programs get the registry record and the bytes in one step (short
+   fields use the inline record) instead of a C word that is then adopted.
+   Each result is still an independent owner. */
+static int64_t freak_http_llvm_word(const unsigned char *bytes,size_t length) {
+    bool untracked;
+    freak_llvm_owned_word *owned=freak_llvm_word_record_alloc(length,&untracked);
+    if(!owned) freak_http_fail("out of memory");
+    if(length) memcpy(owned->pointer,bytes,length);
+    ((char *)owned->pointer)[length]=0;
+    return (int64_t)(uintptr_t)owned->pointer;
+}
+static size_t freak_http_path_end(const freak_http_request *request) {
+    const unsigned char *mark=request->target.length?memchr(request->target.data,'?',request->target.length):NULL;
+    return mark?(size_t)(mark-request->target.data):request->target.length;
+}
+int64_t freak_llvm_http_server_request_method(int64_t ticket) {
+    freak_http_request *request=freak_http_parsed(ticket); const unsigned char *m=request->method.data; size_t n=request->method.length;
+    if((n==3 && memcmp(m,"GET",3)==0) || (n==4 && memcmp(m,"HEAD",4)==0)) return freak_llvm_word_take(freak_http_server_request_method(ticket));
+    return freak_http_llvm_word(m,n);
+}
 int64_t freak_llvm_http_server_request_peer_ip(int64_t request) { return freak_llvm_word_take(freak_http_server_request_peer_ip(request)); }
 int64_t freak_llvm_http_server_request_peer_port(int64_t request) { return freak_http_server_request_peer_port(request); }
-int64_t freak_llvm_http_server_request_target(int64_t request) { return freak_llvm_word_take(freak_http_server_request_target(request)); }
-int64_t freak_llvm_http_server_request_path(int64_t request) { return freak_llvm_word_take(freak_http_server_request_path(request)); }
-int64_t freak_llvm_http_server_request_query(int64_t request) { return freak_llvm_word_take(freak_http_server_request_query(request)); }
+int64_t freak_llvm_http_server_request_target(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return freak_http_llvm_word(request->target.data,request->target.length); }
+int64_t freak_llvm_http_server_request_path(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return freak_http_llvm_word(request->target.data,freak_http_path_end(request)); }
+int64_t freak_llvm_http_server_request_query(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); size_t end=freak_http_path_end(request); if(end+1>=request->target.length) return freak_llvm_word_take(freak_word_lit_sized("",0)); return freak_http_llvm_word(request->target.data+end+1,request->target.length-end-1); }
 int64_t freak_llvm_http_server_request_header_count(int64_t request) { return freak_http_server_request_header_count(request); }
-int64_t freak_llvm_http_server_request_header_name(int64_t request, int64_t index) { return freak_llvm_word_take(freak_http_server_request_header_name(request, index)); }
+int64_t freak_llvm_http_server_request_header_name(int64_t request, int64_t index) { freak_http_header *header=freak_http_header_at(request,index); return freak_http_llvm_word(header->name.data,header->name.length); }
 int64_t freak_llvm_http_server_request_header_value(int64_t request, int64_t index) { return freak_llvm_word_take(freak_http_server_request_header_value(request, index)); }
 int64_t freak_llvm_http_server_request_header_value_bytes(int64_t request, int64_t index) { return freak_http_server_request_header_value_bytes(request, index); }
 int64_t freak_llvm_http_server_request_header_is_trailer(int64_t request, int64_t index) { return freak_http_server_request_header_is_trailer(request, index); }
