@@ -541,7 +541,7 @@ impl Displayable for Point {
 | `std::math3d` | 3D vector / matrix math |
 | `std::string` / `std::convert` | String and conversion utilities |
 | `std::algorithm` | Sort, search, aggregate |
-| `std::time` | Timestamps, durations, sleep |
+| `std::time` | Dates, time zones, durations, stopwatches, formatting and parsing, after C#'s `DateTime` and `TimeSpan`; [guide with a C# phrasebook](docs/std-time.md) |
 | `std::process` | Process arguments, environment access, and command execution (partial in V3) |
 | `std::bytes` | `ByteBuffer` for binary I/O |
 | `std::random` | OS secure random integers, ranges, and hex (`random_secure_*`); seeded `Rng` remains V4 |
