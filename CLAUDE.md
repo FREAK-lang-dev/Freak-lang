@@ -463,7 +463,7 @@ Squadron model (structured concurrency) is preferred over raw `std::thread`. Use
 | `std::http` | HTTP/1.1 client (GET/POST/PUT/DELETE) over TCP sockets | ✅ Pure FREAK + C runtime |
 | `std::fs` | File I/O | ✅ C runtime |
 | `std::process` | Spawn processes, read env, CLI args | ✅ C runtime |
-| `std::time` | Timestamps, durations, sleep | ✅ C runtime |
+| `std::time` | Clocks and sleep (C runtime); dates, time zones, durations, stopwatches ([guide](docs/std-time.md)) | ✅ C runtime + pure FREAK |
 | `std::bytes` | `ByteBuffer` for binary I/O | ✅ C runtime |
 | `std::thread` | Threads, atomics, channels | 📐 Planned |
 | `std::net` | TCP, UDP sockets (low-level) | ✅ C runtime |

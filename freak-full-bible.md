@@ -50,7 +50,7 @@ Pipeline (full compiler):
 | §4 Borrow Checker | ⚠️ Partial | Phase-1 BC ships behind `--strict-borrow`: mutability + single-owner moves + Copy/Move types. V4 now carries `lend` / `lend mut` parameter and expression contracts, explicit ordinary-task `'long: 'short` bounds with reflexive/transitive cycle-safe closure, controlled named/elided mode-compatible multi-source returned loans, bounded returned-source and provenance caches, body-derived provenance/source discovery through projection/scalar-holder/projected-reborrow/statically resolved call/reordered-argument/CFG-join paths with bounded deterministic loop-header/backedge fixed points, all-candidate final-use liveness (including elided multi-owner results), and task-local fixed-layout lend storage for tuples, fixed arrays, shapes, and route payloads with declaration-keyed child provenance, projection-assignment rebinding (including conservative dynamic-index overlap), field-sensitive liveness, mutable exclusivity, snapshot restore, and all-family invalidation. Generic-call, owner-generic, and `Shared<T>::new` checks recursively expose nominal shape/route lends before substitution; direct nominal impl and overloaded operator calls on lend-bearing owners fail closed, and classifier depth exhaustion has a distinct diagnostic. First-pass closure capture ownership (`CaptureBorrow`, `CaptureBorrowMut`, `CaptureCopy`, `CaptureMove`) with stored-closure loan liveness and OneShot consumption, queryable Meiya-owned loan/move facts, typed loan-holder projections, all-path partial-move repair proof, static/conditional drop markers, first-pass `Shared<T>`/`Weak<T>` surfaces (lowered natively as counted boxes with runtime borrow state, §4.4), and trust-me honor gating also exist. Declaration-order children use `freak-mir-snapshot-v7`; v4/v5/v6 are rejected, and restore re-resolves IDs in a fresh borrowck generation. Ordinary-task fixed-layout aggregate parameters and returns now preserve leaf provenance; non-ordinary aggregate task parameters and returns, dynamic and wrapper containers, lend-bearing aliases/doctrine/callback contracts, signature-derived lifetime solving beyond declared ordinary-task relations, general lexical region inference, `'static`, general arena reclamation, closure `Send`/`Sync`, `direct_order` inline assembly, `copy_nonoverlapping`, and lends of raw-pointer referents remain V4 (each is gated at its rank by the §16.4 honor matrix and refused by name). Unsupported method/dynamic/callback/extern/FFI returned-loan forwarding is rejected; closure syntax exists, but borrowed-return closure contracts and forwarding do not yet. No fixed-aggregate backend or runtime ABI is claimed. |
 | §6 Modules + Hangar | ⚠️ Partial | `use`, `hangar.toml`, basic Hangar commands work in V3.5 (V3.5 has no `launch`; its packages export through the manifest). Maverick (V4) builds multi-file programs: a module graph loads `use m::{a, b as c}`, `use m::*`, nested `a::b` paths and `use std::m` from their files, import cycles are allowed (§17.4), `launch` / `launch(universe)` / `launch(package)` parse, only launched items can be imported, and unlaunched tasks of a multi-file build get internal linkage. Every item has a module scope (names repeat across modules; task symbols are `<module>::<name>`), `use m` names a module whose items are `m::item`, and any item can be imported under another name. Hangar path, Git and registry dependencies load through `[exports]` from the graph V3.5's Hangar verifies (`hangar.lock`, `.freak/store/`), and `launch(package)` items stay inside their package. Still V4: `launch use` re-exports, the §17.5 API exposure rules. `hangar search [q]` works on the native CLI. |
 | §5 Anime Layer | ⚠️ Partial | `foreshadow`/`payoff`/`isekai`/`eventually`/`deus_ex_machina`/`training arc` parse and are recognized by the auditor; strict enforcement (caller-prefix on `@nakige`/`@experiment`, exhaustive routes, death-flag tiers, eventually on panic, isekai export validation) is V4. V3.5 runs `eventually` at scope exit, LIFO, since 0.16.1, and V4 lowers it the same way, plus `eventually if`. |
-| §7 Standard Library | ⚠️ Partial | Implemented: math, string, convert, algorithm, json, http, http_server (bounded V3.5 event-loop transport), oni (V3.5 green-task hook, §3.0), fs, process, time, bytes, math3d, version, zip; current V3.5 development also includes ordinary `std::test` assertion helpers, an OS-secure `std::random` scalar floor, a `std::crypto` hashing floor (SHA-256, HMAC-SHA-256, PBKDF2) and a `std::tls` TLS 1.2/1.3 client and server floor over TCP sockets (vendored mbedTLS 3.6 LTS, linked only into programs that use it). V3 ui is limited to the LLVM/Windows Win32-GDI floor and COCKPIT remains a Maverick source preview. Planned: thread, anime, narrative, richer test blocks, regex, crypto, ffi, panic. Maverick (V4) builds `std::math`, `std::math3d`, `std::convert`, `std::version` and `std::test` from std/ through `use std::m` with V3.5's exact output (also V3.5's `math::`, `time::`, `process::pid`/`exit`/`platform_name`/`env` and `fs::write`/`append`/`exists`/`delete` builtins), builds `std::json_document` and `std::http_server` natively too (every V3.5 `json_document::` and `http_server::` builtin is a closed intrinsic over the same runtime calls; HTTP request words replace bytes that are not UTF-8 with U+FFFD, and `next_request` blocks the process because `oni` is not native in V4 yet), and lowers the §7.4 `List<T>`, `Map<K,V>` and `Set<T>` core natively (literals, indexing, `push`/`set`/`get`/`remove`/`add`/`contains`/`length`); the rest of §7.4 is 🔜 V4. |
+| §7 Standard Library | ⚠️ Partial | Implemented: math, string, convert, algorithm, json, http, http_server (bounded V3.5 event-loop transport), oni (V3.5 green-task hook, §3.0), fs, process, time (clocks, dates, time zones and durations, §7.9), bytes, math3d, version, zip; current V3.5 development also includes ordinary `std::test` assertion helpers, an OS-secure `std::random` scalar floor, a `std::crypto` hashing floor (SHA-256, HMAC-SHA-256, PBKDF2) and a `std::tls` TLS 1.2/1.3 client and server floor over TCP sockets (vendored mbedTLS 3.6 LTS, linked only into programs that use it). V3 ui is limited to the LLVM/Windows Win32-GDI floor and COCKPIT remains a Maverick source preview. Planned: thread, anime, narrative, richer test blocks, regex, crypto, ffi, panic. Maverick (V4) builds `std::math`, `std::math3d`, `std::convert`, `std::version` and `std::test` from std/ through `use std::m` with V3.5's exact output (also V3.5's `math::`, `time::`, `process::pid`/`exit`/`platform_name`/`env` and `fs::write`/`append`/`exists`/`delete` builtins), builds `std::json_document` and `std::http_server` natively too (every V3.5 `json_document::` and `http_server::` builtin is a closed intrinsic over the same runtime calls; HTTP request words replace bytes that are not UTF-8 with U+FFFD, and `next_request` blocks the process because `oni` is not native in V4 yet), and lowers the §7.4 `List<T>`, `Map<K,V>` and `Set<T>` core natively (literals, indexing, `push`/`set`/`get`/`remove`/`add`/`contains`/`length`); the rest of §7.4 is 🔜 V4. |
 | §8 Lexer | ⚠️ Partial | All v0.13.x keywords lex. V4 token streams now carry `'a` lifetimes and number suffixes (`42u`/`3.14f`/`42t`/`999b`); the `\|\|` xm3 separator and remaining production recovery depth are still V4. |
 | §9 Parser | ⚠️ Partial | Tolerant parsing (`ErrorNode`/`IncompleteNode`, recovery boundaries, IDE-grade incremental parsing) is V4. v1 (Python) parser fails on V3-superset syntax — V3 self-hosting compiler is the bible-conformant parser. |
 | §10 Type Checker | ⚠️ Partial | Most semantic checks listed (power arithmetic, prob ranges, foreshadow strict enforcement, classified redaction, full FFI safety) are V4. V4 now validates route exhaustiveness, first-pass `dyn Doctrine` object-safety/coercion contracts, and the basic `@layout(C)` / `packed` / `transparent` contracts; deeper layout and backend guarantees still expand. |
@@ -2095,7 +2095,8 @@ hangar clean               -- clear cache
 | `std::string`, `std::convert`, `std::algorithm`, `std::version`, `std::zip` | ✅ Implemented (pure FREAK) |
 | `std::json`, `std::http` | ✅ Implemented (pure FREAK + TCP runtime) |
 | `std::http_server` | ✅ V3.5 bounded HTTP/1 transport (C/LLVM runtime): one event loop per worker process (epoll/kqueue/WSAPoll) serving many connections, keep-alive and pipelining, optional worker processes, streamed file responses (`http_send_file`); application-owned routing and JSON policy, one active request per worker, no TLS. See [deployment profile](docs/v35-http-floor.md). Maverick (V4) builds it natively with V3.5's output; there, header and path words replace bytes that are not UTF-8 with U+FFFD (the raw bytes stay available through `request_header_value_bytes` and `request_body`), and `next_request` blocks the whole process until `oni` is native in V4. |
-| `std::fs`, `std::time`, `std::bytes` | ✅ Implemented (C runtime) |
+| `std::fs`, `std::bytes` | ✅ Implemented (C runtime) |
+| `std::time` | ✅ Clocks and `time::sleep` (C runtime); `DateTime`, `Duration`, `TimeZone`, `Instant`, `Stopwatch`, `PeriodicTimer`, formatting and parsing (pure FREAK, `use std::time`, V3.5 and V4). Duration literals and `time::now()` spelling are 🔜 V4 (§7.9) |
 | `std::process` | ⚠️ Partial in shipping V3; the normative `args() -> List<word>` surface requires the V4 list ABI |
 | `std::ui` | ⚠️ Partial in V3 — LLVM/Windows Win32-GDI window, indexed event, and raw drawing floor only; no owned event-list API, POSIX native backend, or executable C UI path. COCKPIT is a Maverick source preview, not a frozen-V3 package. Maverick (V4) builds the same floor and the COCKPIT package with V3.5's output; its window backend is Windows only too. |
 | `std::random` | ⚠️ Partial in V3.5 — OS-secure scalar floor (`random_secure_int`, `random_secure_bits63`, `random_secure_below`, `random_secure_range`, `random_secure_hex`); `rand`, `pick`, seeded `Rng` and the `SecureRng` shape are 🔜 V4 |
@@ -2421,28 +2422,50 @@ Unknown foreign pointers still use their historical NUL-terminated length.
 ### 7.9 std::time
 
 ```
-use std::time::{now, sleep, Duration, Instant}
+-- Always there, no import:
+time::now_ms()           -- int, milliseconds since 1970, UTC
+time::monotonic_ns()     -- int, only for measuring
+time::sleep(ms)          -- blocks (an oni parks instead)
 
-time::now()              -- Instant
-time::unix()             -- uint (epoch seconds)
-time::sleep(duration)    -- blocks current sortie
-start.elapsed()          -- Duration
-start.since(other)       -- Duration
+use std::time::{DateTime, Duration, TimeZone, Instant, Stopwatch, PeriodicTimer}
 
--- Duration literals
+datetime_now()                         -- the clock on the wall, in the machine's zone
+datetime_utc_now() / datetime_now_in("Asia/Tokyo")
+datetime_from_ms(ms).in_zone("Europe/Bucharest").format("yyyy-MM-dd HH:mm")
+datetime_parse("2026-12-26T18:10:36Z")
+later.since(earlier)                   -- Duration
+duration_hours(2).plus(duration_minutes(30)).human()
+instant_now().elapsed()                -- Duration
+time_unix()                            -- epoch seconds
+
+-- Planned (V4)
+time::now()  time::unix()  time::sleep(duration)
 500.milliseconds / 2.seconds / 1.minute / 1.hour
 ```
 
-**Implemented:** `time::sleep(ms)` with an `int`, and the scalar clocks below,
-on both compilers. **Planned:** `now`, `unix`, `Instant`, `Duration` and the
-duration literals.
+**Implemented:** everything above "Planned", on V3.5 (LLVM and C) and V4.
+`std/time.fk` is pure FREAK over the three clock builtins; the full list and a
+C# phrasebook are in [docs/std-time.md](docs/std-time.md). Its contract:
+
+- A `DateTime` is a moment (100 ns ticks) plus the zone it is read in, from year
+  1 to 9999. `add_days`, `add_months` and `add_years` move the calendar and keep
+  the time of day; `add_hours` and shorter, `plus` and `minus` move real time.
+- A date that can't exist (30 February, an unknown zone, unreadable text) is
+  *cursed*: `cursed()` is true, `curse()` says why, and every step from it stays
+  cursed. Nothing panics and nothing turns into 1970 silently.
+- A time the clocks show twice is the first one; `twin()` gives the other. A
+  time the clocks skip lands as far past the jump as it was into the gap.
+- `Duration` arithmetic that leaves the `int` range fails like any other `int`
+  overflow.
+- Time zones are compiled in from the IANA database, with their history since
+  1970, and are found by IANA name, Windows name or offset. The machine's own
+  zone is `FREAK_TIME_ZONE`, then `TZ`, then the system setting, then UTC.
 
 **V3 scalar clock contract:** `time::now_ms() -> int` is Unix-epoch wall time;
 `time::monotonic_ns() -> int` is a separate monotonic nanosecond reading for
 elapsed measurements. Wall-clock values are not duration measurements. Invalid
 platform samples, pre-epoch wall time and values outside V3's signed `int`
 range fail explicitly. Both C and LLVM lower to the same runtime conversions.
-This does not introduce duration literals or the `Instant` API above into V3.
 
 ### 7.10 std::math
 
