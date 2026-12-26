@@ -6294,6 +6294,27 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "byte_buffer_byte_at" { give back 456 }
     if kind == "byte_buffer_set_byte" { give back 457 }
     if kind == "ask" { give back 458 }
+    -- oni green tasks (470 to 489).
+    if kind == "oni_summon" { give back 470 }
+    if kind == "oni_summon_int" { give back 471 }
+    if kind == "oni_next_ready" { give back 472 }
+    if kind == "oni_resume" { give back 473 }
+    if kind == "oni_poll" { give back 474 }
+    if kind == "oni_suspend" { give back 475 }
+    if kind == "oni_suspend_for" { give back 476 }
+    if kind == "oni_wake" { give back 477 }
+    if kind == "oni_cancel" { give back 478 }
+    if kind == "oni_cancelled" { give back 479 }
+    if kind == "oni_timed_out" { give back 480 }
+    if kind == "oni_curfew" { give back 481 }
+    if kind == "oni_current" { give back 482 }
+    if kind == "oni_state" { give back 483 }
+    if kind == "oni_returned" { give back 484 }
+    if kind == "oni_release" { give back 485 }
+    if kind == "oni_stack_kib" { give back 486 }
+    if kind == "oni_live" { give back 487 }
+    if kind == "oni_waiting" { give back 488 }
+    if kind == "oni_ready_count" { give back 489 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
