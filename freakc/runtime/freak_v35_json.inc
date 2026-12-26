@@ -288,6 +288,16 @@ static bool freak_json_attach(freak_json_document *d, uint32_t parent, uint32_t 
     if (n->kind == 6 && freak_json_key_find(n->edges, n->count, n->key_table, n->key_capacity, key, length, hash) != SIZE_MAX) {
         freak_json_error(d, pos, "duplicate object key"); return false;
     }
+    /* The existing dense representation also works for constructed
+       arrays when the next child is exactly the next implicit index.
+       Any noncontiguous attachment uses the normal materialization
+       path. Ownership and all attachment checks have already passed. */
+    if (n->kind == 5 && !n->edges && !n->capacity &&
+            child == parent + 1 + n->count) {
+        n->count++;
+        d->nodes[child - 1].parent = parent;
+        return true;
+    }
     if (n->count >= n->capacity) {
         size_t cap = n->count ? n->count * 2 : 4;
         freak_json_edge *grown = realloc(n->capacity ? n->edges : NULL, cap * sizeof(*grown));
