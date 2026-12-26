@@ -4093,7 +4093,7 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     pilot array_type = llvm_infer_expr_type(receiver_id)
     pilot element_type = array_type.substring(2, array_type.length() - 2)
     if not llvm_v3_temporary(receiver_id) { receiver = llvm_v3_retain(receiver, array_type) }
-    if element_type == "b" and not llvm_builder_active {
+    if element_type == "b" {
         pilot reduction = llvm_bool_count_target(array_get(ast_stmt_bodies, i), name)
         if reduction != "" {
             pilot count = next_reg()
