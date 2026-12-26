@@ -145,15 +145,115 @@ task cli_v4_run_command(command: int, label: word) -> int {
 -- (cli_parse_flags starts at opt "2"). Change both together.
 pilot CLI_V4_DEFAULT_OPT = "2"
 
-task cli_v4_requested(start_idx: int, args_cnt: int, subcmd: word) -> bool {
+-- The compiler of `freak build|run|check|test` when the command names none.
+-- V3.5 until the maintainer makes V4 the default; that switch is this one
+-- line (plus `edition = "alternative-4"` in the `freak init` templates).
+-- FREAK_DEFAULT_COMPILER=v4 or v3.5 overrides it, to try the switch early.
+pilot CLI_DEFAULT_COMPILER = "v3.5"
+
+-- What a project and every package it uses must say in hangar.toml before V4
+-- builds them without being asked (bible 6.2).
+pilot CLI_V4_EDITION = "alternative-4"
+
+-- "v4", "v3.5", "conflict" for both flags, or "" when neither is given.
+task cli_compiler_requested(start_idx: int, args_cnt: int, subcmd: word) -> word {
+    pilot mut index = start_idx
+    pilot mut chosen = ""
+    repeat until index >= args_cnt {
+        pilot flag = cli_arg(index)
+        if subcmd == "run" and flag == "--" { give back chosen }
+        pilot mut named = ""
+        if flag == "--v4" { named = "v4" }
+        if flag == "--v3.5" { named = "v3.5" }
+        if named != "" {
+            if chosen != "" and chosen != named { give back "conflict" }
+            chosen = named
+        }
+        index += 1
+    }
+    give back chosen
+}
+
+task cli_compiler_default() -> word {
+    pilot chosen = process::env("FREAK_DEFAULT_COMPILER")
+    if chosen == "v4" or chosen == "v3.5" { give back chosen }
+    give back CLI_DEFAULT_COMPILER
+}
+
+-- Does the V4 route take this flag? The same names as cli_v4_route below;
+-- tests/v4_compiler_choice.py keeps the two in step.
+task cli_v4_takes_flag(flag: word) -> bool {
+    if not flag.starts_with("-") and flag != "+03" { give back true }
+    if flag == "-o" or flag == "-g" or flag == "+03" or flag == "--output" or flag == "--emit-llvm" { give back true }
+    if flag == "--lto" or flag == "--tlto" or flag == "--flto" or flag == "--size-sections" or flag == "--bootstrap-root" { give back true }
+    if flag == "--O0" or flag == "--O1" or flag == "--O2" or flag == "--O3" { give back true }
+    if flag == "--locked" or flag == "--offline" or flag == "--frozen" { give back true }
+    give back flag.starts_with("--output=") or flag.starts_with("--opt=") or flag.starts_with("--lto=") or flag.starts_with("--target=") or flag.starts_with("--manifest-path=") or flag.starts_with("--graph-snapshot=")
+}
+
+-- Why the prepared package graph needs V3.5: the first unit whose manifest
+-- does not say it is V4 source. "" when V4 may build it, or there is no
+-- project.
+task cli_graph_needs_v35() -> word {
+    if package_graph_no_manifest { give back "" }
+    pilot mut index = 0
+    repeat until index >= array_len(hangar_graph_names) {
+        pilot edition: word = hangar_graph_fact(index, "project.edition")
+        if edition != CLI_V4_EDITION {
+            if index == 0 { give back "this project's hangar.toml doesn't say edition = \"" + CLI_V4_EDITION + "\"" }
+            pilot name: word = array_get(hangar_graph_names, index)
+            give back "the package " + name + " isn't ready for V4 yet"
+        }
+        index += 1
+    }
+    give back ""
+}
+
+-- Does V4 take a build|run|check command that names no compiler? Only when
+-- V4 is the default, and then only what V4 can build. Everything else keeps
+-- V3.5 and says why on stderr, so a program's own output stays as it was.
+task cli_v4_by_default(src_file: word, start_idx: int, args_cnt: int, subcmd: word) -> bool {
+    if cli_compiler_default() != "v4" { give back false }
+    pilot mut source = src_file
+    pilot mut manifest = ""
+    pilot mut snapshot = ""
+    pilot mut locked = false
+    pilot mut offline = false
+    pilot mut frozen = false
     pilot mut index = start_idx
     repeat until index >= args_cnt {
         pilot flag = cli_arg(index)
-        if subcmd == "run" and flag == "--" { give back false }
-        if flag == "--v4" { give back true }
+        if subcmd == "run" and flag == "--" { break }
+        -- Asking for a V3.5 backend or option is asking for V3.5.
+        if not cli_v4_takes_flag(flag) { give back false }
+        if flag == "-o" or flag == "--output" { index += 1 }
+        if flag.starts_with("--manifest-path=") { manifest = cli_flag_value(flag, 16) }
+        if flag.starts_with("--graph-snapshot=") { snapshot = cli_flag_value(flag, 17) }
+        if flag == "--locked" { locked = true }
+        if flag == "--offline" { offline = true }
+        if flag == "--frozen" {
+            locked = true
+            offline = true
+            frozen = true
+        }
         index += 1
     }
+    pilot mut reason = ""
+    if cli_v4_launcher() == "" { reason = "this install has no V4 compiler" } else {
+        if source == "" { source = cli_project_entry(manifest) }
+        -- V3.5's route repeats the refusal in its own words.
+        if source == "" { give back false }
+        package_configure_source_options(manifest, snapshot, locked, offline, frozen)
+        if not package_prepare_project_sources(source) { give back false }
+        reason = cli_graph_needs_v35()
+    }
+    if reason == "" { give back true }
+    cli_note_v35(reason)
     give back false
+}
+
+task cli_note_v35(reason: word) -> void {
+    say_err("note: using V3.5: " + reason + ". --v4 uses V4 anyway, --v3.5 hides this note.")
 }
 
 task cli_v4_route_fail(message: word) -> int {

@@ -97,6 +97,8 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
             target = "llvm"
             backend_seen = "llvm"
             llvm_text_seen = true
+        } else if flag == "--v3.5" {
+            -- The compiler choice was made before these flags are read.
         } else if flag == "--strict-borrow" {
             strict_seen = true
         } else if flag.starts_with("--diagnostic-cast=") {
@@ -667,10 +669,15 @@ task freakc_cli_main() -> void {
         if args_cnt > 2 and not cli_arg(2).starts_with("-") and cli_arg(2) != "+03" {
             src_file = cli_arg(2) flag_start = 3
         }
-        -- --v4 sends this one source through the bundled V4 compiler; the
-        -- V3.5 pipeline below stays the default (cli_v4_route, v4_forward.fk).
-        if subcmd != "transpile" and cli_v4_requested(flag_start, args_cnt, subcmd) {
-            process::exit(cli_v4_route(subcmd, src_file, flag_start, args_cnt))
+        -- V4 takes the command with --v4, or when it is the default and can
+        -- build this project (cli_v4_by_default, v4_forward.fk). The V3.5
+        -- pipeline below takes everything else.
+        if subcmd != "transpile" {
+            pilot compiler_choice = cli_compiler_requested(flag_start, args_cnt, subcmd)
+            if compiler_choice == "conflict" { process::exit(cli_v4_route_fail("--v4 and --v3.5 name two compilers; pass one")) }
+            pilot takes_v4 = compiler_choice == "v4"
+            if compiler_choice == "" { takes_v4 = cli_v4_by_default(src_file, flag_start, args_cnt, subcmd) }
+            if takes_v4 { process::exit(cli_v4_route(subcmd, src_file, flag_start, args_cnt)) }
         }
         pilot flags: word = cli_parse_flags(flag_start, args_cnt, subcmd)
         if cli_extract_flag(flags, 0) == "error" {
