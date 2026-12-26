@@ -5583,6 +5583,10 @@ task v4_mir_try_lower_route_case_expr(mir_id: int, body_id: int, stream_id: int,
     }
     pilot route_name = v4_mir_path_left(expr_text)
     pilot case_name = v4_mir_path_right(expr_text)
+    -- A case ends in `::Name`. `time::now_ms() - started` holds a path too,
+    -- but the name it ends in is an operand.
+    pilot before = v4_hir_form_last(stream_id, last)
+    if route_name != "" and before > first and v4_hir_form_text(stream_id, before, before + 1) != "::" { give back 0 - 1 }
     if route_name != "" { route_name = v4_mir_build_generic_type(mir_id, route_name) }
     if route_name != "" {
         if case_name == "" {
