@@ -403,6 +403,22 @@ int main(int argc, char **argv) {
     require(run(h, 2000, 1024, 1024) == FREAK_COMMAND_EXITED && exit_code(h) == 4, "unset removes inherited and explicit environment"); release(h);
     h = child(path,"env"); unset_environment(h,"FREAK_V35_CHILD_ENV"); environment(h,"FREAK_V35_CHILD_ENV","");
     require(run(h, 2000, 1024, 1024) == FREAK_COMMAND_EXITED && exit_code(h) == 0, "empty environment distinct from unset"); release(h);
+#ifdef _WIN32
+    {   /* Bare names: with and without .exe, a quoted entry after others that
+           cannot match, and never through a relative entry. */
+        char leaf[260], search[4096]; const char *slash = strrchr(path,'/'), *back = strrchr(path,'\\');
+        if (!slash || (back && back > slash)) slash = back;
+        snprintf(leaf,sizeof(leaf),"%s",slash + 1);
+        snprintf(search,sizeof(search),"relative;;C:\\freak-no-such-directory;\"%s\"",directory);
+        h = child(leaf,"exit127"); environment(h,"PATH",search);
+        require(run(h, 5000, 1024, 1024) == FREAK_COMMAND_EXITED && exit_code(h) == 127,"explicit PATH search with .exe"); release(h);
+        char *extension = strrchr(leaf,'.'); require(extension != NULL,"helper has an extension"); *extension = 0;
+        h = child(leaf,"exit127"); environment(h,"Path",search);
+        require(run(h, 5000, 1024, 1024) == FREAK_COMMAND_EXITED && exit_code(h) == 127,"explicit PATH search adds .exe"); release(h);
+        h = child(leaf,"exit127"); environment(h,"PATH",".");
+        require(run(h, 5000, 1024, 1024) == FREAK_COMMAND_SPAWN_FAILED,"relative PATH entries are not searched"); release(h);
+    }
+#endif
 #ifndef _WIN32
     h = child(strrchr(path,'/') + 1,"exit127"); environment(h,"PATH",directory);
     require(run(h, 2000, 1024, 1024) == FREAK_COMMAND_EXITED && exit_code(h) == 127,"explicit PATH search without shell"); release(h);
