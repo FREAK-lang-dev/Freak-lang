@@ -211,6 +211,18 @@ pilot v4_mir_block_stmt_build_records = 0
 pilot v4_mir_block_stmt_lookup_steps = 0
 pilot v4_mir_block_stmt_linear_steps = 0
 
+-- Sealed MIR facts. The build seals a MIR file once it is lowered; until a
+-- mutator or a semantic restore ends the seal, an answer that depends only on
+-- MIR and TY is worked out once. An unsealed file gives the same answers and
+-- works them out every time, so tests and editors may change MIR freely.
+pilot v4_mir_facts_mir = 0 - 1
+-- Counts seals, so a consumer can tell that the file it checked earlier is
+-- still the file it reads now.
+pilot v4_mir_facts_seal_count = 0
+-- The remembered whole-file checks: the error text, or "?" when not yet run.
+pilot v4_mir_facts_word_plan = "?"
+pilot v4_mir_facts_control_plan = "?"
+
 task v4_mir_init() -> void {
     if v4_mir_ready == 0 {
         v4_mir_files = array_new()
@@ -6815,6 +6827,12 @@ task v4_mir_map_intrinsic_kind(mir: int, body: int, value: int) -> word {
 
 -- Check graph order before Meiya follows live low-level MIR mutations.
 task v4_mir_word_plan_preflight(mir_id: int) -> word {
+    if not v4_mir_facts_are_sealed(mir_id) { give back v4_mir_word_plan_preflight_run(mir_id) }
+    if v4_mir_facts_word_plan == "?" { v4_mir_facts_word_plan = v4_mir_word_plan_preflight_run(mir_id) }
+    give back v4_mir_facts_word_plan
+}
+
+task v4_mir_word_plan_preflight_run(mir_id: int) -> word {
     pilot body = 0
     repeat until body >= v4_mir_body_count(mir_id) {
         pilot word_body: bool = false
@@ -7556,6 +7574,12 @@ task v4_mir_control_body_rows_error(ty: int, definition: word, blocks: int, stat
 }
 
 task v4_mir_control_plan_preflight(mir: int) -> word {
+    if not v4_mir_facts_are_sealed(mir) { give back v4_mir_control_plan_preflight_run(mir) }
+    if v4_mir_facts_control_plan == "?" { v4_mir_facts_control_plan = v4_mir_control_plan_preflight_run(mir) }
+    give back v4_mir_facts_control_plan
+}
+
+task v4_mir_control_plan_preflight_run(mir: int) -> word {
     if not v4_mir_file_exists(mir) { give back "missing mir for native control plan" }
     pilot body = 0
     pilot error = ""
@@ -9475,9 +9499,35 @@ task v4_mir_drop_plan_release() -> void {
     v4_mir_drop_plan_failed = ""
 }
 
+task v4_mir_facts_unseal() -> void { v4_mir_facts_mir = 0 - 1 }
+
+-- The TY seal carries the restore generation, so a restore ends both.
+task v4_mir_facts_are_sealed(mir_id: int) -> bool {
+    give back mir_id >= 0 and mir_id == v4_mir_facts_mir and v4_ty_facts_are_sealed(v4_mir_ty_id(mir_id))
+}
+
+-- The caller promises that MIR lowering of this file is finished and that its
+-- TY facts are sealed.
+task v4_mir_facts_seal(mir_id: int) -> void {
+    v4_mir_facts_unseal()
+    if not v4_mir_file_exists(mir_id) or not v4_ty_facts_are_sealed(v4_mir_ty_id(mir_id)) { give back }
+    v4_mir_facts_word_plan = "?"
+    v4_mir_facts_control_plan = "?"
+    v4_mir_facts_seal_count += 1
+    v4_mir_facts_mir = mir_id
+}
+
+-- The number of the seal mir_id is under, or 0 when it is not sealed.
+task v4_mir_facts_seal_id(mir_id: int) -> int {
+    if not v4_mir_facts_are_sealed(mir_id) { give back 0 }
+    give back v4_mir_facts_seal_count
+}
+
 -- Ownership facts are transient and tied to the exact Built MIR they read.
 -- Invalidate before changing an input or changing the plan's index layout.
+-- Every MIR mutator calls this, so it also ends the seal above.
 task v4_mir_drop_plan_invalidate(mir_id: int) -> void {
+    if mir_id == v4_mir_facts_mir { v4_mir_facts_unseal() }
     if mir_id >= 0 and mir_id == v4_mir_drop_plan_mir { v4_mir_drop_plan_release() }
 }
 
