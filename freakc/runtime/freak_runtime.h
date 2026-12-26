@@ -56,6 +56,8 @@ void freak_v3_array_push(int64_t handle, int64_t value);
 /* Experimental typed list helpers, bool slots are exactly 0 or 1. */
 void freak_v3_array_push_bool(int64_t handle, int64_t value);
 int64_t freak_v3_array_bool_next(int64_t handle, int64_t index);
+/* Compiler-only: retained scalar handle, no mutation/calls while view is live. */
+int64_t freak_v3_array_scalar_ro_view(int64_t handle, int64_t expected_kind, int64_t out_length);
 int64_t freak_v3_array_get(int64_t handle, int64_t index);
 void freak_v3_array_set(int64_t handle, int64_t index, int64_t value);
 int64_t freak_v3_array_len(int64_t handle);

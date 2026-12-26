@@ -7300,6 +7300,17 @@ int64_t freak_v3_array_scalar_next(int64_t h, int64_t i, int64_t out_slot) {
 }
 /* -1 denotes iteration end, never an actual element. The current length
    and complete handle generation remain checked every time. */
+/* Private compiler-only view. The emitted loop must hold a retained
+   receiver and prove no calls, container writes, or cleanup within the
+   lifetime of this view. The loop bound is the exact current element count.
+   This does not grant public FFI access; mutable loops use checked_next. */
+int64_t freak_v3_array_scalar_ro_view(int64_t h, int64_t expected_kind, int64_t out_length) {
+    freak_v3_container *p = freak_v3_object(h, false);
+    if (!freak_v3_scalar_kind(expected_kind) || p->kind != expected_kind || !out_length)
+        freak_v3_fail("invalid read-only scalar list view");
+    *(int64_t*)(intptr_t)out_length = p->length;
+    return (int64_t)(intptr_t)p->data;
+}
 int64_t freak_v3_array_bool_next(int64_t h, int64_t i) {
     freak_v3_container *p = freak_v3_object(h, false);
     if (p->kind != FREAK_V3_BOOL) freak_v3_fail("invalid boolean list iterator");
