@@ -48,11 +48,14 @@ freak_word freak_arg(int64_t index);
    handle once; retain before copying a handle into another owning binding.
    Legacy array_* remains the compiler's independent word-container ABI. */
 enum { FREAK_V3_INT = 0, FREAK_V3_NUM = 1, FREAK_V3_WORD = 2,
-       FREAK_V3_SHAPE = 3, FREAK_V3_C_WORD = 4 };
+       FREAK_V3_SHAPE = 3, FREAK_V3_C_WORD = 4, FREAK_V3_BOOL = 5 };
 int64_t freak_v3_array_new(int64_t kind);
 int64_t freak_v3_array_with_capacity(int64_t kind, int64_t capacity);
 int64_t freak_v3_array_filled(int64_t kind, int64_t count, int64_t value);
 void freak_v3_array_push(int64_t handle, int64_t value);
+/* Experimental typed list helpers, bool slots are exactly 0 or 1. */
+void freak_v3_array_push_bool(int64_t handle, int64_t value);
+int64_t freak_v3_array_bool_next(int64_t handle, int64_t index);
 int64_t freak_v3_array_get(int64_t handle, int64_t index);
 void freak_v3_array_set(int64_t handle, int64_t index, int64_t value);
 int64_t freak_v3_array_len(int64_t handle);

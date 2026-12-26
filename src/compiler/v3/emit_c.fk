@@ -195,6 +195,11 @@ task c_storage_kind(code: word) -> word {
     give back "FREAK_V3_INT"
 }
 
+task c_list_storage_kind(code: word) -> word {
+    if code == "b" { give back "FREAK_V3_BOOL" }
+    give back c_storage_kind(code)
+}
+
 task emit_c_owned(id: word) -> void {
     pilot code = emt_expr_type_code(id)
     pilot borrowed = array_get(ast_expr_kinds, word_to_int(id)) == EXPR_IDENT
@@ -285,7 +290,7 @@ task emit_c_container_get(id: word, receiver: word, index: word, code: word, is_
 
 task emit_c_list_literal(id: word, elements: word) -> void {
     pilot code = emt_raw_type_code(tc_list_element(tc_expr_type(word_to_int(id))))
-    emit("(\{ int64_t __freak_list = freak_v3_array_new(" + c_storage_kind(code) + "); ")
+    emit("(\{ int64_t __freak_list = freak_v3_array_new(" + c_list_storage_kind(code) + "); ")
     pilot cursor = 0
     repeat tc_arg_count(elements) times {
         pilot finish = tc_arg_end(elements, cursor)
@@ -316,7 +321,7 @@ task emit_c_filled(id: word, args: word) -> void {
     emit_line(";")
     if code == "w" { emit("int64_t __freak_list = freak_v3_array_filled_word(__freak_count, __freak_fill);") }
     else {
-        emit("int64_t __freak_list = freak_v3_array_filled(" + c_storage_kind(code) + ", __freak_count, ")
+        emit("int64_t __freak_list = freak_v3_array_filled(" + c_list_storage_kind(code) + ", __freak_count, ")
         emit_c_slot("__freak_fill", code)
         emit_line(");")
     }
@@ -2471,7 +2476,7 @@ task emit_stmt_pilot(eid: word) -> void {
     pilot c_name = "__freak_local_" + eid
     if type_ann_w != "" and tc_is_list(type_ann_w) {
         pilot ann_code = emt_raw_type_code(tc_list_element(type_ann_w))
-        pilot ann_kind = c_storage_kind(ann_code)
+        pilot ann_kind = c_list_storage_kind(ann_code)
         pilot e_val: word = array_get(ast_expr_vals, e_idx)
         pilot e_left: word = array_get(ast_expr_lefts, e_idx)
         if e_kind == EXPR_ARRAY_LIT and tc_arg_count(e_left) == 0 {
@@ -2815,7 +2820,7 @@ task emit_global_init(eid: word) -> void {
     pilot expr_kind: word = array_get(ast_expr_kinds, expr_idx)
     pilot type_ann: word = array_get(ast_stmt_extras, i)
     if type_ann != "" and tc_is_list(type_ann) {
-        pilot ann_kind = c_storage_kind(emt_raw_type_code(tc_list_element(type_ann)))
+        pilot ann_kind = c_list_storage_kind(emt_raw_type_code(tc_list_element(type_ann)))
         pilot g_val: word = array_get(ast_expr_vals, expr_idx)
         pilot g_left: word = array_get(ast_expr_lefts, expr_idx)
         if expr_kind == EXPR_ARRAY_LIT and tc_arg_count(g_left) == 0 {
