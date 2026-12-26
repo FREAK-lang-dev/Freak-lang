@@ -1,0 +1,128 @@
+-- V3.5's oni green tasks through V4 (bible 3.0, docs/oni.md): every oni::
+-- builtin, from a strict file. An oni runs on its own small stack and parks
+-- at a sleep instead of blocking the thread, so the parade below runs four
+-- of them on one. Lines that depend on time only compare against wide
+-- margins, so the output is fixed. Run by check_v4_native_std.
+
+task parade() -> void {
+    repeat until oni::live() == 0 {
+        pilot next = oni::next_ready()
+        if next != 0 {
+            oni::resume(next)
+        } else if oni::waiting() > 0 {
+            oni::poll(0 - 1)
+        } else {
+            say "stalled"
+            break
+        }
+    }
+}
+
+-- Words and ByteBuffers an oni owns live on its stack across a park.
+task greet(n: int) -> void {
+    pilot name: word = "oni " + word_from_int(n)
+    pilot mut notes = ByteBuffer::new()
+    notes.write_word(name)
+    time::sleep(40 * n)
+    say name + " woke, " + notes.to_word() + " kept its notes"
+    notes.release()
+}
+
+task square(n: int) -> int {
+    time::sleep(0)
+    give back n * n
+}
+
+task depth(n: int) -> int {
+    if n == 0 { give back 0 }
+    give back 1 + depth(n - 1)
+}
+
+task waiter(limit_ms: int) -> int {
+    if limit_ms == 0 {
+        oni::suspend()
+        give back 1
+    }
+    if oni::suspend_for(limit_ms) { give back 2 }
+    if oni::timed_out() { give back 3 }
+    give back 4
+}
+
+task waker(target: int) -> void {
+    oni::wake(target)
+}
+
+task sleeper(curfew_ms: int) -> int {
+    pilot started = time::monotonic_ns()
+    if curfew_ms > 0 { oni::curfew(curfew_ms) }
+    time::sleep(60000)
+    if (time::monotonic_ns() - started) / 1000000 > 30000 { give back 0 }
+    if oni::cancelled() { give back 5 }
+    if oni::timed_out() { give back 6 }
+    give back 7
+}
+
+task canceller(target: int) -> void {
+    oni::cancel(target)
+}
+
+task whoami(n: int) -> int {
+    give back oni::current()
+}
+
+-- Oni summon oni; the child outlives its parent.
+task parent(n: int) -> void {
+    oni::summon("greet", n)
+    say "parent done"
+}
+
+task main() -> int {
+    oni::summon("greet", 3)
+    oni::summon("greet", 1)
+    oni::summon("greet", 2)
+    say "ready {oni::ready_count()} live {oni::live()}"
+    parade()
+
+    pilot squared = oni::summon("square", 12)
+    say "state {oni::state(squared)}"
+    parade()
+    say "returned {oni::returned(squared)} state {oni::state(squared)}"
+    oni::release(squared)
+    say "released {oni::state(squared)}"
+
+    oni::stack_kib(2048)
+    pilot deep = oni::summon("depth", 3000)
+    parade()
+    say "deep {oni::returned(deep)}"
+    oni::stack_kib(64)
+
+    pilot woken = oni::summon("waiter", 0)
+    oni::summon("waker", woken)
+    pilot late = oni::summon("waiter", 5)
+    parade()
+    say "woken {oni::returned(woken)} late {oni::returned(late)}"
+
+    pilot stopped = oni::summon("sleeper", 0)
+    oni::summon("canceller", stopped)
+    pilot curfewed = oni::summon("sleeper", 5)
+    parade()
+    say "cancelled {oni::returned(stopped)} curfew {oni::returned(curfewed)}"
+
+    pilot named = oni::summon("whoami", 0)
+    parade()
+    say "current inside {oni::returned(named) == named} outside {oni::current()}"
+
+    oni::summon("parent", 1)
+    parade()
+
+    -- Summoned a thousand times over, stacks and slots are reused.
+    pilot mut total = 0
+    repeat 1000 times {
+        pilot one = oni::summon("depth", 3)
+        oni::resume(one)
+        total += oni::returned(one)
+        oni::release(one)
+    }
+    say "total {total} live {oni::live()} waiting {oni::waiting()}"
+    give back 0
+}

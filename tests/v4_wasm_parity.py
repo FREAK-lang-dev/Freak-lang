@@ -66,6 +66,8 @@ WASM_FENCED = {
     # calls fail first (wasm-ld stops listing before the server's).
     "std_json_document_native": "undefined symbol: freak_v4_json_document_",
     "std_http_server_native": "undefined symbol: freak_v4_byte_buffer_",
+    # oni stacks and their switches live there as well; wasm32 has neither.
+    "oni_native": "undefined symbol: freak_v4_byte_buffer_",
     # V3.5's word_builder:: table lives in freak_runtime.c, which the wasm32
     # runtime does not link.
     "std_algorithm_native": "undefined symbol: freak_v4_word_builder_",

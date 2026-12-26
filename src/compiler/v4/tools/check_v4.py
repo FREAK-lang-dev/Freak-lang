@@ -22652,6 +22652,24 @@ NATIVE_STD_PROGRAMS = (
         ']\n'
         'live 0 0 0 retained under 64 KiB yes\n'
     ), 0),
+    # oni green tasks: every oni:: builtin from a strict file. V3.5's own
+    # oni programs run through V4 in tests/v4_oni.py.
+    ("oni_native.fk", (), (
+        'ready 3 live 3\n'
+        'oni 1 woke, oni 1 kept its notes\n'
+        'oni 2 woke, oni 2 kept its notes\n'
+        'oni 3 woke, oni 3 kept its notes\n'
+        'state 1\n'
+        'returned 144 state 4\n'
+        'released 0\n'
+        'deep 3000\n'
+        'woken 1 late 3\n'
+        'cancelled 5 curfew 6\n'
+        'current inside true outside 0\n'
+        'parent done\n'
+        'oni 1 woke, oni 1 kept its notes\n'
+        'total 3000 live 0 waiting 0\n'
+    ), 0),
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
@@ -22694,6 +22712,32 @@ NATIVE_STD_REJECTED = (
      "native private runtime symbol conflict: @freak_v4_json_document_parse"),
     ("tier4_std_http_server_reserved", "extern task freak_v4_http_server_send_text(request: int, body: int) -> int\ntask main() -> int { give back 0 }\n",
      "native private runtime symbol conflict: @freak_v4_http_server_send_text"),
+    # oni::summon names its task in quotes; V4 resolves the name when it
+    # compiles, so each way to get it wrong is named, as in V3.5.
+    ("tier4_oni_name_not_literal", "task w(n: int) -> void { say n }\ntask main() -> int {\n    pilot name = \"w\"\n    oni::summon(name, 0)\n    give back 0\n}\n",
+     "oni::summon needs a task name|write the name as a plain string literal in double quotes"),
+    ("tier4_oni_name_interpolated", "task w(n: int) -> void { say n }\ntask main() -> int {\n    pilot n = 1\n    oni::summon(\"w{n}\", 0)\n    give back 0\n}\n",
+     "oni::summon needs a task name|write the name as a plain string literal in double quotes"),
+    ("tier4_oni_name_not_a_name", "task w(n: int) -> void { say n }\ntask main() -> int {\n    oni::summon(\"w w\", 0)\n    give back 0\n}\n",
+     "oni::summon needs a task name|the text in quotes must be only the name of a task"),
+    ("tier4_oni_task_value", "task w(n: int) -> void { say n }\ntask main() -> int {\n    oni::summon(w, 0)\n    give back 0\n}\n",
+     "oni::summon needs a task name|write the name as a plain string literal in double quotes"),
+    ("tier4_oni_unknown_task", "task main() -> int {\n    oni::summon(\"ghost\", 0)\n    give back 0\n}\n",
+     "oni::summon: there is no task named 'ghost' to summon"),
+    ("tier4_oni_task_parameter", "task w(text: word) -> void { say text }\ntask main() -> int {\n    oni::summon(\"w\", 0)\n    give back 0\n}\n",
+     "oni::summon: task 'w' must take exactly one int and give back void or int"),
+    ("tier4_oni_task_result", "task w(n: int) -> word { give back \"x\" }\ntask main() -> int {\n    oni::summon(\"w\", 0)\n    give back 0\n}\n",
+     "oni::summon: task 'w' must take exactly one int and give back void or int"),
+    ("tier4_oni_argument_type", "task w(n: int) -> void { say n }\ntask main() -> int {\n    oni::summon(\"w\", \"zero\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|oni::summon argument 2 expects int, got word"),
+    ("tier4_oni_arity", "task w(n: int) -> void { say n }\ntask main() -> int {\n    oni::summon(\"w\")\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|oni::summon expects 2 arguments, a task name in quotes and an int, got 1"),
+    ("tier4_oni_unknown", "task main() -> int {\n    oni::parade()\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|oni::parade has no V4 contract"),
+    ("tier4_oni_internal_kind", "task w(n: int) -> void { say n }\ntask main() -> int {\n    oni::summon_int(\"w\", 0)\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|oni::summon_int has no V4 contract"),
+    ("tier4_oni_reserved", "extern task freak_v4_oni_resume(handle: int) -> int\ntask main() -> int { give back 0 }\n",
+     "native private runtime symbol conflict: @freak_v4_oni_resume"),
     ("tier4_std_ui_pixels", "task main() -> int {\n    ui::draw_pixels(1, 0, 0, 1, 1, \"rgba\")\n    give back 0\n}\n",
      "word intrinsic argument type mismatch|ui_draw_pixels wants ByteBuffer, got word"),
     ("tier4_std_ui_unknown", "task main() -> int {\n    ui::show_window(1)\n    give back 0\n}\n",
