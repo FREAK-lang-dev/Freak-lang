@@ -21,7 +21,22 @@ away (14), `use std::...` for standard library calls (15), `|>` precedence
 | A source checkout | `python3 src/compiler/v4/tools/build_v4.py app.fk -o app [--bootstrap-root \| --script-root]` |
 
 `freak build` without `--v4` still runs V3.5. V3.5 stays the default until the
-parity rows of the checklist pass.
+parity rows of the checklist pass. `--v3.5` names V3.5 explicitly.
+
+### When V4 becomes the default
+
+A command that names no compiler will then use V4 for a single file, and for a
+project when its `hangar.toml` and that of every package it uses say
+`edition = "alternative-4"`. Any other project keeps V3.5, and `freak` says why
+on stderr:
+
+```text
+note: using V3.5: the package ballast isn't ready for V4 yet. --v4 uses V4 anyway, --v3.5 hides this note.
+```
+
+A V3.5 backend or option (`--c`, `--llvm-text`, `--strict-borrow`) also keeps
+V3.5. Set `FREAK_DEFAULT_COMPILER=v4` to try this today, and add the `edition`
+line to a project once it builds with `--v4`.
 
 ## How this guide was checked
 
