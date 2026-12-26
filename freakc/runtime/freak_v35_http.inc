@@ -1136,7 +1136,10 @@ static bool freak_http_flush(freak_http_conn *conn) {
 }
 static void freak_http_queue_out(freak_http_conn *conn,const void *bytes,size_t length) { freak_http_queue_append(&conn->out,&conn->out_length,&conn->out_offset,bytes,length); }
 static void freak_http_begin_read(freak_http_conn *conn,uint64_t now) {
-    conn->request=freak_http_new_request(conn->server,conn); conn->state=FREAK_HTTP_CONN_READ;
+    /* A connection that has not received request bytes has no request
+       object. Acceptance and idle deadlines belong to the connection. */
+    if(conn->request) freak_http_fail("request still attached before read");
+    conn->state=FREAK_HTTP_CONN_READ;
     conn->idle_deadline=now+(conn->served?conn->server->keep_alive_ms:conn->server->limits.idle_ms);
     freak_http_due(conn->server,conn->idle_deadline);
     if(!conn->served) freak_http_due(conn->server,conn->accepted_at+conn->server->limits.header_ms);
@@ -1470,7 +1473,7 @@ static bool freak_http_pump_file(freak_http_conn *conn) {
    1: an idle connection expired (close quietly); 2: a request expired (408). */
 static int freak_http_read_expired(freak_http_conn *conn,uint64_t now) {
     freak_http_request *request=conn->request;
-    if(!request->started) {
+    if(!request || !request->started) {
         uint64_t first=conn->accepted_at+conn->server->limits.header_ms;
         return now>=conn->idle_deadline || (!conn->served && now>=first) ? 1 : 0;
     }
@@ -1522,12 +1525,13 @@ static void freak_http_service(freak_http_conn *conn) {
             }
             freak_http_after_write(conn,now); continue;
         case FREAK_HTTP_CONN_READ: {
-            if(!conn->request->status && !conn->request->message_done) {
+            if(!conn->request || (!conn->request->status && !conn->request->message_done)) {
                 int expired=freak_http_read_expired(conn,now);
                 if(expired==1) { freak_http_conn_destroy(conn); return; }
                 if(expired==2) { freak_http_error(conn->request,408,"HTTP request deadline exceeded"); freak_http_conclude(conn); continue; }
             }
             if(conn->in_offset<conn->in_length) {
+                if(!conn->request) conn->request=freak_http_new_request(conn->server,conn);
                 size_t used=freak_http_feed(conn,conn->in+conn->in_offset,conn->in_length-conn->in_offset,now);
                 conn->in_offset+=used; freak_http_queue_trim(&conn->in,&conn->in_length,&conn->in_offset);
                 if(conn->request->status || conn->request->message_done) { freak_http_conclude(conn); continue; }
@@ -1539,7 +1543,7 @@ static void freak_http_service(freak_http_conn *conn) {
                sized for all of it: llhttp then hands back spans already in place. */
             unsigned char *into=freak_http_scratch; size_t room=sizeof(freak_http_scratch);
             freak_http_request *reading=conn->request;
-            if(reading->headers_done && !reading->message_done && !reading->status && reading->body && !reading->chunk_line && !(reading->parser.flags&(F_CHUNKED|F_TRAILING)) && reading->parser.content_length>0) {
+            if(reading && reading->headers_done && !reading->message_done && !reading->status && reading->body && !reading->chunk_line && !(reading->parser.flags&(F_CHUNKED|F_TRAILING)) && reading->parser.content_length>0) {
                 freak_byte_buffer_record *body=freak_byte_buffer_require(reading->body,"HTTP decoded body");
                 size_t free_room=body->capacity-body->length;
                 if(body->status==FREAK_BYTE_BUFFER_OK && free_room>0) {
@@ -1552,7 +1556,7 @@ static void freak_http_service(freak_http_conn *conn) {
             if(received==-2) { conn->readable=false; return; }
             if(received<=0) {
                 conn->readable=false;
-                if(!conn->request->started) { freak_http_conn_destroy(conn); return; }
+                if(!conn->request || !conn->request->started) { freak_http_conn_destroy(conn); return; }
                 freak_http_error(conn->request,400,received==0?"incomplete HTTP request or reset peer":"HTTP socket read failed");
                 freak_http_conclude(conn); continue;
             }
@@ -1560,6 +1564,7 @@ static void freak_http_service(freak_http_conn *conn) {
                raises a new edge, so skip the read that would only say EAGAIN. */
             /* After a reported hangup the EOF raises no new edge: read on to it. */
             if(!conn->peer_closed && (size_t)received<room) conn->readable=false;
+            if(!conn->request) conn->request=freak_http_new_request(conn->server,conn);
             size_t used=freak_http_feed(conn,into,(size_t)received,now);
             if(used<(size_t)received && !conn->request->status) freak_http_queue_append(&conn->in,&conn->in_length,&conn->in_offset,into+used,(size_t)received-used);
             if(conn->request->status || conn->request->message_done) freak_http_conclude(conn);
@@ -1665,7 +1670,7 @@ static void freak_http_sweep(freak_http_server *server,uint64_t now) {
             if(expired==1) { freak_http_conn_destroy(conn); break; }
             if(expired==2) { freak_http_error(conn->request,408,"HTTP request deadline exceeded"); freak_http_reject(conn); if(!conn->dead) freak_http_service(conn); break; }
             freak_http_request *request=conn->request;
-            if(!request->started) { freak_http_due(server,conn->idle_deadline); if(!conn->served) freak_http_due(server,conn->accepted_at+server->limits.header_ms); }
+            if(!request || !request->started) { freak_http_due(server,conn->idle_deadline); if(!conn->served) freak_http_due(server,conn->accepted_at+server->limits.header_ms); }
             else { freak_http_due(server,request->headers_done?request->body_deadline:request->header_deadline); freak_http_due(server,request->idle_deadline); }
             break;
         }
