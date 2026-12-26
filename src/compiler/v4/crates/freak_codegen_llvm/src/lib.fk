@@ -6035,7 +6035,9 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         array_set(v4_codegen_llvm_native_errors, codegen_id, control_error)
         give back codegen_id
     }
+    pilot checked_seal = 0
     if owned_words {
+        checked_seal = v4_mir_facts_seal_id(mir_id)
         -- Structural preflight precedes recursive ownership queries. Restored
         -- operands cannot smuggle cycles or invalid local IDs into Meiya.
         v4_codegen_llvm_active_owned_mir = mir_id
@@ -6068,10 +6070,13 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     v4_codegen_llvm_lower_calls(codegen_id, mir_id)
     -- Seal every module fact together. MIR IDs may be reused on restore;
     -- emitted bodies must never mix with globals from a different MIR epoch.
+    -- The owned route ran the MIR and word checks above; they run again only
+    -- when the MIR they read is not still under the same seal.
     pilot native_error = ""
+    pilot recheck: bool = checked_seal == 0 or checked_seal != v4_mir_facts_seal_id(mir_id)
     if not owned_words { native_error = v4_codegen_llvm_native_word_error(mir_id) }
-    if native_error == "" { native_error = v4_codegen_llvm_native_mir_error(mir_id) }
-    if owned_words and native_error == "" { native_error = v4_codegen_llvm_owned_word_error(mir_id) }
+    if native_error == "" and recheck { native_error = v4_codegen_llvm_native_mir_error(mir_id) }
+    if owned_words and native_error == "" and recheck { native_error = v4_codegen_llvm_owned_word_error(mir_id) }
     if native_error == "" { native_error = v4_codegen_llvm_native_entry_error(mir_id) }
     if native_error == "" { native_error = v4_codegen_llvm_native_declaration_symbol_error(codegen_id) }
     -- A script initializer generates @main too, so it gets the same check.
