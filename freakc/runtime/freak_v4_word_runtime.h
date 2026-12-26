@@ -26,6 +26,17 @@
    only remain valid during the call. Null with zero length constructs empty.
    Invalid UTF-8, lengths, indexes, and ranges cause a named panic-abort. */
 int64_t freak_v4_word_from_bytes(int64_t data, int64_t byte_length);
+/* A word operation that was asked for something outside the word. */
+typedef enum {
+    FREAK_V4_WORD_CHAR_AT,
+    FREAK_V4_WORD_SLICE,
+    FREAK_V4_WORD_SUBSTRING,
+    FREAK_V4_WORD_CHR
+} freak_v4_word_request;
+/* Called after such a failure's one-line message and before the abort, with
+   the request's own numbers and the word's length in characters (0 for chr).
+   NULL unless the operation named its place (freak_v4_panic_word_at). */
+extern void (*freak_v4_word_fail_details)(freak_v4_word_request request, int64_t first, int64_t second, int64_t length);
 /* The word for a literal: constant program data of exactly byte_length bytes
    plus a terminator, which must stay mapped for the whole run. The first
    evaluation checks and registers it; later ones answer the same storage

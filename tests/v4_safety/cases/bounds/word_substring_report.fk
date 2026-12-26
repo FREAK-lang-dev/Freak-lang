@@ -1,0 +1,16 @@
+-- A word request past the end names the word and both numbers.
+-- bible: 7.4
+-- expect: panic
+-- exit: nonzero
+-- panic: V4 word panic: substring range out of bounds
+-- panic: word_substring_report.fk:14:9
+-- panic: = Word: name
+-- panic: = Start: 2
+-- panic: = Count: 99
+-- panic: = Length: 5
+
+task main() -> int {
+    pilot name = "Meiya"
+    say name.substring(2, 99)
+    give back 0
+}

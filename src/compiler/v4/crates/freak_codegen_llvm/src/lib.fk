@@ -164,6 +164,30 @@ pilot v4_codegen_llvm_debug_stmt_marker = "; freak.dbg "
 pilot v4_codegen_llvm_debug_producer = "FREAK V4"
 pilot v4_codegen_llvm_debug_dwarf_version = 4
 pilot v4_codegen_llvm_debug_metadata_version = 3
+-- Panic sites: the source place each failure reports. Off unless the build
+-- tool asks for them (v4_codegen_llvm_panic_sites_enable); off, the module
+-- text is byte for byte what it was before. They share the input, the line
+-- table and the entry path of the line tables above.
+pilot v4_codegen_llvm_sites_on: bool = false
+-- True only while bodies are lowered: declaration and call-plan texts are not
+-- part of the module, so they take no site.
+pilot v4_codegen_llvm_sites_live: bool = false
+-- The span and task the next failure check belongs to.
+pilot v4_codegen_llvm_site_span = ""
+pilot v4_codegen_llvm_site_task = ""
+-- One constant per source line that can fail: a flag per input line, and the
+-- definitions so far.
+pilot v4_codegen_llvm_site_seen = 0 - 1
+pilot v4_codegen_llvm_site_parts = 0 - 1
+-- freak_v4_panic_runtime.h: FREAK_V4_PANIC_PLACE_SPAN_BITS, as a factor.
+pilot v4_codegen_llvm_site_span_limit = 1048576
+-- freak_v4_panic_runtime.h: what freak_v4_panic_ints reports.
+pilot v4_codegen_llvm_site_values_neg = 6
+pilot v4_codegen_llvm_site_values_convert = 7
+pilot v4_codegen_llvm_site_values_key = 8
+pilot v4_codegen_llvm_site_values_unsigned = 16
+-- What the last native refusal is about (v4_codegen_llvm_native_error_place).
+pilot v4_codegen_llvm_native_error_span = ""
 
 -- Fragment scratch failure is an admission failure, never an empty cleanup
 -- plan. A valid outer body buffer can outlive a failed nested allocation.
@@ -2502,14 +2526,21 @@ task v4_codegen_llvm_numeric_conversion_lines(source_ty: word, target_ty: word, 
         out = "  " + temp + ".wide = fpext float " + value + " to double\n"
         value = temp + ".wide"
     }
+    pilot callee = op
+    pilot site = ""
+    if v4_codegen_llvm_site_conversion_checked(target_kind, source_kind) {
+        callee = v4_codegen_llvm_site_numeric_symbol(op)
+        site = v4_codegen_llvm_site_numeric_args()
+    }
     pilot call_temp = temp
     if target_kind == "num" and v4_codegen_llvm_type(target_ty) == "float" { call_temp = temp + ".wide" }
-    out = out + "  " + call_temp + " = call " + v4_codegen_llvm_numeric_helper_type(target_kind, true) + " " + op + "(" + v4_codegen_llvm_numeric_helper_type(source_kind, false) + " " + value + ")\n"
+    out = out + "  " + call_temp + " = call " + v4_codegen_llvm_numeric_helper_type(target_kind, true) + " " + callee + "(" + v4_codegen_llvm_numeric_helper_type(source_kind, false) + " " + value + site + ")\n"
     if call_temp != temp { out = out + "  " + temp + " = fptrunc double " + call_temp + " to float\n" }
     give back out
 }
 
 task v4_codegen_llvm_expected_lines(mir_id: int, body_id: int, rvalue_id: int, expected_ty: word, temp: word) -> word {
+    if v4_codegen_llvm_sites_live and rvalue_id >= 0 { v4_codegen_llvm_site_at(v4_mir_rvalue_span(mir_id, body_id, rvalue_id)) }
     pilot actual_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     if v4_codegen_llvm_aggregate_conversion_needed(mir_id, actual_ty, expected_ty) { give back v4_codegen_llvm_aggregate_conversion_lines(mir_id, actual_ty, expected_ty, v4_codegen_llvm_rvalue_value(mir_id, body_id, rvalue_id), temp, 0) }
     give back v4_codegen_llvm_numeric_conversion_lines(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), expected_ty, v4_codegen_llvm_rvalue_value(mir_id, body_id, rvalue_id), temp)
@@ -2616,6 +2647,7 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
         give back ""
     }
 
+    if v4_codegen_llvm_sites_live { v4_codegen_llvm_site_at(v4_mir_rvalue_span(mir_id, body_id, rvalue_id)) }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if (kind == v4_mir_rvalue_const_int or kind == v4_mir_rvalue_const_float) and v4_codegen_llvm_type(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) == "float" {
         -- LLVM's float decimal syntax requires exact binary32 representation.
@@ -2667,7 +2699,7 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
             pilot operand = v4_codegen_llvm_numeric_helper_type(numeric_kind, false)
             pilot helper_suffix = suffix
             if numeric_kind == "int" and (suffix == "add" or suffix == "sub" or suffix == "mul" or suffix == "div" or suffix == "mod") { helper_suffix = suffix + "_inline" }
-            give back target + " = call " + v4_codegen_llvm_numeric_helper_type(numeric_kind, true) + " @freak_v4_" + numeric_kind + "_" + helper_suffix + "(" + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 0) + ", " + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 1) + ")"
+            give back target + " = call " + v4_codegen_llvm_numeric_helper_type(numeric_kind, true) + " " + v4_codegen_llvm_site_numeric_symbol("@freak_v4_" + numeric_kind + "_" + helper_suffix) + "(" + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 0) + ", " + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 1) + v4_codegen_llvm_site_numeric_args() + ")"
         }
         pilot op = v4_codegen_llvm_typed_binary_opcode(v4_mir_rvalue_op(mir_id, body_id, rvalue_id), source_ty)
         if op == "shl" or op == "ashr" {
@@ -2714,7 +2746,7 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
         pilot numeric_kind = v4_codegen_llvm_numeric_kind(v4_mir_rvalue_ty(mir_id, body_id, operand))
         if numeric_kind != "" and numeric_kind != "num" {
             v4_codegen_llvm_numeric_runtime_used = true
-            give back target + " = call " + v4_codegen_llvm_numeric_helper_type(numeric_kind, true) + " @freak_v4_" + numeric_kind + "_neg(" + v4_codegen_llvm_numeric_helper_type(numeric_kind, false) + " " + v4_codegen_llvm_rvalue_value(mir_id, body_id, operand) + ")"
+            give back target + " = call " + v4_codegen_llvm_numeric_helper_type(numeric_kind, true) + " " + v4_codegen_llvm_site_numeric_symbol("@freak_v4_" + numeric_kind + "_neg") + "(" + v4_codegen_llvm_numeric_helper_type(numeric_kind, false) + " " + v4_codegen_llvm_rvalue_value(mir_id, body_id, operand) + v4_codegen_llvm_site_numeric_args() + ")"
         }
         if operand_ty == "double" or operand_ty == "float" {
             give back target + " = fneg " + operand_ty + " " + v4_codegen_llvm_rvalue_value(mir_id, body_id, operand)
@@ -3201,6 +3233,10 @@ task v4_codegen_llvm_block_terminator_line(mir_id: int, body_id: int, block_id: 
 task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
     pilot parts = v4_codegen_llvm_fragment_new()
     v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_body_header(mir_id, body_id) + " {\nentry:\n")
+    if v4_codegen_llvm_sites_live {
+        v4_codegen_llvm_site_task = v4_mir_body_name(mir_id, body_id)
+        v4_codegen_llvm_site_span = ""
+    }
     -- Line tables: the body's DISubprogram marker (debug builds only).
     if v4_codegen_llvm_debug_mode != "" { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_debug_body_marker_line(mir_id, body_id)) }
     pilot ty_id = v4_mir_ty_id(mir_id)
@@ -3252,6 +3288,7 @@ task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
         pilot previous_stmt = 0 - 1
         repeat until stmt_id < 0 or terminal {
             if v4_codegen_llvm_debug_mode != "" { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_debug_stmt_marker_line(mir_id, body_id, stmt_id)) }
+            if v4_codegen_llvm_sites_live { v4_codegen_llvm_site_at(v4_mir_stmt_span(mir_id, body_id, stmt_id)) }
             if v4_codegen_llvm_active_owned_mir == mir_id and previous_stmt >= 0 { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_stmt_cleanup_first(mir_id, body_id, stmt_id), "stmt." + word_from_int(stmt_id))) }
             v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_stmt_lines(mir_id, body_id, stmt_id))
             if v4_mir_stmt_kind(mir_id, body_id, stmt_id) == v4_mir_stmt_return { terminal = true }
@@ -5777,7 +5814,33 @@ task v4_codegen_llvm_native_place_error(mir_id: int, body_id: int, place_id: int
     give back "native place not yet supported: " + kind
 }
 
+-- The source span of the value, place or statement a native refusal is
+-- about, "" when it is about the whole program.
+task v4_codegen_llvm_native_error_place() -> word {
+    give back v4_codegen_llvm_native_error_span
+}
+
+-- `pilot x: int` waits for a value that codegen cannot represent yet.
+task v4_codegen_llvm_native_valueless_pilot(mir_id: int, body_id: int, rvalue_id: int) -> word {
+    pilot stmt = 0
+    repeat until stmt >= v4_mir_body_stmt_count(mir_id, body_id) {
+        if v4_mir_stmt_rvalue(mir_id, body_id, stmt) == rvalue_id {
+            v4_codegen_llvm_native_error_span = v4_mir_stmt_span(mir_id, body_id, stmt)
+            give back "native pilot without a value is not yet supported; write pilot " + v4_mir_stmt_lhs(mir_id, body_id, stmt) + " = ..."
+        }
+        stmt += 1
+    }
+    give back ""
+}
+
 task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
+    pilot error = v4_codegen_llvm_native_mir_error_in(mir_id)
+    if error == "" { v4_codegen_llvm_native_error_span = "" }
+    give back error
+}
+
+task v4_codegen_llvm_native_mir_error_in(mir_id: int) -> word {
+    v4_codegen_llvm_native_error_span = ""
     pilot dyn_error = v4_codegen_llvm_native_dyn_error(mir_id)
     if dyn_error != "" { give back dyn_error }
     pilot shared_error = v4_codegen_llvm_native_shared_error(mir_id)
@@ -5788,12 +5851,20 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
         pilot rvalue_id = 0
         repeat until rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
             pilot error = v4_codegen_llvm_native_rvalue_error(mir_id, body_id, rvalue_id)
-            if error != "" { give back error }
+            if error != "" {
+                v4_codegen_llvm_native_error_span = v4_mir_rvalue_span(mir_id, body_id, rvalue_id)
+                if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_unknown and v4_mir_rvalue_text(mir_id, body_id, rvalue_id) == "" {
+                    pilot valueless = v4_codegen_llvm_native_valueless_pilot(mir_id, body_id, rvalue_id)
+                    if valueless != "" { give back valueless }
+                }
+                give back error
+            }
             rvalue_id += 1
         }
         pilot place_id = 0
         repeat until place_id >= v4_mir_body_place_count(mir_id, body_id) {
             pilot kind = v4_mir_place_kind(mir_id, body_id, place_id)
+            v4_codegen_llvm_native_error_span = v4_mir_place_span(mir_id, body_id, place_id)
             if kind == v4_mir_place_field or kind == v4_mir_place_index {
                 pilot place_error = v4_codegen_llvm_native_place_error(mir_id, body_id, place_id, 0)
                 if place_error != "" { give back place_error }
@@ -5804,10 +5875,12 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
             if error != "" { give back error }
             place_id += 1
         }
+        v4_codegen_llvm_native_error_span = ""
         pilot error = v4_codegen_llvm_native_type_error(v4_mir_body_callable_return_type(mir_id, body_id), true)
         if error != "" { give back error }
         pilot local_id = 0
         repeat until local_id >= v4_mir_body_local_count(mir_id, body_id) {
+            v4_codegen_llvm_native_error_span = v4_mir_local_span(mir_id, body_id, local_id)
             error = v4_codegen_llvm_native_type_error(v4_mir_local_ty(mir_id, body_id, local_id), false)
             if error != "" { give back error }
             pilot local_mode = v4_mir_local_mode(mir_id, body_id, local_id)
@@ -5819,6 +5892,7 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
             }
             local_id += 1
         }
+        v4_codegen_llvm_native_error_span = ""
         error = v4_codegen_llvm_native_closure_use_error(mir_id, body_id)
         if error != "" { give back error }
         error = v4_codegen_llvm_native_loan_store_error(mir_id, body_id)
@@ -5833,6 +5907,7 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
         pilot stmt_id = 0
         repeat until stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) {
             pilot kind = v4_mir_stmt_kind(mir_id, body_id, stmt_id)
+            v4_codegen_llvm_native_error_span = v4_mir_stmt_span(mir_id, body_id, stmt_id)
             if not v4_mir_snapshot_stmt_kind_is_known(kind) { give back "unsupported native statement: " + kind }
             pilot block = v4_mir_stmt_block(mir_id, body_id, stmt_id)
             if block < 0 or block >= block_count { give back "invalid native statement block" }
@@ -5858,6 +5933,7 @@ task v4_codegen_llvm_native_mir_error(mir_id: int) -> word {
         }
         body_id = v4_codegen_llvm_next_emitted_body(mir_id, body_id + 1)
     }
+    v4_codegen_llvm_native_error_span = ""
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot sig_id = 0
     repeat until sig_id >= v4_ty_signature_count(ty_id) {
@@ -6002,7 +6078,9 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     if native_error == "" and (v4_codegen_llvm_find_mir_body(mir_id, "main") >= 0 or v4_mir_module_init_body(mir_id) >= 0) { native_error = v4_codegen_llvm_native_entry_symbol_error(codegen_id) }
     array_set(v4_codegen_llvm_native_errors, codegen_id, native_error)
     if native_error == "" {
+        v4_codegen_llvm_sites_begin()
         v4_codegen_llvm_lower_bodies(codegen_id, mir_id)
+        pilot site_lines = v4_codegen_llvm_sites_finish()
         v4_codegen_llvm_lower_callback_trampolines(codegen_id, mir_id, ty_id)
         -- main's exit releases read Runtime MIR, so they are placed first.
         v4_codegen_llvm_global_fini = v4_codegen_llvm_global_release_lines(mir_id)
@@ -6086,7 +6164,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         if native_error == "" and not v4_codegen_llvm_list_used and dyn_lines.contains("call void @free(") { native_error = v4_codegen_llvm_dyn_symbol_error(codegen_id) }
         runtime = runtime + v4_codegen_llvm_dyn_allocator_declarations(runtime, dyn_lines)
         if v4_codegen_llvm_zero_fill_used and not (runtime + dyn_lines).contains("declare void @llvm.memset.p0.i64(") { runtime = runtime + "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n" }
-        runtime = runtime + global_lines + dyn_lines
+        runtime = runtime + global_lines + dyn_lines + site_lines
         if owned_words {
             array_set(v4_codegen_llvm_shape_lines, codegen_id, v4_codegen_llvm_shape_records(mir_id))
             runtime = v4_codegen_llvm_closed_sum_lines + runtime
@@ -7007,6 +7085,7 @@ task v4_codegen_llvm_word_intrinsic_instruction(mir_id: int, body_id: int, rvalu
         args = "i64 %word.bool." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
     }
     pilot symbol = v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, kind)
+    pilot site = v4_codegen_llvm_site_word_prelude(symbol)
     if v4_ty_word_intrinsic_result_type(kind) == v4_ty_void { give back "call void " + symbol + "(" + args + ")" }
     if v4_ty_word_intrinsic_result_type(kind) == v4_ty_num { give back target + " = call double " + symbol + "(" + args + ")" }
     if v4_codegen_llvm_word_bool_intrinsic(kind) {
@@ -7020,7 +7099,7 @@ task v4_codegen_llvm_word_intrinsic_instruction(mir_id: int, body_id: int, rvalu
         if kind == "greater_equal" { comparison = "sge" }
         give back raw + " = call i64 " + symbol + "(" + args + ")\n  " + target + " = icmp " + comparison + " i64 " + raw + ", 0"
     }
-    give back target + " = call i64 " + symbol + "(" + args + ")"
+    give back site + target + " = call i64 " + symbol + "(" + args + ")"
 }
 
 -- Emit transfer at the load, before another operand can run a task. A direct
@@ -7084,6 +7163,7 @@ task v4_codegen_llvm_place_address(parts: int, mir_id: int, body_id: int, place_
     if kind == v4_mir_place_index {
         pilot index = v4_mir_place_index(mir_id, body_id, place_id)
         v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, index, v4_codegen_llvm_temp_value(body_id, index), false)
+        if v4_codegen_llvm_sites_live { v4_codegen_llvm_site_at(v4_mir_place_span(mir_id, body_id, place_id)) }
         pilot index_value = v4_codegen_llvm_rvalue_value(mir_id, body_id, index)
         if v4_codegen_llvm_is_map(mir_id, base_ty) { give back v4_codegen_llvm_map_index_lines(parts, mir_id, body_id, place_id, "mapidx." + word_from_int(body_id) + "." + word_from_int(place_id) + "." + site, base_pointer, base_ty) }
         if v4_codegen_llvm_is_list(mir_id, base_ty) { give back v4_codegen_llvm_list_element_lines(parts, "listidx." + word_from_int(body_id) + "." + word_from_int(place_id) + "." + site, base_pointer, v4_codegen_llvm_type(v4_codegen_llvm_list_element(mir_id, base_ty)), index_value) }
@@ -7105,7 +7185,10 @@ task v4_codegen_llvm_place_address(parts: int, mir_id: int, body_id: int, place_
 
 -- "index <i> out of bounds (len <n>)", the V3 runtime wording, built from
 -- two private byte constants and handed to the panic helper.
+-- With panic sites on, the runtime builds the same first line and adds the
+-- place, the indexed name and the valid range.
 task v4_codegen_llvm_bounds_panic_lines(prefix: word, index_value: word, length: word) -> word {
+    if v4_codegen_llvm_sites_live { give back "  call void " + v4_codegen_llvm_site_panic_symbol("index") + "(" + v4_codegen_llvm_site_args() + ", i64 " + index_value + ", i64 " + length + ") noreturn\n" }
     pilot out = "  " + prefix + ".m0 = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr @freak.bounds.head to i64), i64 6)\n"
     out = out + "  " + prefix + ".m1 = call i64 @freak_v4_word_from_int(i64 " + index_value + ")\n"
     out = out + "  " + prefix + ".m2 = call i64 @freak_v4_word_concat(i64 " + prefix + ".m0, i64 " + prefix + ".m1)\n"
@@ -7695,6 +7778,7 @@ task v4_codegen_llvm_collect_list_lines(parts: int, mir_id: int, body_id: int, r
 
 -- `length`, `push` and loop items over operands already evaluated.
 task v4_codegen_llvm_list_operation_lines(parts: int, mir_id: int, body_id: int, rvalue_id: int, target: word, list_kind: word) -> void {
+    if v4_codegen_llvm_sites_live { v4_codegen_llvm_site_at(v4_mir_rvalue_span(mir_id, body_id, rvalue_id)) }
     pilot header_ty = v4_codegen_llvm_list_header_type()
     pilot prefix = "%list." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
     pilot loan = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
@@ -7747,6 +7831,13 @@ task v4_codegen_llvm_list_operation_lines(parts: int, mir_id: int, body_id: int,
         v4_codegen_llvm_fragment_push(parts, "  " + lenp + " = getelementptr inbounds " + header_ty + ", ptr " + header + ", i32 0, i32 1\n")
         v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".poplen = load i64, ptr " + lenp + "\n")
         v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".last = sub i64 " + prefix + ".poplen, 1\n")
+        if v4_codegen_llvm_sites_live {
+            -- Its own check, so the report can say the list is empty.
+            pilot empty = prefix + ".popempty"
+            v4_codegen_llvm_fragment_push(parts, "  " + empty + " = icmp eq i64 " + prefix + ".poplen, 0\n  br i1 " + empty + ", label " + empty + ".fail, label " + empty + ".ok\n")
+            v4_codegen_llvm_fragment_push(parts, v4_slice(empty, 1, empty.length()) + ".fail:\n  call void " + v4_codegen_llvm_site_panic_symbol("pop") + "(" + v4_codegen_llvm_site_args() + ") noreturn\n  unreachable\n")
+            v4_codegen_llvm_fragment_push(parts, v4_slice(empty, 1, empty.length()) + ".ok:\n")
+        }
         pilot at = v4_codegen_llvm_list_element_lines(parts, label, header, element_llvm, prefix + ".last")
         v4_codegen_llvm_fragment_push(parts, "  store i64 " + prefix + ".last, ptr " + lenp + "\n")
         v4_codegen_llvm_fragment_push(parts, "  " + target + " = load " + element_llvm + ", ptr " + at + "\n")
@@ -8668,9 +8759,25 @@ task v4_codegen_llvm_map_index_lines(parts: int, mir_id: int, body_id: int, plac
     pilot key_ty = v4_mir_hash_collection_key_type(mir_id, map_ty)
     pilot value = "%" + label
     v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_map_lookup_key_lines(mir_id, body_id, key, key_ty, value + ".key"))
-    v4_codegen_llvm_fragment_push(parts, "  " + value + ".at = call ptr " + v4_codegen_llvm_map_helper(mir_id, map_ty, "at") + "(ptr " + header + ", " + v4_codegen_llvm_type(key_ty) + " " + v4_codegen_llvm_map_lookup_key_value(mir_id, body_id, key, key_ty, value + ".key") + ")\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + value + ".at = call ptr " + v4_codegen_llvm_map_helper(mir_id, map_ty, "at") + "(ptr " + header + ", " + v4_codegen_llvm_type(key_ty) + " " + v4_codegen_llvm_map_lookup_key_value(mir_id, body_id, key, key_ty, value + ".key") + v4_codegen_llvm_site_numeric_args() + ")\n")
     v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_map_key_release_lines(mir_id, body_id, key))
     give back value + ".at"
+}
+
+-- With panic sites on the `at` helper takes its caller's site, and a missing
+-- word or int key is named in the report.
+task v4_codegen_llvm_map_site_params() -> word {
+    if not v4_codegen_llvm_sites_on { give back "" }
+    give back ", ptr %line, i64 %place"
+}
+
+task v4_codegen_llvm_map_site_lines(mir_id: int, map_ty: word) -> word {
+    if not v4_codegen_llvm_sites_on { give back "" }
+    pilot out = "  call void @freak_v4_panic_at(ptr %line, i64 %place)\n"
+    pilot key_ty = v4_mir_hash_collection_key_type(mir_id, map_ty)
+    if key_ty == v4_ty_word { give back out + "  call void @freak_v4_panic_key_word(i64 %k)\n" }
+    if key_ty == v4_ty_int { give back out + "  call void @freak_v4_panic_ints(i64 " + word_from_int(v4_codegen_llvm_site_values_key) + ", i64 %k, i64 0)\n" }
+    give back out
 }
 
 -- One call site in v4_codegen_llvm_collect_owned_special_lines (the stack
@@ -9066,10 +9173,10 @@ task v4_codegen_llvm_map_type_runtime_lines(mir_id: int, type_text: word, with_g
         out = out + "  %slot = call ptr " + insert + "(ptr %h, " + key + " %k)\n"
         out = out + "  %vs = getelementptr inbounds " + entry + ", ptr %slot, i32 0, i32 1\n  store " + value + " %v, ptr %vs\n  ret void\n" + close
         -- at: the value address of `m[k]`, or the missing-key panic.
-        out = out + "define internal ptr " + v4_codegen_llvm_map_helper(mir_id, type_text, "at") + "(ptr %h, " + key + " %k)" + open
+        out = out + "define internal ptr " + v4_codegen_llvm_map_helper(mir_id, type_text, "at") + "(ptr %h, " + key + " %k" + v4_codegen_llvm_map_site_params() + ")" + open
         out = out + "  %at = call i64 " + find + "(ptr %h, " + key + " %k)\n  %found = icmp sge i64 %at, 0\n  br i1 %found, label %hit, label %miss\nhit:\n"
         out = out + "  %entries = load ptr, ptr %h\n  %ep = getelementptr inbounds " + entry + ", ptr %entries, i64 %at\n"
-        out = out + "  %vp = getelementptr inbounds " + entry + ", ptr %ep, i32 0, i32 1\n  ret ptr %vp\nmiss:\n"
+        out = out + "  %vp = getelementptr inbounds " + entry + ", ptr %ep, i32 0, i32 1\n  ret ptr %vp\nmiss:\n" + v4_codegen_llvm_map_site_lines(mir_id, type_text)
         out = out + "  %msg = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr @freak.map.missing to i64), i64 17)\n"
         out = out + "  call void " + v4_codegen_llvm_panic_symbol() + "(i64 %msg) noreturn\n  unreachable\n" + close
         -- seal: a literal's raw entries, inserted in order into a fresh map.
@@ -9578,7 +9685,7 @@ task v4_codegen_llvm_shared_call_lines(parts: int, mir_id: int, body_id: int, rv
         v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".read = call i64 @freak_v4_shared_begin_read(ptr " + handle + ")\n")
         v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".free = icmp ne i64 " + prefix + ".read, 0\n")
         v4_codegen_llvm_fragment_push(parts, "  br i1 " + prefix + ".free, label " + prefix + ".ok, label " + prefix + ".fail\n" + label + ".fail:\n")
-        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_shared_panic_lines(prefix, "busy"))
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_site_lines() + v4_codegen_llvm_shared_panic_lines(prefix, "busy"))
         v4_codegen_llvm_fragment_push(parts, label + ".ok:\n")
         v4_codegen_llvm_fragment_push(parts, "  " + target + " = getelementptr inbounds " + box + ", ptr " + handle + ", i32 0, i32 3\n")
         give back true
@@ -9632,7 +9739,7 @@ task v4_codegen_llvm_shared_dyn_call_lines(parts: int, prefix: word, target: wor
     v4_codegen_llvm_shared_dyn_used = true
     -- Only a live handle has a vtable to read: branch before the offset.
     v4_codegen_llvm_fragment_push(parts, "  br i1 " + prefix + ".tag, label " + prefix + ".ok, label " + prefix + ".fail\n" + label + ".fail:\n")
-    if shared_kind == "borrow" { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_shared_panic_lines(prefix, "busy")) } else { v4_codegen_llvm_fragment_push(parts, "  br label " + prefix + ".end\n") }
+    if shared_kind == "borrow" { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_site_lines() + v4_codegen_llvm_shared_panic_lines(prefix, "busy")) } else { v4_codegen_llvm_fragment_push(parts, "  br label " + prefix + ".end\n") }
     v4_codegen_llvm_fragment_push(parts, label + ".ok:\n  " + prefix + ".vt = extractvalue " + pair + " " + prefix + ".pair, 1\n")
     v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".off = call i64 @freak.shared.dyn.offset(ptr " + prefix + ".vt)\n")
     v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".at = getelementptr inbounds i8, ptr " + handle + ", i64 " + prefix + ".off\n")
@@ -12091,7 +12198,7 @@ task v4_codegen_llvm_numeric_runtime_declarations() -> word {
         out = out + "declare double @freak_v4_num_from_" + kind + "(" + argument + ")\n"
         type_id += 1
     }
-    give back out + v4_codegen_llvm_int_inline_runtime_lines()
+    give back out + v4_codegen_llvm_int_inline_runtime_lines() + v4_codegen_llvm_site_numeric_lines()
 }
 
 task v4_codegen_llvm_numeric_reserved_symbol_error(symbol: word) -> word {
@@ -12101,6 +12208,7 @@ task v4_codegen_llvm_numeric_reserved_symbol_error(symbol: word) -> word {
     if symbol == "@llvm.sadd.with.overflow.i64" or symbol == "@\"llvm.sadd.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@llvm.ssub.with.overflow.i64" or symbol == "@\"llvm.ssub.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@llvm.smul.with.overflow.i64" or symbol == "@\"llvm.smul.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
+    if symbol == "@llvm.umul.with.overflow.i64" or symbol == "@\"llvm.umul.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@freak_llvm_word_owned_size" or symbol.starts_with("@freak_v4_process_") or symbol.starts_with("@freak_v4_fs_") or symbol.starts_with("@freak_v4_tcp_") or symbol.starts_with("@freak_v4_json_document_") or symbol.starts_with("@freak_v4_http_server_") or symbol.starts_with("@freak_v4_ui_") or symbol.starts_with("@freak_v4_panic_") or symbol.starts_with("@freak_v4_byte_buffer_") { give back "native private runtime symbol conflict: " + symbol }
     -- Bounds-check message globals; LLVM accepts both spellings as one name.
     if symbol.starts_with("@freak.bounds.") or symbol.starts_with("@\"freak.bounds.") { give back "native private runtime symbol conflict: " + symbol }
@@ -13093,6 +13201,17 @@ task v4_codegen_llvm_replace_all(text: word, needle: word, replacement: word) ->
 task v4_codegen_llvm_debug_lines_enable(entry_path: word, input: word) -> void {
     v4_codegen_llvm_debug_lines_disable()
     v4_codegen_llvm_debug_mode = v4_codegen_llvm_debug_mode_lines
+    v4_codegen_llvm_source_lines_set(entry_path, input)
+}
+
+-- Turn panic sites on for the following lowering. Same arguments as the line
+-- tables, and callable before or after them.
+task v4_codegen_llvm_panic_sites_enable(entry_path: word, input: word) -> void {
+    if v4_codegen_llvm_debug_line_starts < 0 { v4_codegen_llvm_source_lines_set(entry_path, input) }
+    v4_codegen_llvm_sites_on = true
+}
+
+task v4_codegen_llvm_source_lines_set(entry_path: word, input: word) -> void {
     v4_codegen_llvm_debug_entry_path = entry_path
     v4_codegen_llvm_debug_input = input
     pilot starts = array_new()
@@ -13112,6 +13231,219 @@ task v4_codegen_llvm_debug_lines_disable() -> void {
     v4_codegen_llvm_debug_entry_path = ""
     v4_codegen_llvm_debug_directory = ""
     v4_codegen_llvm_debug_input = ""
+    v4_codegen_llvm_sites_on = false
+}
+
+-- ===================================================================
+-- Panic sites (freak_v4_panic_runtime.h)
+-- ===================================================================
+task v4_codegen_llvm_sites_begin() -> void {
+    if not v4_codegen_llvm_sites_on { give back }
+    v4_codegen_llvm_site_parts = v4_codegen_llvm_fragment_new()
+    v4_codegen_llvm_site_seen = v4_codegen_llvm_fragment_new()
+    pilot line = 0
+    repeat until line >= array_len(v4_codegen_llvm_debug_line_starts) {
+        v4_codegen_llvm_fragment_push(v4_codegen_llvm_site_seen, "")
+        line += 1
+    }
+    v4_codegen_llvm_sites_live = true
+}
+
+-- The line constants and the runtime declarations of the lowered bodies.
+task v4_codegen_llvm_sites_finish() -> word {
+    if not v4_codegen_llvm_sites_live { give back "" }
+    v4_codegen_llvm_sites_live = false
+    v4_codegen_llvm_site_span = ""
+    v4_codegen_llvm_site_task = ""
+    array_release(v4_codegen_llvm_site_seen)
+    v4_codegen_llvm_site_seen = 0 - 1
+    pilot lines = v4_codegen_llvm_fragment_finish(v4_codegen_llvm_site_parts)
+    v4_codegen_llvm_site_parts = 0 - 1
+    pilot out = "declare void @freak_v4_panic_at(ptr, i64)\ndeclare void @freak_v4_panic_word_at(ptr, i64)\n"
+    out = out + "declare void @freak_v4_panic_ints(i64, i64, i64)\ndeclare void @freak_v4_panic_num(double)\ndeclare void @freak_v4_panic_key_word(i64)\n"
+    out = out + "declare void " + v4_codegen_llvm_site_panic_symbol("index") + "(ptr, i64, i64, i64) noreturn\n"
+    out = out + "declare void " + v4_codegen_llvm_site_panic_symbol("pop") + "(ptr, i64) noreturn\n"
+    give back out + lines
+}
+
+-- An index or pop failure under the module's panic policy.
+task v4_codegen_llvm_site_panic_symbol(which: word) -> word {
+    if v4_codegen_llvm_active_panic_policy == "unwind" { give back "@freak_v4_panic_" + which + "_unwind" }
+    give back "@freak_v4_panic_" + which + "_abort"
+}
+
+-- The next checks belong to this expression, or keep the span before it when
+-- it has none of its own.
+task v4_codegen_llvm_site_at(span: word) -> void {
+    if not v4_codegen_llvm_sites_live { give back }
+    if v4_codegen_llvm_debug_span_offset(span) >= 0 { v4_codegen_llvm_site_span = span }
+}
+
+-- The current site as two call arguments: the line constant and the packed
+-- column and length. A site that cannot be placed is null.
+task v4_codegen_llvm_site_args() -> word {
+    pilot offset = v4_codegen_llvm_debug_span_offset(v4_codegen_llvm_site_span)
+    if offset < 0 { give back "ptr null, i64 0" }
+    pilot line = v4_codegen_llvm_debug_line_index(offset)
+    pilot symbol = "@freak.site.line." + word_from_int(line)
+    pilot start = word_to_int(array_get(v4_codegen_llvm_debug_line_starts, line))
+    pilot seen: word = array_get(v4_codegen_llvm_site_seen, line)
+    if seen == "" {
+        array_set(v4_codegen_llvm_site_seen, line, "1")
+        v4_codegen_llvm_fragment_push(v4_codegen_llvm_site_parts, v4_codegen_llvm_site_line_constant(symbol, line, offset))
+    }
+    pilot stop = v4_span_end(v4_codegen_llvm_site_span)
+    -- An expression span may hold the blanks around the expression.
+    repeat until offset + 1 >= stop or v4_codegen_llvm_debug_input.char_at(offset) != " " { offset += 1 }
+    repeat until stop <= offset + 1 or v4_codegen_llvm_debug_input.char_at(stop - 1) != " " { stop -= 1 }
+    pilot length = stop - offset
+    if length < 0 { length = 0 }
+    if length >= v4_codegen_llvm_site_span_limit { length = v4_codegen_llvm_site_span_limit - 1 }
+    give back "ptr " + symbol + ", i64 " + word_from_int((offset - start + 1) * v4_codegen_llvm_site_span_limit + length)
+}
+
+-- file, line, task and source text, newline-separated.
+task v4_codegen_llvm_site_line_constant(symbol: word, line: int, offset: int) -> word {
+    pilot start = word_to_int(array_get(v4_codegen_llvm_debug_line_starts, line))
+    pilot stop = v4_codegen_llvm_debug_input.length()
+    if line + 1 < array_len(v4_codegen_llvm_debug_line_starts) { stop = word_to_int(array_get(v4_codegen_llvm_debug_line_starts, line + 1)) - 1 }
+    pilot source = v4_slice(v4_codegen_llvm_debug_input, start, stop)
+    if source.ends_with("\r") { source = v4_slice(source, 0, source.length() - 1) }
+    pilot place = v4_codegen_llvm_debug_place(offset)
+    pilot path = v4_codegen_llvm_debug_file_path(word_to_int(v4_codegen_llvm_debug_field(place, 0)))
+    pilot text = path + "\n" + v4_codegen_llvm_debug_field(place, 1) + "\n" + v4_codegen_llvm_site_task + "\n" + source
+    give back symbol + " = private unnamed_addr constant [" + word_from_int(text.byte_length() + 1) + " x i8] c\"" + v4_codegen_llvm_word_literal_escape(text) + "\\00\", align 1\n"
+}
+
+-- Names the site of a panic whose message is already a word: indented lines
+-- for the failure block, "" while sites are off.
+task v4_codegen_llvm_site_lines() -> word {
+    if not v4_codegen_llvm_sites_live { give back "" }
+    give back "  call void @freak_v4_panic_at(" + v4_codegen_llvm_site_args() + ")\n"
+}
+
+-- Word requests check their bounds inside the runtime, so the site goes first.
+-- Bootstrap char_at and substring never fail.
+task v4_codegen_llvm_site_word_prelude(symbol: word) -> word {
+    if not v4_codegen_llvm_sites_live { give back "" }
+    if symbol != "@freak_v4_word_char_at" and symbol != "@freak_v4_word_slice" and symbol != "@freak_v4_word_substring" and symbol != "@freak_v4_word_chr" { give back "" }
+    give back "call void @freak_v4_panic_word_at(" + v4_codegen_llvm_site_args() + ")\n  "
+}
+
+-- The checked numeric helper to call, and its extra arguments. With sites on
+-- it is the `_at` wrapper below.
+task v4_codegen_llvm_site_numeric_symbol(symbol: word) -> word {
+    if not v4_codegen_llvm_sites_live { give back symbol }
+    if symbol.ends_with("_inline") { symbol = v4_slice(symbol, 0, symbol.length() - 7) }
+    give back symbol + "_at"
+}
+
+task v4_codegen_llvm_site_numeric_args() -> word {
+    if not v4_codegen_llvm_sites_live { give back "" }
+    give back ", " + v4_codegen_llvm_site_args()
+}
+
+-- `@freak_v4_int_add_at` and its family: always inlined, so the passing path
+-- costs the operation and its check. On the failure edge the site and the
+-- operands are named, then the runtime helper fails on the same operands and
+-- keeps its message and exit status.
+task v4_codegen_llvm_site_numeric_wrapper(kind: word, suffix: word, source_kind: word, bad: word, answer: word) -> word {
+    pilot open = "{" + "\nentry:\n"
+    pilot ty = v4_codegen_llvm_numeric_helper_type(kind, true)
+    pilot plain = "i64"
+    if kind == "tiny" { plain = "i8" }
+    pilot symbol = "@freak_v4_" + kind + "_" + suffix
+    pilot argument = v4_codegen_llvm_numeric_helper_type(source_kind, false)
+    pilot unary: bool = suffix == "neg" or suffix.starts_with("from_")
+    pilot params = argument + " %lhs"
+    if not unary { params = params + ", " + argument + " %rhs" }
+    pilot out = "define internal " + ty + " " + symbol + "_at(" + params + ", ptr %line, i64 %place) alwaysinline " + open
+    out = out + bad + "  br i1 %bad, label %failure, label %success\nfailure:\n"
+    out = out + "  call void @freak_v4_panic_at(ptr %line, i64 %place)\n"
+    if source_kind == "num" { out = out + "  call void @freak_v4_panic_num(double %lhs)\n" } else {
+        pilot what = v4_codegen_llvm_site_values_convert
+        if suffix == "add" { what = 1 }
+        if suffix == "sub" { what = 2 }
+        if suffix == "mul" { what = 3 }
+        if suffix == "div" { what = 4 }
+        if suffix == "mod" { what = 5 }
+        if suffix == "neg" { what = v4_codegen_llvm_site_values_neg }
+        if source_kind != "int" { what += v4_codegen_llvm_site_values_unsigned }
+        pilot lhs = "%lhs"
+        pilot rhs = "%rhs"
+        if source_kind == "tiny" {
+            out = out + "  %lhs.wide = zext i8 %lhs to i64\n"
+            lhs = "%lhs.wide"
+            if not unary { out = out + "  %rhs.wide = zext i8 %rhs to i64\n" }
+            rhs = "%rhs.wide"
+        }
+        if unary { rhs = "0" }
+        out = out + "  call void @freak_v4_panic_ints(i64 " + word_from_int(what) + ", i64 " + lhs + ", i64 " + rhs + ")\n"
+    }
+    out = out + "  %unused = call " + ty + " " + symbol + "(" + params + ")\n  unreachable\nsuccess:\n"
+    if answer == "" { out = out + "  %result = call " + ty + " " + symbol + "(" + params + ")\n" } else { out = out + answer }
+    give back out + "  ret " + plain + " %result\n" + "}" + "\n"
+}
+
+-- `with.overflow` as %bad, with the operation's value as %result.
+task v4_codegen_llvm_site_overflow_check(intrinsic: word) -> word {
+    pilot pair = "{" + " i64, i1 " + "}"
+    give back "  %checked = call " + pair + " " + intrinsic + "(i64 %lhs, i64 %rhs)\n  %bad = extractvalue " + pair + " %checked, 1\n"
+}
+
+task v4_codegen_llvm_site_overflow_result() -> word {
+    give back "  %result = extractvalue " + "{" + " i64, i1 " + "}" + " %checked, 0\n"
+}
+
+task v4_codegen_llvm_site_numeric_lines() -> word {
+    if not v4_codegen_llvm_sites_on { give back "" }
+    pilot value = v4_codegen_llvm_site_overflow_result()
+    pilot out = v4_codegen_llvm_site_numeric_wrapper("int", "add", "int", v4_codegen_llvm_site_overflow_check("@llvm.sadd.with.overflow.i64"), value)
+    out = out + v4_codegen_llvm_site_numeric_wrapper("int", "sub", "int", v4_codegen_llvm_site_overflow_check("@llvm.ssub.with.overflow.i64"), value)
+    out = out + v4_codegen_llvm_site_numeric_wrapper("int", "mul", "int", v4_codegen_llvm_site_overflow_check("@llvm.smul.with.overflow.i64"), value)
+    -- INT64_MIN by -1 overflows division, and remainder shares its rule.
+    pilot divides = "  %zero = icmp eq i64 %rhs, 0\n  %minus_one = icmp eq i64 %rhs, -1\n  %least = icmp eq i64 %lhs, -9223372036854775808\n"
+    divides = divides + "  %wide = and i1 %minus_one, %least\n  %bad = or i1 %zero, %wide\n"
+    out = out + v4_codegen_llvm_site_numeric_wrapper("int", "div", "int", divides, "  %result = sdiv i64 %lhs, %rhs\n")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("int", "mod", "int", divides, "  %result = srem i64 %lhs, %rhs\n")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("int", "neg", "int", "  %bad = icmp eq i64 %lhs, -9223372036854775808\n", "  %result = sub i64 0, %lhs\n")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "add", "uint", "  %sum = add i64 %lhs, %rhs\n  %bad = icmp ult i64 %sum, %lhs\n", "  %result = add i64 %lhs, %rhs\n")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "sub", "uint", "  %bad = icmp ult i64 %lhs, %rhs\n", "  %result = sub i64 %lhs, %rhs\n")
+    -- The list runtime declares the unsigned intrinsic itself, and a module
+    -- may declare a symbol once.
+    if not v4_codegen_llvm_list_used { out = out + "declare " + "{" + " i64, i1 " + "}" + " @llvm.umul.with.overflow.i64(i64, i64)\n" }
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "mul", "uint", v4_codegen_llvm_site_overflow_check("@llvm.umul.with.overflow.i64"), value)
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "div", "uint", "  %bad = icmp eq i64 %rhs, 0\n", "  %result = udiv i64 %lhs, %rhs\n")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "mod", "uint", "  %bad = icmp eq i64 %rhs, 0\n", "  %result = urem i64 %lhs, %rhs\n")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "neg", "uint", "  %bad = icmp ne i64 %lhs, 0\n", "")
+    -- tiny works one size up, where its operations cannot overflow.
+    pilot widen = "  %l = zext i8 %lhs to i64\n  %r = zext i8 %rhs to i64\n"
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "add", "tiny", widen + "  %sum = add i64 %l, %r\n  %bad = icmp ugt i64 %sum, 255\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "sub", "tiny", "  %bad = icmp ult i8 %lhs, %rhs\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "mul", "tiny", widen + "  %product = mul i64 %l, %r\n  %bad = icmp ugt i64 %product, 255\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "div", "tiny", "  %bad = icmp eq i8 %rhs, 0\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "mod", "tiny", "  %bad = icmp eq i8 %rhs, 0\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "neg", "tiny", "  %bad = icmp ne i8 %lhs, 0\n", "")
+    give back out + v4_codegen_llvm_site_conversion_lines()
+}
+
+-- Conversions that can fail. The num bounds are the runtime's own, as exact
+-- doubles: -2^63, 2^63, 2^64, -1 and 256. An unordered compare is true for a
+-- value that is not a number.
+task v4_codegen_llvm_site_conversion_lines() -> word {
+    pilot out = v4_codegen_llvm_site_numeric_wrapper("int", "from_uint", "uint", "  %bad = icmp slt i64 %lhs, 0\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "from_int", "int", "  %bad = icmp slt i64 %lhs, 0\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "from_int", "int", "  %bad = icmp ugt i64 %lhs, 255\n", "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("tiny", "from_uint", "uint", "  %bad = icmp ugt i64 %lhs, 255\n", "")
+    pilot join = "  %bad = or i1 %low, %high\n"
+    out = out + v4_codegen_llvm_site_numeric_wrapper("int", "from_num", "num", "  %low = fcmp ult double %lhs, 0xC3E0000000000000\n  %high = fcmp uge double %lhs, 0x43E0000000000000\n" + join, "")
+    out = out + v4_codegen_llvm_site_numeric_wrapper("uint", "from_num", "num", "  %low = fcmp ule double %lhs, 0xBFF0000000000000\n  %high = fcmp uge double %lhs, 0x43F0000000000000\n" + join, "")
+    give back out + v4_codegen_llvm_site_numeric_wrapper("tiny", "from_num", "num", "  %low = fcmp ule double %lhs, 0xBFF0000000000000\n  %high = fcmp uge double %lhs, 0x4070000000000000\n" + join, "")
+}
+
+-- A conversion helper that can fail and so has a wrapper.
+task v4_codegen_llvm_site_conversion_checked(target_kind: word, source_kind: word) -> bool {
+    give back target_kind != "num" and source_kind != "tiny"
 }
 
 -- The directory relative source paths of this build start from (call after
@@ -13545,7 +13877,9 @@ task v4_codegen_llvm_panic_symbol() -> word {
 
 task v4_codegen_llvm_panic_instruction(mir: int, body: int, value: int) -> word {
     pilot message = v4_mir_rvalue_call_arg(mir, body, value, 0)
-    give back "call void " + v4_codegen_llvm_panic_symbol() + "(i64 " + v4_codegen_llvm_rvalue_value(mir, body, message) + ") noreturn"
+    pilot site = ""
+    if v4_codegen_llvm_sites_live { site = "call void @freak_v4_panic_at(" + v4_codegen_llvm_site_args() + ")\n  " }
+    give back site + "call void " + v4_codegen_llvm_panic_symbol() + "(i64 " + v4_codegen_llvm_rvalue_value(mir, body, message) + ") noreturn"
 }
 
 -- ===================================================================

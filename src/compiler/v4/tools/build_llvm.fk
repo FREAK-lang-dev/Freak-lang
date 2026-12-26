@@ -366,13 +366,15 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         v4_build_llvm_abort(1, "entry")
         give back
     }
+    -- Spans are offsets into the joined input of a module build.
+    pilot debug_input = entry
+    if v4_module_build_active() { debug_input = v4_module_graph_input }
     if v4_build_llvm_debug_mode() != "" {
-        -- Spans are offsets into the joined input of a module build.
-        pilot debug_input = entry
-        if v4_module_build_active() { debug_input = v4_module_graph_input }
         v4_codegen_llvm_debug_lines_enable(path, debug_input)
         v4_codegen_llvm_debug_directory_set(v4_build_llvm_debug_directory())
     }
+    -- A failed check names its file, line, source and values.
+    v4_codegen_llvm_panic_sites_enable(path, debug_input)
     pilot codegen = v4_codegen_llvm_lower_owned_mir_with_borrow(0, mir, v4_build_llvm_panic_policy(), borrowck)
     errors += v4_codegen_llvm_diag_count(codegen)
     say "v4-build-stage=codegen diagnostics=" + word_from_int(v4_codegen_llvm_diag_count(codegen))
@@ -384,11 +386,14 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
     pilot target_spec = v4_target_spec_new(process::arg(2))
     pilot native_error = v4_codegen_llvm_native_target_error(codegen, target_spec)
     if native_error != "" {
+        -- The same refusal as a placed record, for tools that show source.
+        pilot refused_at = v4_codegen_llvm_native_error_place()
+        if refused_at != "" and refused_at != V4_NO_SPAN { say "v4-native-contract-record=" + v4_diag_new(v4_diag_error, refused_at, native_error, "") }
         say "v4-native-contract-error=" + native_error
         errors += 1
     }
     if native_error == "" and v4_codegen_llvm_find_mir_body(mir, "main") < 0 and v4_mir_module_init_body(mir) < 0 {
-        say "v4-native-contract-error=native build requires task main"
+        say "v4-native-contract-error=native build requires task main; add task main() with the code to run"
         errors += 1
     }
     if v4_build_llvm_abort(errors, "codegen") { give back }

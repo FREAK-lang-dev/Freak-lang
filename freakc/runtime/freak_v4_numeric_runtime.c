@@ -13,10 +13,13 @@ _Static_assert(sizeof(double) == 8 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024,
 #define FREAK_V4_NUMERIC_NORETURN _Noreturn
 #endif
 
+void (*freak_v4_numeric_fail_details)(void) = NULL;
+
 static FREAK_V4_NUMERIC_NORETURN void freak_v4_numeric_fail(const char *message) {
     fputs("FREAK V4: ", stderr);
     fputs(message, stderr);
     fputc('\n', stderr);
+    if (freak_v4_numeric_fail_details) freak_v4_numeric_fail_details();
     exit(1);
 }
 

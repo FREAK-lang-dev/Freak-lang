@@ -87,6 +87,12 @@ pilot v4_mir_temporary_row_count: int = 0
 pilot v4_mir_index_flow_seen: bool = false
 
 -- Set while lowering a module that mentions dyn (v4_mir_build_seal_dyn_facts).
+-- The first error whose cause is an unknown type (v4_mir_build_note_cascade).
+pilot v4_mir_build_cascade_span = ""
+pilot v4_mir_build_cascade_message = ""
+pilot v4_mir_build_cascade_help = ""
+-- Unread expressions named per build; the rest follow after a fix.
+pilot v4_mir_build_unread_limit = 20
 pilot v4_mir_build_saw_dyn: bool = false
 -- Types v4_mir_type_has_no_clone_walk already expanded ("\n"-framed), so a
 -- type that holds lists of itself is walked once.
@@ -4082,6 +4088,8 @@ task v4_mir_try_lower_instance_method_call(mir_id: int, body_id: int, stream_id:
             any_ref = v4_mir_find_any_method_ref(mir_id, receiver_ty, method_name)
             if any_ref != "" {
                 v4_mir_add_type_error(mir_id, expr_span, "method wants associated syntax", receiver_ty + "::" + method_name + " is static; call it with :: instead of a receiver")
+            } else if receiver_ty == v4_ty_unknown {
+                v4_mir_build_note_cascade(expr_span, "receiver has no matching method", receiver_ty + " offers no method " + method_name)
             } else {
                 v4_mir_add_type_error(mir_id, expr_span, "receiver has no matching method", receiver_ty + " offers no method " + method_name)
             }
@@ -12708,10 +12716,98 @@ task v4_mir_build_reused_body(mir_id: int, body_id: int, item_span: word) -> voi
     v4_mir_finalize_block_stmt_index(mir_id, body_id)
 }
 
+-- An error about a value whose own type is unknown says nothing: the source
+-- of the value is the mistake. The first one is kept for the case where
+-- nothing else explains it.
+task v4_mir_build_note_cascade(span: word, message: word, help: word) -> void {
+    if v4_mir_build_cascade_span != "" { give back }
+    v4_mir_build_cascade_span = span
+    v4_mir_build_cascade_message = message
+    v4_mir_build_cascade_help = help
+}
+
+-- The path in unread source that is one path or a call of one: `fs::read`
+-- of `fs :: read ( "x" )`, whose tokens are joined by blanks. Else "".
+task v4_mir_build_unread_path(text: word) -> word {
+    pilot length = text.length()
+    pilot path = ""
+    pilot at = 0
+    pilot blank: bool = false
+    repeat until at >= length {
+        pilot ch = text.char_at(at)
+        if ch == " " {
+            blank = true
+        } else if v4_ty_text_is_ident_char(ch) or ch == ":" {
+            -- Two names side by side are no path.
+            if blank and path != "" and ch != ":" and path.char_at(path.length() - 1) != ":" { give back "" }
+            path = path + ch
+            blank = false
+        } else {
+            if ch != "(" { give back "" }
+            at = length
+        }
+        at += 1
+    }
+    if v4_index_of_from(path, ":", 1) < 0 { give back "" }
+    give back path
+}
+
+-- Source no lowering rule could read is an Unknown row. With no error yet
+-- it would reach codegen, which cannot place it, so each is named here.
+-- A pilot without a value has an Unknown row with no text: definite
+-- initialization owns that case.
+task v4_mir_build_report_unread_source(mir_id: int) -> void {
+    if v4_mir_has_error(mir_id) { give back }
+    pilot reported = 0
+    pilot covered = 0 - 1
+    pilot body = 0
+    repeat until body >= v4_mir_body_count(mir_id) or reported >= v4_mir_build_unread_limit {
+        if not v4_mir_body_is_generic_template(mir_id, body) {
+            pilot value = 0
+            repeat until value >= v4_mir_body_rvalue_count(mir_id, body) or reported >= v4_mir_build_unread_limit {
+                if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_unknown and v4_mir_rvalue_text(mir_id, body, value) != "" {
+                    pilot span = v4_mir_rvalue_span(mir_id, body, value)
+                    -- An expression around an unread one is unread too.
+                    if v4_span_start(span) >= covered {
+                        pilot path = v4_mir_build_unread_path(v4_mir_rvalue_text(mir_id, body, value))
+                        if path != "" {
+                            v4_mir_add_type_error(mir_id, span, "unknown name: " + path, "nothing by that name is in scope; check the spelling, the use lines, and that no local hides the module")
+                        } else {
+                            v4_mir_add_type_error(mir_id, span, "V4 cannot read this expression", "check for a missing operator, comma or bracket")
+                        }
+                        covered = v4_span_end(span)
+                        reported += 1
+                    }
+                }
+                value += 1
+            }
+            pilot place = 0
+            repeat until place >= v4_mir_body_place_count(mir_id, body) or reported >= v4_mir_build_unread_limit {
+                if v4_mir_place_kind(mir_id, body, place) == v4_mir_place_unknown and v4_mir_place_text(mir_id, body, place) != "" {
+                    pilot place_span = v4_mir_place_span(mir_id, body, place)
+                    pilot name = v4_mir_place_text(mir_id, body, place)
+                    if v4_index_of_from(name, " ", 0) < 0 {
+                        v4_mir_add_type_error(mir_id, place_span, "unknown name: " + name, "declare it first: pilot " + name + " = ...")
+                        reported += 1
+                    } else if v4_span_start(place_span) >= covered {
+                        v4_mir_add_type_error(mir_id, place_span, "V4 cannot read this expression", "check for a missing operator, comma or bracket")
+                        reported += 1
+                    }
+                }
+                place += 1
+            }
+            covered = 0 - 1
+        }
+        body += 1
+    }
+    if reported == 0 and v4_mir_build_cascade_span != "" { v4_mir_add_type_error(mir_id, v4_mir_build_cascade_span, v4_mir_build_cascade_message, v4_mir_build_cascade_help) }
+}
+
 task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     v4_mir_init()
     v4_mir_build_init()
     v4_mir_build_saw_dyn = false
+    v4_mir_build_cascade_span = ""
     v4_mir_temporary_row_count = 0
     v4_mir_index_flow_seen = false
     pilot mir_id = v4_mir_file_new(file_id, ty_id)
@@ -12770,6 +12866,7 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
 
     -- Root initializers may request instances too, so drain after them.
     v4_mir_build_lower_generic_instances(mir_id, stream_id)
+    v4_mir_build_report_unread_source(mir_id)
     v4_mir_finalize_lookup_indexes(mir_id)
     v4_mir_build_seal_dyn_facts(mir_id)
     v4_mir_build_saw_dyn = false
@@ -13555,6 +13652,10 @@ task v4_mir_try_lower_word_property(mir_id: int, body_id: int, stream_id: int, f
 
 task v4_mir_lower_say_value_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, stmt_start: int, stmt_end: int) -> int {
     pilot span = v4_hir_form_span(stream_id, stmt_start, stmt_end)
+    if v4_hir_form_next(stream_id, stmt_start + 1) >= stmt_end {
+        v4_mir_add_type_error(mir_id, span, "say needs a value", "write what to print on the same line, after say")
+        give back block_id
+    }
     pilot value = v4_mir_lower_expr(mir_id, body_id, stream_id, stmt_start + 1, stmt_end)
     block_id = v4_mir_wire_try_propagation(mir_id, body_id, block_id, span, value)
     if v4_mir_control_block_is_terminal(mir_id, body_id, block_id) { give back block_id }
@@ -13566,6 +13667,11 @@ task v4_mir_lower_say_value_stmt(mir_id: int, body_id: int, block_id: int, strea
     if conversion != "" {
         value = v4_mir_add_word_intrinsic(mir_id, body_id, conversion, v4_mir_call_args_payload_append("", value), "say display", span)
         value_ty = v4_ty_word
+    }
+    if value_ty == v4_ty_unknown {
+        v4_mir_build_note_cascade(span, "say value has no supported display contract", "say currently displays word, int, num, or bool; got " + value_ty)
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, block_id, v4_mir_stmt_expr, "", "say", span, 0 - 1, value)
+        give back block_id
     }
     if value_ty != v4_ty_word {
         v4_mir_add_type_error(mir_id, span, "say value has no supported display contract", "say currently displays word, int, num, or bool; got " + value_ty)

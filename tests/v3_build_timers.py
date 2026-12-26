@@ -29,6 +29,10 @@ CURSOR_MOVE = re.compile(rb"\x1b\[\d*[AJK]|\x1b\[\?\d+[hl]")
 STYLE = re.compile(rb"\x1b\[[0-9;]*m")
 HALF_BLOCK = "\u2580".encode()  # only scenes draw these
 BLINK = b"\x1b[5m"
+# Live frames (CLI_FX_BEGIN to CLI_FX_END) that get wiped off the screen again. A
+# machine that needs longer than VIEW_QUIET_MS (150 ms) before the first report shows some.
+WIPED_FRAMES = re.compile(
+    rb"(?:\x1b\[\?2026h(?:(?!\x1b\[\?2026l).)*\x1b\[\?2026l)+\x1b\[\d+A\r\x1b\[J", re.S)
 
 
 def run(freak, repo, *args, env=None, timeout=600):
@@ -199,7 +203,8 @@ def main() -> int:
         report_end = skull.index(b"code generation skipped")
         # 13 is CLI_SKULL_ROWS: it may only go back over the rows it drew.
         assert set(re.findall(rb"\x1b\[(\d+)A", skull[report_end:])) == {b"13"}, skull
-        assert HALF_BLOCK not in skull[:report_end] and HALF_BLOCK in skull[report_end:], skull
+        assert HALF_BLOCK not in WIPED_FRAMES.sub(b"", skull[:report_end]), skull
+        assert HALF_BLOCK in skull[report_end:], skull
         assert HALF_BLOCK not in live_failure("--reduced-motion")
         assert not CURSOR_MOVE.search(live_failure("--no-animation"))
         with_captain = STYLE.sub(b"", live_failure("--waifu"))
