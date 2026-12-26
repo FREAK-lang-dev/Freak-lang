@@ -716,8 +716,8 @@ int64_t freak_json_document_object_insert_bytes(int64_t doc, int64_t object, int
 /* Serializer uses bounded storage and emits escapes; it never asks callers to
    prepare quoted/escaped text. Numeric lexemes are emitted without conversion. */
 typedef struct { unsigned char *data; size_t length, capacity; freak_json_document *doc; } freak_json_output;
-static bool freak_json_emit(freak_json_output *out, const unsigned char *data, size_t length) {
-    if (length > FREAK_JSON_OUTPUT_LIMIT - out->length) { freak_json_error(out->doc, 0, "serialized output limit exceeded"); return false; }
+static unsigned char *freak_json_output_reserve(freak_json_output *out, size_t length) {
+    if (length > FREAK_JSON_OUTPUT_LIMIT - out->length) { freak_json_error(out->doc, 0, "serialized output limit exceeded"); return NULL; }
     size_t wanted = out->length + length;
     if (wanted > out->capacity) {
         size_t cap = out->capacity ? out->capacity : 128;
@@ -725,16 +725,51 @@ static bool freak_json_emit(freak_json_output *out, const unsigned char *data, s
         unsigned char *grown = realloc(out->data, cap);
         if (!grown) freak_json_fail("out of memory serializing JSON"); out->data = grown; out->capacity = cap;
     }
-    if (length) memcpy(out->data + out->length, data, length); out->length = wanted; return true;
+    return out->data + out->length;
 }
-static bool freak_json_emit_char(freak_json_output *out, unsigned char ch) { return freak_json_emit(out, &ch, 1); }
+static bool freak_json_emit(freak_json_output *out, const unsigned char *data, size_t length) {
+    if (!length) return true;
+    unsigned char *dest = freak_json_output_reserve(out, length);
+    if (!dest) return false;
+    memcpy(dest, data, length); out->length += length; return true;
+}
+static bool freak_json_emit_char(freak_json_output *out, unsigned char ch) {
+    unsigned char *dest = freak_json_output_reserve(out, 1);
+    if (!dest) return false;
+    *dest = ch; out->length++; return true;
+}
+/* Serialized text may be constructed, not a padded input slice. Only load
+   complete 16-byte windows, then scan the exact tail. UTF-8 bytes >= 0x80
+   do not require escaping here; admission already validated them. */
+static inline size_t freak_json_quote_escape_at(const unsigned char *text, size_t length, size_t i) {
+#ifdef FREAK_JSON_SSE2
+    const __m128i quote = _mm_set1_epi8('"'), slash = _mm_set1_epi8('\\'), control = _mm_set1_epi8(0x1f);
+    while (length - i >= 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(text+i));
+        __m128i stop = _mm_or_si128(_mm_or_si128(_mm_cmpeq_epi8(v, quote), _mm_cmpeq_epi8(v, slash)),
+                                  _mm_cmpeq_epi8(_mm_min_epu8(v, control), v));
+        unsigned mask = (unsigned)_mm_movemask_epi8(stop);
+        if (mask) return i + (unsigned)__builtin_ctz(mask);
+        i += 16;
+    }
+#endif
+    while (i < length && text[i] >= 0x20 && text[i] != '"' && text[i] != '\\') i++;
+    return i;
+}
 static bool freak_json_quote(freak_json_output *out, const unsigned char *text, size_t length) {
     static const unsigned char hex[] = "0123456789abcdef";
+    size_t i = freak_json_quote_escape_at(text, length, 0);
+    if (i == length) {
+        /* Common unescaped token: one bound/reserve, not three. */
+        unsigned char *dest = freak_json_output_reserve(out, length + 2);
+        if (!dest) return false;
+        dest[0] = '"'; if (length) memcpy(dest + 1, text, length); dest[length + 1] = '"';
+        out->length += length + 2; return true;
+    }
     if (!freak_json_emit_char(out, '"')) return false;
     size_t start = 0;
-    for (size_t i = 0; i < length; i++) {
+    while (i < length) {
         unsigned char ch = text[i];
-        if (ch >= 0x20 && ch != '"' && ch != '\\') continue;
         if (!freak_json_emit(out, text + start, i - start)) return false;
         if (ch == '"' || ch == '\\') {
             unsigned char escaped[2] = {'\\', ch}; if (!freak_json_emit(out, escaped, 2)) return false;
@@ -742,7 +777,7 @@ static bool freak_json_quote(freak_json_output *out, const unsigned char *text, 
             unsigned char escaped[6] = {'\\', 'u', '0', '0', hex[ch >> 4], hex[ch & 15]};
             if (!freak_json_emit(out, escaped, 6)) return false;
         }
-        start = i + 1;
+        start = i + 1; i = freak_json_quote_escape_at(text, length, start);
     }
     return freak_json_emit(out, text + start, length - start) && freak_json_emit_char(out, '"');
 }
