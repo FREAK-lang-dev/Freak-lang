@@ -31,7 +31,7 @@ The sources, in link order:
 | `freak_v4_compiler_array_runtime.c` | compiler-private arrays of owned words (tickets) |
 | `freak_v4_numeric_runtime.c` | checked `int` / `uint` arithmetic and conversions |
 | `freak_v4_unicode_runtime.c` | Unicode 17 full lowercase for `word.to_lower()` |
-| `freak_v4_system_runtime.c` | process arguments and commands, environment, files and directories, time, TCP, word builders, byte buffers, math |
+| `freak_v4_system_runtime.c` | process arguments and commands, environment, files and directories, time, TCP, oni green tasks, word builders, byte buffers, math |
 | `freak_v4_panic_runtime.c` | the two panic entries (below) |
 | `freak_runtime.c` | the V3 runtime monolith: string methods, V3 arrays and the std bindings (`.inc` files for process, fs, JSON, HTTP and the oni hook) that bootstrap-mode code still calls |
 

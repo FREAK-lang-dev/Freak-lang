@@ -295,12 +295,12 @@ language server say so too.
 - **Leaks.** Memory safety does not promise freedom from leaks. V3.5's default
   is leak-everything; V4 frees owned words and checks zero live owners in its
   gates, but general arena reclamation is V4 work (bible §0.2 §4).
-- **Data races.** V4 has no threads. V3.5's `oni` runs green tasks on one OS
-  thread. `Send` / `Sync` are V4 work. A "no data races" claim has nothing to
+- **Data races.** V4 has no threads. `oni` green tasks, native on V4 since this
+  review, all run on one OS thread and pass each other only ints. `Send` / `Sync` are V4 work. A "no data races" claim has nothing to
   rest on yet.
 - **Stack overflow** from deep recursion: no V4 gate or safety case tests it,
-  and this review did not check it. V3.5 `oni` stacks name their overflows
-  (#398).
+  and this review did not check it. `oni` stacks have a guard page and name their
+  overflows on Linux and macOS (#398; `tests/v4_oni.py`).
 
 ### 3.6 Coverage gaps in the gates
 

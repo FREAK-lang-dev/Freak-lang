@@ -197,6 +197,9 @@ jobs:
       - name: Migration guide snippets through V4
         run: python -u tests/v4_migration_guide.py --json "${{ runner.temp }}/v4-migration-guide.json"
 
+      - name: V3.5's oni programs through V4
+        run: python -u tests/v4_oni.py
+
   # Web lane (wasm32-unknown-wasip1): every runnable V4 example is built as a
   # native program and as a wasm module, and both must exit, print and fail
   # the same way (Node's WASI runs the module). Linux only: the platform

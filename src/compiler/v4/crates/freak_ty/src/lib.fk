@@ -14318,8 +14318,8 @@ task v4_ty_ui_signature(kind: word) -> word {
 -- source; MIR Build turns the name into a task value, so the entry crosses as
 -- a task pointer. The two summon kinds differ in what the task gives back;
 -- both are spelled oni::summon. Rows as above.
-fixed pilot v4_ty_oni_entry: word = "task(int)->void"
-fixed pilot v4_ty_oni_int_entry: word = "task(int)->int"
+pilot v4_ty_oni_entry: word = "task(int)->void"
+pilot v4_ty_oni_int_entry: word = "task(int)->int"
 
 task v4_ty_oni_signature(kind: word) -> word {
     if not kind.starts_with("oni_") { give back "" }

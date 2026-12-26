@@ -860,9 +860,9 @@ Native today, with V3.5's exact output (`check_v4_native_std`):
 strict, in `check_v4_native_std_time`) and V3.5's system
 builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
 `examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`,
-`examples/std_tcp_native.fk`).
+`examples/std_tcp_native.fk`) and `oni::` (`examples/oni_native.fk`).
 They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
-293, 301 to 371, and 420 to 449 for `ui::`):
+293, 301 to 371, 420 to 449 for `ui::`, and 470 to 489 for `oni::`):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -1029,13 +1029,26 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   0xff), but a V4 word holds UTF-8 only, so each byte that does not start
   a whole UTF-8 scalar reads as U+FFFD, as for the legacy TCP receives;
   `request_header_value_bytes` and `request_body` keep the raw bytes.
-  V3.5's `oni` green tasks are not native in V4, so `next_request` always
-  blocks the process, as it does outside an oni in V3.5.
+  `next_request` parks inside an oni and blocks the process outside one.
   Both modules are native targets only (`std_json_document_native` and
   `std_http_server_native` are pinned in `tests/v4_wasm_parity.py`); a
   member V4 has no row for is refused in MIR as `V3.5 system builtin is
   not native in V4 yet`, and the bridges' `@freak_v4_json_document_` /
   `@freak_v4_http_server_` symbols are private.
+- V3.5's `oni` green tasks (MIR 470 to 489; `examples/oni_native.fk`,
+  `tests/v4_oni.py`; bible 3.0 and [docs/oni.md](../../../../docs/oni.md)):
+  all 19 `oni::` builtins (`v4_ty_oni_signature`) over V3.5's scheduler in
+  `freak_v35_oni.inc`, so `time::sleep`, `tcp::socket_*` and
+  `http_server::next_request` park inside an oni with no V4 code of their
+  own. `oni::summon("task", arg)` names its task in a literal: MIR Build
+  lexes the name where it stands and binds it through the module scope, as
+  it does an interpolation body, and lowers it to a `UseSymbol` task value.
+  A `(int) -> void` task becomes `oni_summon` and a `(int) -> int` task
+  `oni_summon_int`; no source spelling reaches the second kind. The entry is
+  the only pointer in the table's declarations. An oni takes and gives back
+  ints, so no loan or owner crosses between two oni; what an oni owns lives
+  on its own stack and drops there. An oni that never finishes never drops
+  it. Native targets only, and `@freak_v4_oni_` symbols are private.
 - V3.5's shell-free command tickets (MIR 196 to 220;
   `examples/std_command_native.fk`, which runs itself as the child):
   `process::command_new(executable)`, `command_arg(c, w)`,

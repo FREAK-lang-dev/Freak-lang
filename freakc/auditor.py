@@ -7478,7 +7478,8 @@ def audit_conformance(paths: List[Path]) -> int:
     add("V3 typed arrays", not array_missing, "checked storage + native ownership/parity/performance gates wired" if not array_missing else f"{len(array_missing)} gap(s)")
     if array_missing:
         failures.append("V3 typed array contract regressed: " + "; ".join(array_missing))
-    # Static wiring guard for the V3.5 oni hook (bible §3.0); tests/v3_oni.py runs it.
+    # Static wiring guard for the oni hook (bible §3.0); tests/v3_oni.py and
+    # tests/v4_oni.py run it.
     oni_missing: List[str] = []
     oni_sources = {
         "src/compiler/v3/checker.fk": ("tc_validate_oni_summon", "oni::summon", "oni::resume"),
@@ -7490,14 +7491,19 @@ def audit_conformance(paths: List[Path]) -> int:
         "packaging/distribution-files.manifest": ("freakc/runtime/freak_v35_oni.inc",),
         "freak-full-bible.md": ("### 3.0 V3.5 floor: the `oni` hook",),
         ".github/workflows/ci.yml": ("tests/v3_oni.py",),
+        # Maverick runs the same hook (tests/v4_oni.py).
+        "src/compiler/v4/crates/freak_ty/src/lib.fk": ("v4_ty_oni_signature",),
+        "src/compiler/v4/crates/freak_mir_build/src/lib.fk": ("v4_mir_lower_oni_summon",),
+        "freakc/runtime/freak_v4_system_runtime.c": ("freak_v4_oni_summon", "freak_v4_oni_poll"),
+        ".github/workflows/v4-ci.yml": ("tests/v4_oni.py",),
     }
     for relative, needles in oni_sources.items():
         source = repo / relative
         source_text = source.read_text(encoding="utf-8") if source.exists() else ""
         oni_missing.extend(f"{relative}: {needle}" for needle in needles if needle not in source_text)
-    add("V3.5 oni hook", not oni_missing, "summon builtin + parking sockets/sleep + CI wired" if not oni_missing else f"{len(oni_missing)} gap(s)")
+    add("oni hook", not oni_missing, "summon builtin + parking sockets/sleep on V3.5 and V4 + CI wired" if not oni_missing else f"{len(oni_missing)} gap(s)")
     if oni_missing:
-        failures.append("V3.5 oni hook regressed: " + "; ".join(oni_missing))
+        failures.append("oni hook regressed: " + "; ".join(oni_missing))
 
     # ── Print summary ────────────────────────────────────────
     print()
