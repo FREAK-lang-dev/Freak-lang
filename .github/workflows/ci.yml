@@ -268,6 +268,7 @@ jobs:
           [run-tool-identity] python -B -u tests/v3_run_tool_identity.py --freak ./build/freak$EXT --json run-tool-identity.json
           [run-graph-freshness] python -B -u tests/v3_v35_run_freshness.py ./build/freak$EXT --clang "$CLANG_PATH" --backend both --evidence "$RUNNER_TEMP/v35-run-graph-freshness.json"
           [run-tool-facts] python -u tests/v3_run_tool_facts.py ./build/freak$EXT
+          [package-lock-wait] python -u tests/v3_package_lock_wait.py ./build/freak$EXT
           [build-profiles] python -u tests/v3_build_profiles.py ./build/freak$EXT
           [oni-green-tasks] python -u tests/v3_oni.py ./build/freak$EXT
           [v35-language] python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
@@ -922,6 +923,7 @@ jobs:
           [run-tool-identity] python -B -u tests/v3_run_tool_identity.py --freak ./build/freak$EXT --json run-tool-identity.json
           [run-graph-freshness] python -B -u tests/v3_v35_run_freshness.py ./build/freak$EXT --clang "$CLANG_PATH" --backend both --evidence "$RUNNER_TEMP/v35-run-graph-freshness.json"
           [run-tool-facts] python -u tests/v3_run_tool_facts.py ./build/freak$EXT
+          [package-lock-wait] python -u tests/v3_package_lock_wait.py ./build/freak$EXT
           [build-profiles] python -u tests/v3_build_profiles.py ./build/freak$EXT
           [oni-green-tasks] python -u tests/v3_oni.py ./build/freak$EXT
           [v35-language] python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
