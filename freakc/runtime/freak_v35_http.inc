@@ -386,11 +386,14 @@ static void freak_http_queue_append(unsigned char **queue,size_t *length,size_t 
 /* Released request records are kept for the next keep-alive turn (capped), and
    given back when the last server closes. new_request re-zeroes the prefix, so
    a reused record starts exactly like a fresh one. */
-#define FREAK_HTTP_REQUEST_CACHE 256
+/* Keep one spare per process: the synchronous hot path reuses its previous
+   released record, while bursts cannot leave a larger high-water allocation
+   behind at zero live connections. Physical retention remains counted. */
+#define FREAK_HTTP_REQUEST_CACHE 1
 static freak_http_request *freak_http_request_cache;
 static size_t freak_http_request_cached;
 static void freak_http_request_cache_drain(void) {
-    while(freak_http_request_cache) { freak_http_request *r=freak_http_request_cache; freak_http_request_cache=r->ready_next; freak_http_owned_bytes+=sizeof(*r); freak_http_free(r); }
+    while(freak_http_request_cache) { freak_http_request *r=freak_http_request_cache; freak_http_request_cache=r->ready_next; freak_http_free(r); }
     freak_http_request_cached=0;
 }
 static void freak_http_free_request(freak_http_request *request) {
@@ -402,10 +405,16 @@ static void freak_http_free_request(freak_http_request *request) {
         freak_http_ticket *entry=&freak_http_requests[request->slot-1]; entry->request=NULL; freak_http_request_live--;
         if(request->slot-1<freak_http_request_free_hint) freak_http_request_free_hint=request->slot-1;
     }
+#ifndef FREAK_SLAB_ASAN_ACTIVE
+    /* Cached records still consume memory. Keep them in retained-byte totals.
+       ASan builds free released records so a stale native access is detected
+       rather than masked by an unpoisoned freelist. */
     if(freak_http_server_live && freak_http_request_cached<FREAK_HTTP_REQUEST_CACHE) {
         request->ready_next=freak_http_request_cache; freak_http_request_cache=request; freak_http_request_cached++;
-        freak_http_owned_bytes-=sizeof(*request); /* cached, not retained by any request */
-    } else freak_http_free(request);
+        return;
+    }
+#endif
+    freak_http_free(request);
 }
 static int freak_http_on_method(llhttp_t *,const char *,size_t); static int freak_http_on_target(llhttp_t *,const char *,size_t);
 static int freak_http_on_field(llhttp_t *,const char *,size_t); static int freak_http_on_value(llhttp_t *,const char *,size_t);
@@ -425,7 +434,7 @@ static void freak_http_init_settings(void) {
 static freak_http_request *freak_http_new_request(freak_http_server *server,freak_http_conn *conn) {
     /* The inline header and arena space is written before it is read. */
     freak_http_request *request=freak_http_request_cache;
-    if(request) { freak_http_request_cache=request->ready_next; freak_http_request_cached--; freak_http_owned_bytes+=sizeof(*request); }
+    if(request) { freak_http_request_cache=request->ready_next; freak_http_request_cached--; }
     else request=freak_http_allocate_prefix(sizeof(freak_http_request),0);
     /* The slow parser is initialized by llhttp_init before any of its state
        other than the data sentinel is read. Error/peer strings are owned C
