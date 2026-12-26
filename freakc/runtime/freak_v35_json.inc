@@ -30,13 +30,23 @@ typedef struct {
     uint32_t *key_table;
     size_t key_capacity;
 } freak_json_node;
+/* String and number text lives in per-document chunks, freed with the document. */
+typedef struct freak_json_chunk { struct freak_json_chunk *next; size_t used, capacity; } freak_json_chunk;
 typedef struct {
     uint32_t generation, root;
     bool in_use;
     freak_json_node *nodes;
     size_t count, capacity, text_bytes, error_position;
     char error[160];
+    freak_json_chunk *chunks;
 } freak_json_document;
+/* One node table and one chunk are kept from the last released document, so a
+   server parsing request after request does not go back to the allocator. */
+#define FREAK_JSON_SPARE_NODES 8192
+#define FREAK_JSON_CHUNK_MAX ((size_t)65536)
+static freak_json_node *freak_json_spare_nodes;
+static size_t freak_json_spare_capacity;
+static freak_json_chunk *freak_json_spare_chunk;
 static freak_json_document *freak_json_documents;
 static size_t freak_json_document_slot_count, freak_json_document_capacity;
 static uint32_t freak_json_generation;
@@ -89,11 +99,18 @@ static freak_json_node *freak_json_typed(freak_json_document *d, int64_t view, i
 static void freak_json_dispose(freak_json_document *d) {
     for (size_t i = 0; i < d->count; i++) {
         freak_json_node *n = &d->nodes[i];
-        free(n->text);
-        for (size_t j = 0; j < n->count; j++) free(n->edges[j].key);
         free(n->edges); free(n->key_table);
     }
-    free(d->nodes);
+    if (d->capacity <= FREAK_JSON_SPARE_NODES && d->capacity > freak_json_spare_capacity) {
+        free(freak_json_spare_nodes); freak_json_spare_nodes = d->nodes; freak_json_spare_capacity = d->capacity;
+    } else free(d->nodes);
+    for (freak_json_chunk *c = d->chunks, *next; c; c = next) {
+        next = c->next;
+        if (c->capacity <= FREAK_JSON_CHUNK_MAX &&
+                (!freak_json_spare_chunk || c->capacity > freak_json_spare_chunk->capacity)) {
+            free(freak_json_spare_chunk); freak_json_spare_chunk = c;
+        } else free(c);
+    }
     freak_json_live_nodes -= d->count;
     freak_json_live_documents--;
     uint32_t generation = d->generation;
@@ -110,6 +127,8 @@ static void freak_json_cleanup(void) {
     for (size_t i = 0; i < freak_json_document_slot_count; i++)
         if (freak_json_documents[i].in_use) freak_json_dispose(&freak_json_documents[i]);
     free(freak_json_documents);
+    free(freak_json_spare_nodes); free(freak_json_spare_chunk);
+    freak_json_spare_nodes = NULL; freak_json_spare_chunk = NULL; freak_json_spare_capacity = 0;
 }
 int64_t freak_json_document_new(void) {
     if (freak_json_generation == FREAK_JSON_GENERATION_MAX) freak_json_fail("document generations exhausted");
@@ -147,6 +166,10 @@ int64_t freak_json_document_root(int64_t doc) {
 static uint32_t freak_json_add_node(freak_json_document *d, int kind, size_t pos) {
     if (d->error[0]) return 0;
     if (d->count == FREAK_JSON_NODE_LIMIT) { freak_json_error(d, pos, "node limit exceeded"); return 0; }
+    if (!d->capacity && freak_json_spare_nodes) {
+        d->nodes = freak_json_spare_nodes; d->capacity = freak_json_spare_capacity;
+        freak_json_spare_nodes = NULL; freak_json_spare_capacity = 0;
+    }
     if (d->count == d->capacity) {
         /* Start small: built documents are often a handful of nodes, and a
            first table over the allocator's small-chunk cache sends every
@@ -154,10 +177,10 @@ static uint32_t freak_json_add_node(freak_json_document *d, int kind, size_t pos
         size_t cap = d->capacity ? d->capacity * 2 : 4;
         freak_json_node *grown = realloc(d->nodes, cap * sizeof(*grown));
         if (!grown) freak_json_fail("out of memory growing nodes");
-        memset(grown + d->capacity, 0, (cap - d->capacity) * sizeof(*grown));
         d->nodes = grown; d->capacity = cap;
     }
     uint32_t index = (uint32_t)++d->count;
+    memset(&d->nodes[index - 1], 0, sizeof(d->nodes[0]));
     d->nodes[index - 1].kind = kind; freak_json_live_nodes++; return index;
 }
 static bool freak_json_text_budget(freak_json_document *d, size_t length, size_t limit, size_t pos) {
@@ -166,6 +189,27 @@ static bool freak_json_text_budget(freak_json_document *d, size_t length, size_t
         freak_json_error(d, pos, "document text budget exceeded"); return false;
     }
     d->text_bytes += length; return true;
+}
+static unsigned char *freak_json_reserve(freak_json_document *d, size_t size) {
+    freak_json_chunk *c = d->chunks;
+    if (!c || c->capacity - c->used < size) {
+        freak_json_chunk *spare = freak_json_spare_chunk;
+        if (spare && spare->capacity >= size) { c = spare; freak_json_spare_chunk = NULL; }
+        else {
+            size_t cap = c ? c->capacity * 2 : 256;
+            if (cap > FREAK_JSON_CHUNK_MAX) cap = FREAK_JSON_CHUNK_MAX;
+            if (cap < size) cap = size;
+            c = malloc(sizeof(*c) + cap);
+            if (!c) freak_json_fail("out of memory");
+            c->capacity = cap;
+        }
+        c->used = 0; c->next = d->chunks; d->chunks = c;
+    }
+    return (unsigned char *)(c + 1) + c->used;
+}
+static unsigned char *freak_json_keep(freak_json_document *d, const unsigned char *data, size_t length) {
+    unsigned char *copy = freak_json_reserve(d, length + 1);
+    if (length) memcpy(copy, data, length); copy[length] = 0; d->chunks->used += length + 1; return copy;
 }
 static unsigned char *freak_json_copy(const unsigned char *data, size_t length) {
     unsigned char *copy = freak_json_allocate(length + 1, 1);
@@ -177,7 +221,13 @@ static uint64_t freak_json_hash(const unsigned char *data, size_t length) {
     return h;
 }
 static size_t freak_json_key_find(freak_json_node *n, const unsigned char *key, size_t length, uint64_t hash) {
-    if (!n->key_capacity) return SIZE_MAX;
+    if (!n->key_capacity) {
+        for (size_t i = 0; i < n->count; i++) {
+            freak_json_edge *e = &n->edges[i];
+            if (e->hash == hash && e->key_length == length && (!length || !memcmp(e->key, key, length))) return i;
+        }
+        return SIZE_MAX;
+    }
     size_t slot = (size_t)hash & (n->key_capacity - 1);
     while (n->key_table[slot]) {
         size_t index = n->key_table[slot] - 1;
@@ -188,7 +238,7 @@ static size_t freak_json_key_find(freak_json_node *n, const unsigned char *key, 
     return SIZE_MAX;
 }
 static void freak_json_key_grow(freak_json_node *n) {
-    size_t cap = n->key_capacity ? n->key_capacity * 2 : 16;
+    size_t cap = n->key_capacity ? n->key_capacity * 2 : 32;
     uint32_t *table = freak_json_allocate(cap, sizeof(*table));
     for (size_t i = 0; i < n->count; i++) {
         size_t slot = (size_t)n->edges[i].hash & (cap - 1);
@@ -202,18 +252,18 @@ static bool freak_json_attach(freak_json_document *d, uint32_t parent, uint32_t 
     freak_json_node *n = &d->nodes[parent - 1];
     uint64_t hash = freak_json_hash(key, length);
     if (n->kind == 6 && freak_json_key_find(n, key, length, hash) != SIZE_MAX) {
-        free(key); freak_json_error(d, pos, "duplicate object key"); return false;
+        freak_json_error(d, pos, "duplicate object key"); return false;
     }
     if (n->count == n->capacity) {
-        size_t cap = n->capacity ? n->capacity * 2 : 8;
+        size_t cap = n->capacity ? n->capacity * 2 : 4;
         freak_json_edge *grown = realloc(n->edges, cap * sizeof(*grown));
         if (!grown) freak_json_fail("out of memory growing child list");
         n->edges = grown; n->capacity = cap;
     }
-    if (n->kind == 6 && (!n->key_capacity || (n->count + 1) * 2 >= n->key_capacity)) freak_json_key_grow(n);
+    if (n->kind == 6 && n->count >= 8 && (n->count + 1) * 2 >= n->key_capacity) freak_json_key_grow(n);
     size_t index = n->count++;
     n->edges[index] = (freak_json_edge){child, key, length, hash};
-    if (n->kind == 6) {
+    if (n->kind == 6 && n->key_capacity) {
         size_t slot = (size_t)hash & (n->key_capacity - 1);
         while (n->key_table[slot]) slot = (slot + 1) & (n->key_capacity - 1);
         n->key_table[slot] = (uint32_t)index + 1;
@@ -250,7 +300,7 @@ static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *leng
     while (end < p->length && p->data[end] != '"') end += p->data[end] == '\\' ? 2 : 1;
     size_t cap = (end < p->length ? end : p->length) - p->pos;
     if (cap > FREAK_JSON_STRING_LIMIT) cap = FREAK_JSON_STRING_LIMIT;
-    unsigned char *text = freak_json_allocate(cap + 1, 1);
+    unsigned char *text = freak_json_reserve(p->doc, cap + 1);
     size_t used = 0;
     while (p->pos < p->length) {
         size_t char_pos = p->pos;
@@ -260,6 +310,7 @@ static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *leng
                 freak_json_error(p->doc, start, "string is not valid UTF-8"); break;
             }
             if (!freak_json_text_budget(p->doc, used, FREAK_JSON_STRING_LIMIT, start)) break;
+            text[used] = 0; p->doc->chunks->used += used + 1;
             *length = used; return text;
         }
         if (ch < 0x20) { freak_json_error(p->doc, char_pos, "unescaped control byte in string"); break; }
@@ -304,7 +355,7 @@ static unsigned char *freak_json_parse_string(freak_json_parser *p, size_t *leng
     }
     if (!p->doc->error[0]) freak_json_error(p->doc, p->pos, "unterminated string");
 failed:
-    free(text); return NULL;
+    return NULL;
 }
 static bool freak_json_digit(unsigned char ch) { return ch >= '0' && ch <= '9'; }
 static size_t freak_json_number_end(const unsigned char *data, size_t length, size_t start) {
@@ -335,7 +386,7 @@ static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
         size_t length; unsigned char *text = freak_json_parse_string(p, &length);
         if (!text) return 0;
         uint32_t index = freak_json_add_node(p->doc, 4, start);
-        if (!index) { free(text); return 0; }
+        if (!index) return 0;
         p->doc->nodes[index - 1].text = text; p->doc->nodes[index - 1].text_length = length; return index;
     }
     if (ch == '[' || ch == '{') {
@@ -352,12 +403,12 @@ static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
                 key = freak_json_parse_string(p, &key_length); if (!key) return 0;
                 freak_json_space(p);
                 if (p->pos == p->length || p->data[p->pos] != ':') {
-                    free(key); freak_json_error(p->doc, p->pos, "expected colon after object key"); return 0;
+                    freak_json_error(p->doc, p->pos, "expected colon after object key"); return 0;
                 }
                 p->pos++;
             }
             uint32_t child = freak_json_parse_value(p, depth + 1);
-            if (!child) { free(key); return 0; }
+            if (!child) return 0;
             if (!freak_json_attach(p->doc, index, child, key, key_length, key_pos)) return 0;
             freak_json_space(p);
             if (p->pos == p->length) { freak_json_error(p->doc, p->pos, "unterminated container"); return 0; }
@@ -380,7 +431,7 @@ static uint32_t freak_json_parse_value(freak_json_parser *p, unsigned depth) {
         if (end == start) { freak_json_error(p->doc, start, "invalid JSON number grammar"); return 0; }
         if (!freak_json_text_budget(p->doc, end - start, FREAK_JSON_NUMBER_LIMIT, start)) return 0;
         uint32_t index = freak_json_add_node(p->doc, 3, start); if (!index) return 0;
-        p->doc->nodes[index - 1].text = freak_json_copy(p->data + start, end - start);
+        p->doc->nodes[index - 1].text = freak_json_keep(p->doc, p->data + start, end - start);
         p->doc->nodes[index - 1].text_length = end - start; p->pos = end; return index;
     }
     freak_json_error(p->doc, start, "expected JSON value"); return 0;
@@ -457,7 +508,7 @@ static int64_t freak_json_make_text(int64_t doc, const unsigned char *data, size
     }
     if (!freak_json_text_budget(d, length, kind == 3 ? FREAK_JSON_NUMBER_LIMIT : FREAK_JSON_STRING_LIMIT, 0)) return 0;
     uint32_t index = freak_json_add_node(d, kind, 0); if (!index) return 0;
-    d->nodes[index - 1].text = freak_json_copy(data, length); d->nodes[index - 1].text_length = length; return freak_json_view(d, index);
+    d->nodes[index - 1].text = freak_json_keep(d, data, length); d->nodes[index - 1].text_length = length; return freak_json_view(d, index);
 }
 int64_t freak_json_document_make_number(int64_t doc, freak_word text) { return freak_json_make_text(doc, (const unsigned char *)text.data, text.length, 3); }
 int64_t freak_json_document_make_string(int64_t doc, freak_word text) { return freak_json_make_text(doc, (const unsigned char *)text.data, text.length, 4); }
@@ -504,7 +555,7 @@ static int64_t freak_json_insert(int64_t doc, int64_t object, const unsigned cha
     if (!freak_json_attachable(d, parent, index)) return 0;
     if (!freak_system_utf8_valid((const char *)key, length)) { freak_json_error(d, 0, "object key is not valid UTF-8"); return 0; }
     if (!freak_json_text_budget(d, length, FREAK_JSON_STRING_LIMIT, 0)) return 0;
-    return freak_json_attach(d, parent, index, freak_json_copy(key, length), length, 0);
+    return freak_json_attach(d, parent, index, freak_json_keep(d, key, length), length, 0);
 }
 int64_t freak_json_document_object_insert(int64_t doc, int64_t object, freak_word key, int64_t child) { return freak_json_insert(doc, object, (const unsigned char *)key.data, key.length, child); }
 int64_t freak_json_document_object_insert_bytes(int64_t doc, int64_t object, int64_t key, int64_t child) {
