@@ -1,0 +1,149 @@
+task case_cpu_integer_10m() {
+    pilot mut iterations: int = 10000000
+    if process::args_count() > 1 {
+        iterations = word_to_int(process::arg(1))
+    }
+    if iterations <= 0 or iterations > 10000000 { process::exit(2) }
+
+    pilot mut checksum: int = 0
+    pilot mut index: int = 0
+    repeat iterations times {
+        checksum = (checksum + index) % 1000000007
+        index += 1
+    }
+    say checksum
+}
+
+task case_bytes_endian_roundtrip() {
+    pilot mut records: int = 1000000
+    if process::args_count() > 1 { records = word_to_int(process::arg(1)) }
+    if records <= 0 or records > 1000000 { process::exit(2) }
+    pilot buffer = ByteBuffer::with_capacity(records * 16)
+    pilot mut index = 0
+    repeat until index >= records {
+        buffer.write_int(0 - index)
+        buffer.write_int_be(index + 1)
+        index += 1
+    }
+    say buffer.length()
+    buffer.seek(0)
+    pilot mut checksum = 0
+    index = 0
+    repeat until index >= records {
+        pilot little = buffer.read_int()
+        pilot big = buffer.read_int_be()
+        if little != 0 - index or big != index + 1 { process::exit(3) }
+        checksum += big - little
+        index += 1
+    }
+    say checksum
+    say buffer.position()
+    say buffer.status()
+    buffer.release()
+}
+
+task case_list_int_fill_sum_1m() {
+    pilot mut iterations: int = 1000000
+    if process::args_count() > 1 {
+        iterations = word_to_int(process::arg(1))
+    }
+    if iterations <= 0 or iterations > 1000000 { process::exit(2) }
+
+    pilot mut xs: List<int> = List::with_capacity(iterations)
+    pilot mut i: int = 0
+    repeat iterations times {
+        xs.push(i)
+        i += 1
+    }
+    pilot mut indexed: int = 0
+    pilot mut j: int = 0
+    repeat iterations times {
+        indexed = (indexed + xs[j]) % 1000000007
+        j += 1
+    }
+    pilot mut iterated: int = 0
+    for each x in xs {
+        iterated = (iterated + x) % 1000000007
+    }
+    say xs.length()
+    say indexed
+    say iterated
+}
+
+task case_list_num_dot_1m() {
+    pilot mut iterations: int = 1000000
+    if process::args_count() > 1 {
+        iterations = word_to_int(process::arg(1))
+    }
+    if iterations <= 0 or iterations > 1000000 { process::exit(2) }
+
+    pilot a = List::filled(2.0, iterations)
+    pilot b = List::filled(4.0, iterations)
+    pilot mut total: num = 0.0
+    pilot mut i: int = 0
+    repeat iterations times {
+        total = total + a[i] * b[i]
+        i += 1
+    }
+    say total.to_word()
+}
+
+task case_list_bool_mask_1m() {
+    pilot mut iterations: int = 1000000
+    if process::args_count() > 1 {
+        iterations = word_to_int(process::arg(1))
+    }
+    if iterations <= 0 or iterations > 1000000 { process::exit(2) }
+
+    pilot mut flags: List<bool> = List::with_capacity(iterations)
+    pilot mut i: int = 0
+    repeat iterations times {
+        if i % 2 == 0 {
+            flags.push(true)
+        } else {
+            flags.push(false)
+        }
+        i += 1
+    }
+    pilot mut hits: int = 0
+    for each f in flags {
+        if f {
+            hits += 1
+        }
+    }
+    say flags.length()
+    say hits
+}
+
+task case_list_word_churn_1m() {
+    pilot mut iterations: int = 1000000
+    if process::args_count() > 1 {
+        iterations = word_to_int(process::arg(1))
+    }
+    if iterations <= 0 or iterations > 1000000 { process::exit(2) }
+
+    pilot mut words: List<word> = List::with_capacity(iterations)
+    pilot mut i: int = 0
+    repeat iterations times {
+        words.push(i.to_word())
+        i += 1
+    }
+    pilot mut taken: int = 0
+    repeat iterations times {
+        pilot w = words.pop()
+        taken = taken + w.length()
+    }
+    say words.length()
+    say taken
+}
+
+task main() {
+    pilot which = process::env("CPU_CASE")
+    if which == "cpu_integer_10m" { case_cpu_integer_10m() }
+    else if which == "bytes_endian_roundtrip" { case_bytes_endian_roundtrip() }
+    else if which == "list_int_fill_sum_1m" { case_list_int_fill_sum_1m() }
+    else if which == "list_num_dot_1m" { case_list_num_dot_1m() }
+    else if which == "list_bool_mask_1m" { case_list_bool_mask_1m() }
+    else if which == "list_word_churn_1m" { case_list_word_churn_1m() }
+    else { process::exit(2) }
+}
