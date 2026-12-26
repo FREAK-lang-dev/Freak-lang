@@ -382,6 +382,16 @@ static void freak_http_queue_append(unsigned char **queue,size_t *length,size_t 
     if(!count) return;
     memcpy(freak_http_queue_reserve(queue,length,offset,count),bytes,count); *length+=count;
 }
+/* Released request records are kept for the next keep-alive turn (capped), and
+   given back when the last server closes. new_request re-zeroes the prefix, so
+   a reused record starts exactly like a fresh one. */
+#define FREAK_HTTP_REQUEST_CACHE 256
+static freak_http_request *freak_http_request_cache;
+static size_t freak_http_request_cached;
+static void freak_http_request_cache_drain(void) {
+    while(freak_http_request_cache) { freak_http_request *r=freak_http_request_cache; freak_http_request_cache=r->ready_next; freak_http_owned_bytes+=sizeof(*r); freak_http_free(r); }
+    freak_http_request_cached=0;
+}
 static void freak_http_free_request(freak_http_request *request) {
     if(request->arena!=request->arena_inline) freak_http_free(request->arena);
     if(request->headers!=request->header_inline) freak_http_free(request->headers);
@@ -391,7 +401,10 @@ static void freak_http_free_request(freak_http_request *request) {
         freak_http_ticket *entry=&freak_http_requests[request->slot-1]; entry->request=NULL; freak_http_request_live--;
         if(request->slot-1<freak_http_request_free_hint) freak_http_request_free_hint=request->slot-1;
     }
-    freak_http_free(request);
+    if(freak_http_server_live && freak_http_request_cached<FREAK_HTTP_REQUEST_CACHE) {
+        request->ready_next=freak_http_request_cache; freak_http_request_cache=request; freak_http_request_cached++;
+        freak_http_owned_bytes-=sizeof(*request); /* cached, not retained by any request */
+    } else freak_http_free(request);
 }
 static int freak_http_on_method(llhttp_t *,const char *,size_t); static int freak_http_on_target(llhttp_t *,const char *,size_t);
 static int freak_http_on_field(llhttp_t *,const char *,size_t); static int freak_http_on_value(llhttp_t *,const char *,size_t);
@@ -410,7 +423,9 @@ static void freak_http_init_settings(void) {
 }
 static freak_http_request *freak_http_new_request(freak_http_server *server,freak_http_conn *conn) {
     /* The inline header and arena space is written before it is read. */
-    freak_http_request *request=freak_http_allocate_prefix(sizeof(freak_http_request),offsetof(freak_http_request,header_inline));
+    freak_http_request *request=freak_http_request_cache;
+    if(request) { freak_http_request_cache=request->ready_next; freak_http_request_cached--; freak_http_owned_bytes+=sizeof(*request); memset(request,0,offsetof(freak_http_request,header_inline)); }
+    else request=freak_http_allocate_prefix(sizeof(freak_http_request),offsetof(freak_http_request,header_inline));
     request->socket=FREAK_INVALID_NATIVE_SOCKET; request->server=server->ticket; request->limits=server->limits;
     request->current_header=-1; request->response_status=200; request->conn=conn;
     if(conn) { memcpy(request->peer_ip,conn->peer_ip,sizeof(request->peer_ip)); request->peer_port=conn->peer_port; }
@@ -586,7 +601,7 @@ static void freak_http_cleanup(void) {
         freak_http_free(server);
     }
     for(size_t i=0;i<freak_http_request_slots;i++) if(freak_http_requests[i].request) { freak_http_request *request=freak_http_requests[i].request; request->conn=NULL; freak_http_free_request(request); }
-    freak_http_free(freak_http_requests); freak_http_free(freak_http_servers); freak_http_free(freak_http_shared_out); freak_http_shared_out=NULL;
+    freak_http_request_cache_drain(); freak_http_free(freak_http_requests); freak_http_free(freak_http_servers); freak_http_free(freak_http_shared_out); freak_http_shared_out=NULL;
 }
 static void freak_http_register(void) {
     if(!freak_http_cleanup_registered) { if(atexit(freak_http_cleanup)) freak_http_fail("cannot register cleanup"); freak_http_cleanup_registered=true; }
@@ -927,6 +942,7 @@ void freak_http_server_close(int64_t ticket) {
     server->in_use=false; freak_http_server_live--;
     /* With no server left nothing can borrow the shared output buffer, so
        give it back: a closed server keeps no 64 KiB buffer alive. */
+    if(!freak_http_server_live) freak_http_request_cache_drain();
     if(!freak_http_server_live && freak_http_shared_out) { freak_http_free(freak_http_shared_out); freak_http_shared_out=NULL; }
 }
 
