@@ -238,8 +238,11 @@ static unsigned char *freak_json_keep(freak_json_document *d, const unsigned cha
     if (length) memcpy(copy, data, length); copy[length] = 0; d->chunks->used += length + 1; return copy;
 }
 static unsigned char *freak_json_copy(const unsigned char *data, size_t length) {
-    unsigned char *copy = freak_json_allocate(length + 1, 1);
-    if (length) memcpy(copy, data, length); return copy;
+    /* Every payload byte is overwritten by the copy. Only its terminator
+       needs initialization; preserve the independent owned buffer. */
+    unsigned char *copy = malloc(length + 1);
+    if (!copy) freak_json_fail("out of memory");
+    if (length) memcpy(copy, data, length); copy[length] = 0; return copy;
 }
 static uint64_t freak_json_hash(const unsigned char *data, size_t length) {
     uint64_t h = UINT64_C(14695981039346656037);
@@ -247,7 +250,7 @@ static uint64_t freak_json_hash(const unsigned char *data, size_t length) {
     return h;
 }
 static size_t freak_json_key_find(const freak_json_edge *edges, size_t count, const uint32_t *table,
-        size_t table_capacity, const unsigned char *key, size_t length) {
+        size_t table_capacity, const unsigned char *key, size_t length, uint64_t hash) {
     if (!table_capacity) {
         for (size_t i = 0; i < count; i++) {
             const freak_json_edge *e = &edges[i];
@@ -255,7 +258,7 @@ static size_t freak_json_key_find(const freak_json_edge *edges, size_t count, co
         }
         return SIZE_MAX;
     }
-    size_t slot = (size_t)freak_json_hash(key, length) & (table_capacity - 1);
+    size_t slot = (size_t)hash & (table_capacity - 1);
     while (table[slot]) {
         size_t index = table[slot] - 1;
         const freak_json_edge *e = &edges[index];
@@ -264,8 +267,8 @@ static size_t freak_json_key_find(const freak_json_edge *edges, size_t count, co
     }
     return SIZE_MAX;
 }
-static void freak_json_key_put(freak_json_node *n, const freak_json_edge *e, size_t index) {
-    size_t slot = (size_t)freak_json_hash(e->key, e->key_length) & (n->key_capacity - 1);
+static void freak_json_key_put(freak_json_node *n, uint64_t hash, size_t index) {
+    size_t slot = (size_t)hash & (n->key_capacity - 1);
     while (n->key_table[slot]) slot = (slot + 1) & (n->key_capacity - 1);
     n->key_table[slot] = (uint32_t)index + 1;
 }
@@ -273,12 +276,16 @@ static void freak_json_key_grow(freak_json_node *n, const freak_json_edge *edges
     size_t cap = n->key_capacity ? n->key_capacity * 2 : 32;
     free(n->key_table);
     n->key_table = freak_json_allocate(cap, sizeof(*n->key_table)); n->key_capacity = cap;
-    for (size_t i = 0; i < count; i++) freak_json_key_put(n, &edges[i], i);
+    for (size_t i = 0; i < count; i++) freak_json_key_put(n, freak_json_hash(edges[i].key, edges[i].key_length), i);
 }
 static bool freak_json_attach(freak_json_document *d, uint32_t parent, uint32_t child,
         unsigned char *key, size_t length, size_t pos) {
     freak_json_node *n = &d->nodes[parent - 1];
-    if (n->kind == 6 && freak_json_key_find(n->edges, n->count, n->key_table, n->key_capacity, key, length) != SIZE_MAX) {
+    /* One computed hash serves duplicate detection and insertion, even if
+       the table resizes between them. Small objects still never hash. */
+    bool hashed = n->kind == 6 && n->key_capacity;
+    uint64_t hash = hashed ? freak_json_hash(key, length) : 0;
+    if (n->kind == 6 && freak_json_key_find(n->edges, n->count, n->key_table, n->key_capacity, key, length, hash) != SIZE_MAX) {
         freak_json_error(d, pos, "duplicate object key"); return false;
     }
     if (n->count >= n->capacity) {
@@ -298,7 +305,7 @@ static bool freak_json_attach(freak_json_document *d, uint32_t parent, uint32_t 
     if (n->kind == 6 && n->count >= 8 && (n->count + 1) * 2 >= n->key_capacity) { freak_json_key_grow(n, n->edges, n->count); d->node_heap = true; }
     size_t index = n->count++;
     n->edges[index] = (freak_json_edge){child, (uint32_t)length, key};
-    if (n->kind == 6 && n->key_capacity) freak_json_key_put(n, &n->edges[index], index);
+    if (n->kind == 6 && n->key_capacity) freak_json_key_put(n, hashed ? hash : freak_json_hash(key, length), index);
     d->nodes[child - 1].parent = parent; return true;
 }
 /* Children of the containers still being parsed, innermost last. Kept between
@@ -313,13 +320,15 @@ static bool freak_json_push(freak_json_document *d, uint32_t parent, size_t base
         if (!grown) freak_json_fail("out of memory growing child list");
         freak_json_stack = grown; freak_json_stack_capacity = cap;
     }
-    if (n->kind == 6 && freak_json_key_find(freak_json_stack + base, count, n->key_table, n->key_capacity, key, length) != SIZE_MAX) {
+    bool hashed = n->kind == 6 && n->key_capacity;
+    uint64_t hash = hashed ? freak_json_hash(key, length) : 0;
+    if (n->kind == 6 && freak_json_key_find(freak_json_stack + base, count, n->key_table, n->key_capacity, key, length, hash) != SIZE_MAX) {
         freak_json_error(d, pos, "duplicate object key"); return false;
     }
     if (n->kind == 6 && count >= 8 && (count + 1) * 2 >= n->key_capacity) { freak_json_key_grow(n, freak_json_stack + base, count); d->node_heap = true; }
     freak_json_edge *e = &freak_json_stack[freak_json_stack_used++];
     *e = (freak_json_edge){child, (uint32_t)length, key};
-    if (n->kind == 6 && n->key_capacity) freak_json_key_put(n, e, count);
+    if (n->kind == 6 && n->key_capacity) freak_json_key_put(n, hashed ? hash : freak_json_hash(key, length), count);
     d->nodes[child - 1].parent = parent; return true;
 }
 static void freak_json_close(freak_json_document *d, uint32_t index, size_t base) {
@@ -619,7 +628,8 @@ int64_t freak_json_document_array_get(int64_t doc, int64_t node, int64_t index) 
 }
 int64_t freak_json_document_object_get(int64_t doc, int64_t node, freak_word key) {
     freak_json_document *d = freak_json_require(doc); freak_json_node *n = freak_json_typed(d, node, 6);
-    size_t i = freak_json_key_find(n->edges, n->count, n->key_table, n->key_capacity, (const unsigned char *)key.data, key.length);
+    uint64_t hash = n->key_capacity ? freak_json_hash((const unsigned char *)key.data, key.length) : 0;
+    size_t i = freak_json_key_find(n->edges, n->count, n->key_table, n->key_capacity, (const unsigned char *)key.data, key.length, hash);
     return i == SIZE_MAX ? 0 : freak_json_view(d, n->edges[i].child);
 }
 int64_t freak_json_document_object_get_bytes(int64_t doc, int64_t node, int64_t key) {
