@@ -3016,6 +3016,60 @@ task v4_ty_type_may_store_lend(ty_id: int, type_text: word) -> bool {
     give back v4_ty_type_lend_storage_class(ty_id, type_text) != v4_ty_lend_storage_none
 }
 
+-- The first heap container inside a type whose elements hold loans, such as
+-- the `List<(lend Ship,int)>` field of a shape, or "". A loan's own target is
+-- searched too, since it may be such a container.
+task v4_ty_loan_container_in(ty_id: int, type_text: word) -> word {
+    give back v4_ty_loan_container_seen(ty_id, type_text, "", 0)
+}
+
+task v4_ty_loan_container_seen(ty_id: int, type_text: word, seen_types: word, depth: int) -> word {
+    if type_text == "" or type_text == v4_ty_unknown or depth > v4_ty_lend_storage_depth_limit { give back "" }
+    if v4_ty_is_lend_type(type_text) { give back v4_ty_loan_container_seen(ty_id, v4_ty_lend_target_type(type_text), seen_types, depth + 1) }
+    pilot id = 0
+    if v4_ty_is_tuple_type(type_text) {
+        repeat until id >= v4_ty_tuple_slot_count(type_text) {
+            pilot slot = v4_ty_loan_container_seen(ty_id, v4_ty_tuple_slot_type(type_text, id), seen_types, depth + 1)
+            if slot != "" { give back slot }
+            id += 1
+        }
+        give back ""
+    }
+    if v4_ty_is_fixed_array_type(type_text) { give back v4_ty_loan_container_seen(ty_id, v4_ty_fixed_array_element_type(type_text), seen_types, depth + 1) }
+    pilot shape_sig = v4_ty_shape_signature_id_for_name(ty_id, type_text)
+    if shape_sig >= 0 {
+        pilot shape_key = "loan-container:" + type_text
+        if v4_ty_alias_cycle_seen_contains(seen_types, shape_key) { give back "" }
+        pilot shape_seen = v4_ty_alias_cycle_seen_append(seen_types, shape_key)
+        repeat until id >= v4_ty_shape_field_count(ty_id, shape_sig) {
+            pilot field_type = v4_ty_apply_signature_generics(ty_id, shape_sig, type_text, v4_ty_shape_field_surface_type(ty_id, shape_sig, id))
+            pilot field = v4_ty_loan_container_seen(ty_id, field_type, shape_seen, depth + 1)
+            if field != "" { give back field }
+            id += 1
+        }
+        give back ""
+    }
+    if not v4_ty_is_generic_instance_type(type_text) { give back "" }
+    if v4_ty_loan_container_word(type_text) != "" and v4_ty_type_may_store_lend(ty_id, type_text) { give back type_text }
+    repeat until id >= v4_ty_generic_arg_count(type_text) {
+        pilot arg = v4_ty_loan_container_seen(ty_id, v4_ty_generic_arg(type_text, id), seen_types, depth + 1)
+        if arg != "" { give back arg }
+        id += 1
+    }
+    give back ""
+}
+
+-- How a diagnostic names a heap container type, or "" for any other type.
+task v4_ty_loan_container_word(type_text: word) -> word {
+    pilot base = v4_ty_generic_base_name(type_text)
+    if base == "List" { give back "a list" }
+    if base == "Map" { give back "a map" }
+    if base == "Set" { give back "a set" }
+    if base == "Lineup" { give back "a lineup" }
+    if base == "Shared" or base == "SharedMut" or base == "Weak" { give back "a " + base + " box" }
+    give back ""
+}
+
 task v4_ty_type_stores_mut_lend(ty_id: int, type_text: word) -> bool {
     give back v4_ty_lend_storage_class_confirms_lend(v4_ty_lend_storage_class_seen(ty_id, type_text, "", 0, false, true))
 }

@@ -1,0 +1,11 @@
+-- expect: reject borrowck
+-- error: cannot store a lend inside a map yet
+
+shape Ship { hp: int }
+
+task main() -> int {
+    pilot a = Ship { hp: 3 }
+    pilot ships: Map<word, lend Ship> = {}
+    ships["a"] = lend a
+    give back 0
+}
