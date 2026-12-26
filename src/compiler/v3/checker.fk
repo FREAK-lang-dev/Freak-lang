@@ -2113,7 +2113,14 @@ task tc_push_is_plain(receiver: word, value: word) -> bool {
     if r < 0 { give back false }
     if array_get(ast_expr_kinds, r) != EXPR_IDENT { give back false }
     if not tc_is_list(tc_expr_type(r)) { give back false }
-    give back tc_expr_is_plain_scalar(value)
+    if tc_expr_is_plain_scalar(value) or ast_expr_is_inert(value) { give back true }
+    pilot v = word_to_int(value)
+    if v < 0 or array_get(ast_expr_kinds, v) != EXPR_METHOD { give back false }
+    if array_get(ast_expr_vals, v) != "to_word" { give back false }
+    pilot operand: word = array_get(ast_expr_lefts, v)
+    pilot source = tc_expr_type(word_to_int(operand))
+    -- Built-in scalar formatting cannot call user code or replace a list.
+    give back (source == "int" or source == "bool") and tc_arg_count(array_get(ast_expr_rights, v)) == 0 and tc_expr_is_plain_scalar(operand)
 }
 
 -- `receiver[index]` where the receiver is a list binding and the index is

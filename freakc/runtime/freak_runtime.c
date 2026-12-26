@@ -7262,6 +7262,16 @@ int64_t freak_v3_array_get(int64_t h, int64_t i) {
     freak_v3_container *p = freak_v3_object(h, false); freak_v3_array_index(p, i, NULL);
     return p->data[i];
 }
+/* Private compiler/runtime iterator bridge: the output is a current
+   compiler-owned scalar slot. The retained handle is qualified on every
+   iteration, including after a body that might mutate the list. */
+int64_t freak_v3_array_scalar_next(int64_t h, int64_t i, int64_t out_slot) {
+    freak_v3_container *p = freak_v3_object(h, false);
+    if (p->kind > FREAK_V3_NUM || !out_slot) freak_v3_fail("invalid scalar list iterator");
+    if (i < 0 || i >= p->length) return 0;
+    *(int64_t*)(intptr_t)out_slot = p->data[i];
+    return 1;
+}
 int64_t freak_v3_array_get_at(int64_t h, int64_t i, int64_t site) {
     freak_v3_container *p = freak_v3_object(h, false);
     freak_v3_array_index(p, i, (const char *)(intptr_t)site);
