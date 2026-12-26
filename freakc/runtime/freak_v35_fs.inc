@@ -988,10 +988,14 @@ static freak_fs_anchor freak_fs_anchor_root(const char *path) {
         cursor=slash+1;
     }
 #ifndef _WIN32
-    /* Only the directory asked for has to be readable. */
+    /* A directory that may be entered but not listed (0711, or a parent in
+       Homebrew's Linux test sandbox) still answers whether a name exists in it,
+       so it keeps its search-only descriptor. Listing it fails later. */
     if (current != FREAK_FS_INVALID_ANCHOR) {
         freak_fs_anchor opened=openat(current,".",O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        freak_fs_anchor_close(current); current=opened;
+        if (opened != FREAK_FS_INVALID_ANCHOR || errno != EACCES) {
+            freak_fs_anchor_close(current); current=opened;
+        }
     }
 #endif
     free(tail); return current;
