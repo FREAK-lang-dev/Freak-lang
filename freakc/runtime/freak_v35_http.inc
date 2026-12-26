@@ -106,6 +106,7 @@ typedef struct freak_http_server {
     freak_http_conn *graveyard,*hot;
     /* Connections holding back the output of pipelined responses. */
     freak_http_conn *held;
+    uint64_t held_since_ms; /* coarse time the held list last became non-empty */
     freak_http_request *ready_head,*ready_tail;
     /* Worker supervision. */
 #ifdef _WIN32
@@ -1521,8 +1522,14 @@ static void freak_http_poll_hook(void) {
 static bool freak_http_poll_once(freak_http_server *server,bool nowait) {
     /* Blocking (or polling only because the dispatch credit ran out): send
        what is held first. An oni server leaves that to the poll hook. */
-    if(server->held && (!nowait || server->ready_head)) freak_http_release_held(server);
     uint64_t now=freak_http_now_ms();
+    /* A poll that only refreshes readiness while requests are still queued
+       keeps the hold until the coarse clock has moved: each connection queues
+       one request at a time, so releasing here would undo pipelined
+       coalescing whenever more connections are busy than the dispatch credit.
+       The next request of every held connection is already queued, and a
+       handler that takes a tick or longer still gets its output out. */
+    if(server->held && (!nowait || server->ready_head) && (!server->ready_head || now!=server->held_since_ms)) freak_http_release_held(server);
     int timeout=server->conn_count?FREAK_HTTP_SWEEP_MS:50;
     if(server->ready_head || server->hot || nowait) timeout=0;
 #if defined(FREAK_HTTP_EPOLL)
@@ -1830,6 +1837,7 @@ static int64_t freak_http_send(freak_http_request *request,const unsigned char *
         conn->out=freak_http_shared_out; conn->out_length=conn->out_offset=0;
     }
     bool omit=false; freak_http_begin_response(request,length,type,&omit); freak_http_server *server=conn->server;
+    uint64_t now_for_hold=freak_http_now_ms();
     if(omit) length=0;
     /* Small bodies travel in the header's segment; large ones are written in
        place and only their unsent tail is copied. */
@@ -1841,7 +1849,7 @@ static int64_t freak_http_send(freak_http_request *request,const unsigned char *
            ends when the input runs dry, at the next oni::poll or poll, or
            once 64 KiB are waiting. */
         conn->held=!conn->close_after_write && conn->in_offset<conn->in_length && conn->out_length-conn->out_offset<=65536;
-        if(conn->held) { if(!conn->listed) { conn->listed=true; conn->held_next=server->held; server->held=conn; } }
+        if(conn->held) { if(!conn->listed) { if(!server->held) server->held_since_ms=now_for_hold; conn->listed=true; conn->held_next=server->held; server->held=conn; } }
         else failed=!freak_http_flush(conn);
     }
     else {
