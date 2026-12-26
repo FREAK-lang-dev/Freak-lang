@@ -1,0 +1,12 @@
+-- expect: reject borrowck
+-- error: cannot store a lend inside a list yet
+
+shape Ship { hp: int }
+shape Crew { ship: lend mut Ship }
+
+task main() -> int {
+    pilot a = Ship { hp: 3 }
+    pilot crews: List<Crew> = []
+    crews.push(Crew { ship: lend mut a })
+    give back 0
+}
