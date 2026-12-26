@@ -425,8 +425,16 @@ static void freak_http_init_settings(void) {
 static freak_http_request *freak_http_new_request(freak_http_server *server,freak_http_conn *conn) {
     /* The inline header and arena space is written before it is read. */
     freak_http_request *request=freak_http_request_cache;
-    if(request) { freak_http_request_cache=request->ready_next; freak_http_request_cached--; freak_http_owned_bytes+=sizeof(*request); memset(request,0,offsetof(freak_http_request,header_inline)); }
-    else request=freak_http_allocate_prefix(sizeof(freak_http_request),offsetof(freak_http_request,header_inline));
+    if(request) { freak_http_request_cache=request->ready_next; freak_http_request_cached--; freak_http_owned_bytes+=sizeof(*request); }
+    else request=freak_http_allocate_prefix(sizeof(freak_http_request),0);
+    /* The slow parser is initialized by llhttp_init before any of its state
+       other than the data sentinel is read. Error/peer strings are owned C
+       strings, so only their initial terminator is needed for an empty value.
+       All intervening request metadata still starts zeroed. */
+    memset(request,0,offsetof(freak_http_request,parser));
+    request->parser.data=NULL;
+    memset((unsigned char *)request+offsetof(freak_http_request,conn),0,offsetof(freak_http_request,error)-offsetof(freak_http_request,conn));
+    request->error[0]=0; request->peer_ip[0]=0; request->peer_port=0;
     request->socket=FREAK_INVALID_NATIVE_SOCKET; request->server=server->ticket; request->limits=server->limits;
     request->current_header=-1; request->response_status=200; request->conn=conn;
     if(conn) { memcpy(request->peer_ip,conn->peer_ip,sizeof(request->peer_ip)); request->peer_port=conn->peer_port; }
@@ -1255,7 +1263,9 @@ static size_t freak_http_fast_request(freak_http_conn *conn,const unsigned char 
     request->line_wire=line; request->header_wire=at-line; request->raw_wire=at;
     request->head_method=method_length==4;
     request->line_done=request->headers_done=request->message_done=request->persistent=true;
-    request->body_deadline=tick+request->limits.body_ms; freak_http_due(conn->server,request->body_deadline);
+    request->body_deadline=tick+request->limits.body_ms;
+    /* A complete bodyless request is immediately queued, never swept in
+       READ again. Do not schedule an already discharged body deadline. */
     return at;
 }
 /* Feed bytes one at a time so every wire budget is exact. Returns consumed. */
@@ -1267,10 +1277,13 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
            header budget runs from acceptance; later ones from their first byte. */
         request->started=true; request->limits=conn->server->limits;
         request->header_deadline=(conn->served?tick:conn->accepted_at)+request->limits.header_ms;
-        freak_http_due(conn->server,request->header_deadline);
-        request->idle_deadline=tick+request->limits.idle_ms; freak_http_due(conn->server,request->idle_deadline);
+        request->idle_deadline=tick+request->limits.idle_ms;
         size_t fast=freak_http_fast_request(conn,bytes,length,tick);
         if(fast) return fast;
+        /* Incomplete or non-fast input is still subject to the same header,
+           body and idle deadlines. Schedule before entering the slow parser. */
+        freak_http_due(conn->server,request->header_deadline);
+        freak_http_due(conn->server,request->idle_deadline);
     }
     request->idle_deadline=tick+request->limits.idle_ms; freak_http_due(conn->server,request->idle_deadline);
     if(!request->parser.data) { freak_http_init_settings(); llhttp_init(&request->parser,HTTP_REQUEST,&freak_http_settings); request->parser.data=request; }
