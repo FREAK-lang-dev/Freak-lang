@@ -65,6 +65,10 @@ static freak_json_edge *freak_json_stack;
 static size_t freak_json_stack_used, freak_json_stack_capacity;
 static freak_json_document *freak_json_documents;
 static size_t freak_json_document_slot_count, freak_json_document_capacity;
+/* No vacant slot exists below the hint. A released slot lowers it; a new
+   document advances it. This keeps lowest-vacant-slot semantics and the
+   existing global generation sequence without rescanning the live prefix. */
+static size_t freak_json_document_free_hint;
 static uint32_t freak_json_generation;
 static size_t freak_json_live_documents, freak_json_live_nodes;
 static bool freak_json_cleanup_registered;
@@ -132,7 +136,9 @@ static void freak_json_dispose(freak_json_document *d) {
     freak_json_live_nodes -= d->count;
     freak_json_live_documents--;
     uint32_t generation = d->generation;
+    size_t slot = (size_t)(d - freak_json_documents);
     memset(d, 0, sizeof(*d)); d->generation = generation;
+    if (slot < freak_json_document_free_hint) freak_json_document_free_hint = slot;
 }
 static void freak_json_cleanup(void) {
 #if defined(FREAK_RUNTIME_OWNERSHIP_AUDIT) || defined(FREAK_C_RUNTIME_OWNERSHIP_AUDIT)
@@ -155,7 +161,7 @@ int64_t freak_json_document_new(void) {
         if (atexit(freak_json_cleanup)) freak_json_fail("cannot register cleanup");
         freak_json_cleanup_registered = true;
     }
-    size_t slot = 0;
+    size_t slot = freak_json_document_free_hint;
     while (slot < freak_json_document_slot_count && freak_json_documents[slot].in_use) slot++;
     if (slot == freak_json_document_slot_count) {
         if (slot >= UINT32_MAX - 1) freak_json_fail("document table exhausted");
@@ -170,6 +176,7 @@ int64_t freak_json_document_new(void) {
         }
         freak_json_document_slot_count++;
     }
+    freak_json_document_free_hint = slot + 1;
     freak_json_document *d = &freak_json_documents[slot];
     memset(d, 0, sizeof(*d)); d->in_use = true; d->generation = ++freak_json_generation;
     freak_json_live_documents++;
