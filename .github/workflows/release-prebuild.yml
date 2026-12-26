@@ -43,12 +43,6 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  editors:
-    needs: version
-    uses: ./.github/workflows/editor-packages.yml
-    with:
-      source_ref: ${{ github.sha }}
-
   build:
     needs: version
     uses: ./.github/workflows/release-build.yml
@@ -61,7 +55,7 @@ jobs:
   # Everything release.yml does to the files before it uploads them.
   check:
     name: Rehearse publishing
-    needs: [version, build, editors]
+    needs: [version, build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
