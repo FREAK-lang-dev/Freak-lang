@@ -403,6 +403,7 @@ task cli_show_help() -> void {
     cli_board_title("TOOLBOX")
     cli_board_row("doctor [--fix|--json]", "Check your setup; --target=T checks a cross build")
     cli_board_row("upgrade", "Download the latest FREAK")
+    cli_board_row("uninstall [--dry-run]", "Remove FREAK completely; your projects stay")
     cli_board_row("version", "Show the version; --verbose for every detail")
     cli_board_row("about [--pioneers]", "About FREAK, and its history")
     cli_board_row("flex", "Every scene this CLI can play")
