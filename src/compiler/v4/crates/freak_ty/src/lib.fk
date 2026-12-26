@@ -14173,7 +14173,7 @@ task v4_ty_fs_ticket_signature(kind: word) -> word {
 
 -- V3.5 builtins typed from a table of V3.5's checker rows: the checked
 -- file system surface, the TCP calls, std::json_document's documents,
--- std::http_server's server and std::ui's window calls.
+-- std::http_server's server, std::ui's window calls and the oni:: calls.
 task v4_ty_v35_table_signature(kind: word) -> word {
     pilot fs_row = v4_ty_fs_ticket_signature(kind)
     if fs_row != "" { give back fs_row }
@@ -14183,6 +14183,8 @@ task v4_ty_v35_table_signature(kind: word) -> word {
     if http_row != "" { give back http_row }
     pilot ui_row = v4_ty_ui_signature(kind)
     if ui_row != "" { give back ui_row }
+    pilot oni_row = v4_ty_oni_signature(kind)
+    if oni_row != "" { give back oni_row }
     if v4_ty_int_bits_kind(kind) { give back "int|int,int" }
     -- V3.5's ask(prompt): the prompt is lent and printed, the answer is one
     -- line of stdin as a fresh word.
@@ -14310,12 +14312,36 @@ task v4_ty_ui_signature(kind: word) -> word {
     give back ""
 }
 
+-- V3.5's oni:: builtins (bible 3.0, docs/oni.md): green tasks, each on its
+-- own small stack in freak_v35_oni.inc. An oni is an int handle into a
+-- generation-checked table. summon names its task with a word literal in the
+-- source; MIR Build turns the name into a task value, so the entry crosses as
+-- a task pointer. The two summon kinds differ in what the task gives back;
+-- both are spelled oni::summon. Rows as above.
+fixed pilot v4_ty_oni_entry: word = "task(int)->void"
+fixed pilot v4_ty_oni_int_entry: word = "task(int)->int"
+
+task v4_ty_oni_signature(kind: word) -> word {
+    if not kind.starts_with("oni_") { give back "" }
+    pilot member = v4_slice(kind, 4, kind.length())
+    if member == "summon" { give back "int|" + v4_ty_oni_entry + ",int" }
+    if member == "summon_int" { give back "int|" + v4_ty_oni_int_entry + ",int" }
+    if member == "next_ready" or member == "current" or member == "live" or member == "waiting" or member == "ready_count" { give back "int|" }
+    if member == "resume" or member == "poll" or member == "state" or member == "returned" { give back "int|int" }
+    if member == "suspend" { give back "void|" }
+    if member == "wake" or member == "cancel" or member == "curfew" or member == "release" or member == "stack_kib" { give back "void|int" }
+    if member == "suspend_for" { give back "bool|int" }
+    if member == "cancelled" or member == "timed_out" { give back "bool|" }
+    give back ""
+}
+
 task v4_ty_v35_table_type_named(name: word) -> word {
     if name == "int" { give back v4_ty_int }
     if name == "bool" { give back v4_ty_bool }
     if name == "word" { give back v4_ty_word }
     if name == "ByteBuffer" { give back v4_ty_byte_buffer }
     if name == "void" { give back v4_ty_void }
+    if name == v4_ty_oni_entry or name == v4_ty_oni_int_entry { give back name }
     give back v4_ty_unknown
 }
 
@@ -14501,6 +14527,8 @@ task v4_ty_v35_builtin_named_kind(name: word) -> word {
     pilot kind = root + "_" + v4_slice(name, separator + 2, name.length())
     -- Only the two constructors are associated calls; the rest are methods.
     if v4_ty_byte_buffer_kind(kind) and kind != "byte_buffer_new" and kind != "byte_buffer_with_capacity" { give back "" }
+    -- oni::summon has its own lowering; summon_int is no source spelling.
+    if kind == "oni_summon" or kind == "oni_summon_int" { give back "" }
     if v4_ty_v35_system_kind(kind) { give back kind }
     give back ""
 }
@@ -14911,7 +14939,7 @@ task v4_ty_system_name_unshadowed(ty_id: int, root: word, name: word) -> bool {
 -- these roots that the program does not declare itself is named instead of
 -- typing as unknown and failing late in codegen.
 task v4_ty_system_builtin_root(root: word) -> bool {
-    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder" or root == "ByteBuffer" or root == "json_document" or root == "http_server" or root == "ui"
+    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder" or root == "ByteBuffer" or root == "json_document" or root == "http_server" or root == "ui" or root == "oni"
 }
 
 task v4_ty_system_builtin_unsupported(ty_id: int, root: word, name: word) -> bool {

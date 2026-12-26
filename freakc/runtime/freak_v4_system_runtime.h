@@ -264,6 +264,30 @@ int64_t freak_v4_http_server_live_requests(void);
 int64_t freak_v4_http_server_live_sockets(void);
 int64_t freak_v4_http_server_retained_bytes(void);
 
+/* V3.5's oni:: green tasks (native targets only; docs/oni.md has each
+   contract): int handles, bools as 0 or 1. The entry is a V4 task that takes
+   one int; summon's gives back nothing, summon_int's an int. */
+int64_t freak_v4_oni_summon(void (*entry)(int64_t), int64_t argument);
+int64_t freak_v4_oni_summon_int(int64_t (*entry)(int64_t), int64_t argument);
+int64_t freak_v4_oni_resume(int64_t a0);
+int64_t freak_v4_oni_next_ready(void);
+int64_t freak_v4_oni_poll(int64_t a0);
+void freak_v4_oni_suspend(void);
+int64_t freak_v4_oni_suspend_for(int64_t a0);
+void freak_v4_oni_wake(int64_t a0);
+void freak_v4_oni_cancel(int64_t a0);
+int64_t freak_v4_oni_cancelled(void);
+int64_t freak_v4_oni_timed_out(void);
+void freak_v4_oni_curfew(int64_t a0);
+int64_t freak_v4_oni_current(void);
+int64_t freak_v4_oni_state(int64_t a0);
+int64_t freak_v4_oni_returned(int64_t a0);
+void freak_v4_oni_release(int64_t a0);
+void freak_v4_oni_stack_kib(int64_t a0);
+int64_t freak_v4_oni_live(void);
+int64_t freak_v4_oni_waiting(void);
+int64_t freak_v4_oni_ready_count(void);
+
 /* V3.5's word_builder:: builtins over V3.5's generation-checked builder
    table (freak_runtime.c): append borrows a live owned word, finish consumes
    the builder and gives back a fresh owned word; a stale handle, a bad

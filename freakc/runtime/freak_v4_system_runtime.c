@@ -887,6 +887,30 @@ int64_t freak_v4_http_server_live_requests(void) { return freak_http_server_live
 int64_t freak_v4_http_server_live_sockets(void) { return freak_http_server_live_sockets(); }
 int64_t freak_v4_http_server_retained_bytes(void) { return freak_http_server_retained_bytes(); }
 
+/* V3.5's oni:: green tasks over the scheduler in freak_runtime.c
+   (freak_v35_oni.inc). Its records keep the entry as an integer beside a
+   flag for whether it gives back an int. */
+int64_t freak_v4_oni_summon(void (*entry)(int64_t), int64_t argument) { return freak_oni_summon((int64_t)(intptr_t)entry, 0, argument); }
+int64_t freak_v4_oni_summon_int(int64_t (*entry)(int64_t), int64_t argument) { return freak_oni_summon((int64_t)(intptr_t)entry, 1, argument); }
+int64_t freak_v4_oni_resume(int64_t a0) { return freak_llvm_oni_resume(a0); }
+int64_t freak_v4_oni_next_ready(void) { return freak_llvm_oni_next_ready(); }
+int64_t freak_v4_oni_poll(int64_t a0) { return freak_llvm_oni_poll(a0); }
+void freak_v4_oni_suspend(void) { freak_llvm_oni_suspend(); }
+int64_t freak_v4_oni_suspend_for(int64_t a0) { return freak_llvm_oni_suspend_for(a0); }
+void freak_v4_oni_wake(int64_t a0) { freak_llvm_oni_wake(a0); }
+void freak_v4_oni_cancel(int64_t a0) { freak_llvm_oni_cancel(a0); }
+int64_t freak_v4_oni_cancelled(void) { return freak_llvm_oni_cancelled(); }
+int64_t freak_v4_oni_timed_out(void) { return freak_llvm_oni_timed_out(); }
+void freak_v4_oni_curfew(int64_t a0) { freak_llvm_oni_curfew(a0); }
+int64_t freak_v4_oni_current(void) { return freak_llvm_oni_current(); }
+int64_t freak_v4_oni_state(int64_t a0) { return freak_llvm_oni_state(a0); }
+int64_t freak_v4_oni_returned(int64_t a0) { return freak_llvm_oni_returned(a0); }
+void freak_v4_oni_release(int64_t a0) { freak_llvm_oni_release(a0); }
+void freak_v4_oni_stack_kib(int64_t a0) { freak_llvm_oni_stack_kib(a0); }
+int64_t freak_v4_oni_live(void) { return freak_llvm_oni_live(); }
+int64_t freak_v4_oni_waiting(void) { return freak_llvm_oni_waiting(); }
+int64_t freak_v4_oni_ready_count(void) { return freak_llvm_oni_ready_count(); }
+
 int64_t freak_v4_word_builder_new(void) { return freak_word_builder_new(); }
 int64_t freak_v4_word_builder_with_capacity(int64_t capacity) { return freak_word_builder_with_capacity(capacity); }
 void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity) { freak_word_builder_reserve(builder, capacity); }

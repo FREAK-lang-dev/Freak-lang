@@ -6779,14 +6779,14 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
 -- V3.5's table-typed bridges (checked file system, TCP;
 -- freak_v4_system_runtime.h): every parameter crosses as i64 (ints,
 -- tickets, sockets, lent word and ByteBuffer handles), and so does every
--- result but void.
+-- result but void. Only oni::summon's entry is a task pointer.
 task v4_codegen_llvm_v35_table_declaration(kind: word) -> word {
     if v4_ty_int_bits_kind(kind) { give back v4_codegen_llvm_int_bits_definition(kind) }
     pilot params = ""
     pilot param = 0
     repeat until param >= v4_ty_v35_table_param_count(kind) {
         if param > 0 { params = params + ", " }
-        params = params + "i64"
+        if v4_ty_is_surface_task_function_type(v4_ty_v35_table_param_type(kind, param)) { params = params + "ptr" } else { params = params + "i64" }
         param += 1
     }
     pilot answer = "i64"
@@ -12209,7 +12209,7 @@ task v4_codegen_llvm_numeric_reserved_symbol_error(symbol: word) -> word {
     if symbol == "@llvm.ssub.with.overflow.i64" or symbol == "@\"llvm.ssub.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@llvm.smul.with.overflow.i64" or symbol == "@\"llvm.smul.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
     if symbol == "@llvm.umul.with.overflow.i64" or symbol == "@\"llvm.umul.with.overflow.i64\"" { give back "native numeric runtime symbol conflict: " + symbol }
-    if symbol == "@freak_llvm_word_owned_size" or symbol.starts_with("@freak_v4_process_") or symbol.starts_with("@freak_v4_fs_") or symbol.starts_with("@freak_v4_tcp_") or symbol.starts_with("@freak_v4_json_document_") or symbol.starts_with("@freak_v4_http_server_") or symbol.starts_with("@freak_v4_ui_") or symbol.starts_with("@freak_v4_panic_") or symbol.starts_with("@freak_v4_byte_buffer_") { give back "native private runtime symbol conflict: " + symbol }
+    if symbol == "@freak_llvm_word_owned_size" or symbol.starts_with("@freak_v4_process_") or symbol.starts_with("@freak_v4_fs_") or symbol.starts_with("@freak_v4_tcp_") or symbol.starts_with("@freak_v4_json_document_") or symbol.starts_with("@freak_v4_http_server_") or symbol.starts_with("@freak_v4_ui_") or symbol.starts_with("@freak_v4_oni_") or symbol.starts_with("@freak_v4_panic_") or symbol.starts_with("@freak_v4_byte_buffer_") { give back "native private runtime symbol conflict: " + symbol }
     -- Bounds-check message globals; LLVM accepts both spellings as one name.
     if symbol.starts_with("@freak.bounds.") or symbol.starts_with("@\"freak.bounds.") { give back "native private runtime symbol conflict: " + symbol }
     -- C-width shims and their checked narrowing helpers.
