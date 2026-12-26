@@ -1143,6 +1143,45 @@ static wchar_t *freak_command_windows_environment(freak_command_record *command)
     return block;
 }
 
+/* CreateProcessW completes a bare application name with the current directory
+   and never searches PATH. Search the child's PATH like the POSIX path does.
+   Only absolute entries count, so the current directory cannot supply the
+   program, and only real programs do: a batch file would hand the arguments to
+   cmd.exe, whose quoting rules this file does not follow. */
+static wchar_t *freak_command_windows_executable(const char *name, const wchar_t *environment) {
+    wchar_t *plain = freak_command_wide(name);
+    if (wcschr(plain, L'\\') || wcschr(plain, L'/') || wcschr(plain, L':')) return plain;
+    size_t length = wcslen(plain);
+    bool program = length > 4 && (_wcsicmp(plain + length - 4, L".exe") == 0 ||
+            _wcsicmp(plain + length - 4, L".com") == 0);
+    const wchar_t *path = L"";
+    for (const wchar_t *entry = environment; *entry; entry += wcslen(entry) + 1)
+        if (_wcsnicmp(entry, L"PATH=", 5) == 0) path = entry + 5;
+    while (*path) {
+        const wchar_t *end = wcschr(path, L';');
+        size_t size = end ? (size_t)(end - path) : wcslen(path);
+        const wchar_t *directory = path;
+        path = end ? end + 1 : path + size;
+        if (size >= 2 && directory[0] == L'"' && directory[size - 1] == L'"') { directory++; size -= 2; }
+        bool drive = size >= 3 && ((directory[0] | 32) >= L'a' && (directory[0] | 32) <= L'z') && directory[1] == L':' &&
+                (directory[2] == L'\\' || directory[2] == L'/');
+        bool share = size >= 3 && directory[0] == L'\\' && directory[1] == L'\\';
+        if (!drive && !share) continue;
+        wchar_t *target = freak_command_allocate(size + length + 6, sizeof(wchar_t));
+        memcpy(target, directory, size * sizeof(wchar_t));
+        if (target[size - 1] != L'\\' && target[size - 1] != L'/') target[size++] = L'\\';
+        memcpy(target + size, plain, length * sizeof(wchar_t));
+        if (!program) memcpy(target + size + length, L".exe", 4 * sizeof(wchar_t));
+        DWORD attributes = GetFileAttributesW(target);
+        if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            free(plain);
+            return target;
+        }
+        free(target);
+    }
+    return plain;
+}
+
 static void freak_command_close_handle(HANDLE *handle) {
     if (*handle && *handle != INVALID_HANDLE_VALUE) CloseHandle(*handle);
     *handle = NULL;
@@ -1285,10 +1324,10 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
     HANDLE output_write = NULL, error_write = NULL, input = NULL;
     SIZE_T attributes_size = 0;
     bool attributes_initialized = false;
-    wchar_t *executable = freak_command_wide(command->argv[0]);
+    wchar_t *environment = freak_command_windows_environment(command);
+    wchar_t *executable = environment ? freak_command_windows_executable(command->argv[0], environment) : NULL;
     wchar_t *line = freak_command_windows_line(command);
     wchar_t *cwd = command->cwd ? freak_command_wide(command->cwd) : NULL;
-    wchar_t *environment = freak_command_windows_environment(command);
     DWORD failure = ERROR_NOT_ENOUGH_MEMORY;
     if (!line || !environment) goto failed;
     if (command->stdin_wanted) {
