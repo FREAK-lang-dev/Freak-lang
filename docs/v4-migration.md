@@ -1041,16 +1041,13 @@ task main() {
 One number differs: V3.5's lists start at 8 slots, so
 `List::with_capacity(3).capacity()` is `8` there and `3` on V4.
 
-## 18. `oni` green tasks are not in V4 yet
+## 18. `oni` green tasks
 
-V3.5 has [`oni` green tasks](oni.md) (`oni::summon`, `oni::resume` and the other
-`oni::` calls). V4 refuses every `oni::` call. Green tasks are planned for V4,
-with no date yet.
+[`oni` green tasks](oni.md) work on V4 as on V3.5: all 19 `oni::` calls, the
+same parking at `time::sleep`, `tcp::socket_*` and `http_server::next_request`,
+and the same limits. This program prints `oni 7` on both:
 
-Keep a program that uses `oni`, or the hyakki package built on it, on V3.5 for
-now. This one waits in an oni and builds only there:
-
-<!-- check: {"name": "oni-not-in-v4", "v4": {"refuses": ["v4-errors="]}, "v35": {"stdout": ["oni 7"]}} -->
+<!-- check: {"name": "oni", "v4": {"stdout": ["oni 7"]}, "v35": {"stdout": ["oni 7"]}} -->
 ```fk
 task greet(n: int) -> void {
     time::sleep(1)
@@ -1070,8 +1067,22 @@ task main() {
 }
 ```
 
-An `http_server::next_request` call still works on V4, but it blocks the whole
-process while it waits, as it does outside an oni on V3.5.
+`oni::summon` still takes the task's name in quotes, not the task itself:
+
+<!-- check: {"name": "oni-task-value", "v4": {"refuses": ["oni::summon needs a task name"]}, "v35": {"refuses": ["needs the task name as a plain string literal"]}} -->
+```fk
+task greet(n: int) -> void { say "oni {n}" }
+
+task main() {
+    oni::summon(greet, 7)
+}
+```
+
+What changes is where oni keep what they share. V3.5 programs often use root
+`pilot`s for that, and strict V4 files have none (section 1): give results back
+from an `-> int` task and read them with `oni::returned(h)`, or build with
+`--bootstrap-root`. A local named `me` also needs a new name, since `me` is the
+receiver on V4.
 
 ## 19. A call into C needs `trust me`
 

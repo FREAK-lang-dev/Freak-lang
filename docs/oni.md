@@ -13,7 +13,8 @@ select and semaphores live in the **hyakki** Hangar package
 should `use hyakki`; drive `oni::*` yourself, as in the parade below, only
 to build a scheduler of your own.
 
-Available since 0.16.0, on the V3.5 compiler, LLVM and C backends.
+Available since 0.16.0 on the V3.5 compiler (LLVM and C backends). The V4
+compiler has the same calls with the same behavior, on native targets.
 
 ## The smallest parade
 
@@ -165,3 +166,6 @@ generation handles, a ready ring, a deadline min-heap, per-socket
 interest, hand-written stack switches (Fibers on Windows), and the
 `freak_llvm_oni_*` adapters. `oni::summon` is the only compiler change:
 the checker resolves the task name, and the emitters pass its address.
+V4 links the same file: it turns the name into a task value and calls
+the hook through the `freak_v4_oni_*` adapters in
+`freak_v4_system_runtime.c`.

@@ -308,8 +308,8 @@ scaling to done, and recorded the `|>` finding.
 The replacement line follows `docs/bootstrap-map.md`: self-hosting, shipped-V3
 language/runtime/tooling parity and preservation tests must hold. It does not
 require the concurrency and advanced bible features V3 never shipped. One
-thing V3.5 ships is excepted: `oni` green tasks come after the switch
-(TeRiRi, 2026-12-24; tier 5). Phases
+thing V3.5 ships is excepted and does not gate the line: `oni` green tasks
+(TeRiRi, 2026-12-24; tier 5, native since 2026-12-26). Phases
 A to F describe the broader bible-complete target.
 
 ## Two lanes
@@ -355,7 +355,7 @@ entry has its row in the section named.
 |---|---|---|
 | Before V4 replaces V3 at New Year | The Replaces V3 rows that gate the switch, with the safety fixes and `trust me` around `extern` calls. The last A1 row and the `compiler-v3-final` tag come later | Tier 8 |
 | Before New Year | Editor errors come from V4 once it is the default | Tier 7 |
-| After Christmas | `oni` green tasks | Tier 5 |
+| After Christmas (done) | `oni` green tasks | Tier 5 |
 | After `oni` | Annotations as the bible has them, and `xm3` | Tiers 5 and 6 |
 | After those | Snapshot code: disk cache or trim | Tier 6 |
 | After New Year | Overdrive V4 edition, TeRiRi's own: `TypeId`, real arenas and interning, no numbers packed into text | A2 and tier 6 |
@@ -901,9 +901,9 @@ Parity proof:
 
 ## Tier 5: bible features tagged "V4" that V3 never had
 
-Concurrency (phase D, nothing started):
+Concurrency (phase D):
 
-- [ ] **L** `oni` green tasks (`oni::summon` and the rest of the V3.5 hook, bible 3.0). V3.5 ships them and V4 does not; the migration guide says so. Planned for after Christmas, first in this list, and an exception to the Replaces V3 line although V3.5 has them
+- [x] **L** `oni` green tasks (`oni::summon` and the rest of the V3.5 hook, bible 3.0). All 19 `oni::` builtins are native over V3.5's scheduler (`freak_v35_oni.inc`), from strict files too (`examples/oni_native.fk`). `tests/v4_oni.py` (CI job "V4 parity with V3") runs every program of V3.5's own `tests/v3_oni.py` with the same output: sleeps, wakes, cancels and curfews, 200 echo clients, an `http_server` whose handlers overlap, nested resume and stack overflow messages. A module summons its own private tasks by name, and each wrong name, signature or argument is refused by name. Native targets only, as V3.5's
 - [ ] **XL** `xm3 { a || b }`, timeout, fallback: a race where the first success wins (bible 3.1, which wins over the manifesto's wait-for-all scope). After `oni`
 - [ ] **L** `sortie[callsign] { }` and `debrief`
 - [ ] **L** `formation { }` and `formation first { }`
