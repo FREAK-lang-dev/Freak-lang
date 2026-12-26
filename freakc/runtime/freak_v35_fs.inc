@@ -35,6 +35,20 @@ typedef struct {
     char *temp_name;
     int64_t kind, size, mode, modified_ms, changed_ms, executable;
     char error[256];
+    /* fs::watch_ticket's watcher (see freak_fs_watch_ticket) */
+    bool watching, watch_recursive, watch_overflow;
+    char *watch_root;
+    int64_t *watch_kinds;
+    size_t watch_slots;
+#ifdef _WIN32
+    HANDLE watch_dir, watch_event;
+    OVERLAPPED watch_io;
+    unsigned char *watch_buffer;
+#else
+    int watch_fd, *watch_wds;
+    char **watch_dirs;
+    size_t watch_count, watch_capacity;
+#endif
 } freak_fs_ticket;
 static freak_fs_ticket *freak_fs_tickets = NULL;
 static size_t freak_fs_tickets_count = 0, freak_fs_tickets_capacity = 0, freak_fs_tickets_live = 0;
@@ -74,6 +88,7 @@ static int64_t freak_fs_ticket_new(void) {
     memset(result,0,sizeof(*result));
 #ifndef _WIN32
     result->directory = result->temp_parent = -1;
+    result->watch_fd = -1;
 #endif
     result->generation = generation; result->in_use = true;
     freak_fs_tickets_live++;
@@ -2450,8 +2465,345 @@ freak_word freak_fs_result_entry(int64_t ticket,int64_t index) {
     if (index < 0 || (uint64_t)index >= result->entry_count) freak_command_fail("directory inventory index out of bounds");
     return freak_word_copy_cstr(result->entries[index]);
 }
+/* fs::watch_ticket: a change watcher on a folder, kept in a filesystem
+   result ticket and closed by fs::result_release. fs::watch_poll never
+   blocks: it collects the changes reported since the last poll as entries
+   (paths relative to the watched folder, "/" separated) with a kind each
+   (fs::watch_kind). Linux uses inotify (one watch per folder, new folders
+   are added as they appear), Windows ReadDirectoryChangesW. Other systems
+   refuse the watch, so callers keep polling file times there. */
+#define FREAK_FS_WATCH_CREATED 1
+#define FREAK_FS_WATCH_CHANGED 2
+#define FREAK_FS_WATCH_REMOVED 3
+#define FREAK_FS_WATCH_RENAMED_FROM 4
+#define FREAK_FS_WATCH_RENAMED_TO 5
+/* Changes one poll keeps; past it the poll reports an overflow (-1) and the
+   caller rescans, as after the kernel's own queue overflows. */
+#define FREAK_FS_WATCH_MAX_ENTRIES 8192
+/* Folders a recursive Linux watch follows (each costs one inotify watch
+   out of the per-user fs.inotify.max_user_watches budget). */
+#define FREAK_FS_WATCH_MAX_FOLDERS 65536
+#define FREAK_FS_WATCH_BUFFER (64 * 1024)
+
+static freak_fs_ticket *freak_fs_watch_require(int64_t ticket) {
+    freak_fs_ticket *result = freak_fs_result_success(ticket);
+    if (!result->watching) freak_command_fail("filesystem result is not a watcher");
+    return result;
+}
+static void freak_fs_watch_clear(freak_fs_ticket *result) {
+    for (size_t index = 0; index < result->entry_count; index++) free(result->entries[index]);
+    free(result->entries); free(result->watch_kinds);
+    result->entries = NULL; result->watch_kinds = NULL; result->entry_count = 0; result->watch_slots = 0;
+}
+/* Adds one change, folding a repeat of the change just before it (a large
+   write reports many modifications of one file). */
+static void freak_fs_watch_note(freak_fs_ticket *result,const char *relative,size_t length,int64_t kind) {
+    if (result->watch_overflow) return;
+    if (result->entry_count) {
+        const char *last = result->entries[result->entry_count - 1];
+        if (result->watch_kinds[result->entry_count - 1] == kind && strlen(last) == length && memcmp(last,relative,length) == 0) return;
+    }
+    if (result->entry_count >= FREAK_FS_WATCH_MAX_ENTRIES || !freak_system_utf8_valid(relative,length)) {
+        result->watch_overflow = true; return;
+    }
+    if (result->entry_count == result->watch_slots) {
+        size_t slots = result->watch_slots ? result->watch_slots * 2 : 32;
+        char **entries = realloc(result->entries,slots * sizeof(*entries));
+        if (!entries) freak_command_fail("out of memory recording file changes");
+        result->entries = entries;
+        int64_t *kinds = realloc(result->watch_kinds,slots * sizeof(*kinds));
+        if (!kinds) freak_command_fail("out of memory recording file changes");
+        result->watch_kinds = kinds; result->watch_slots = slots;
+    }
+    char *copy = freak_command_allocate(length + 1,1);
+    if (length) memcpy(copy,relative,length);
+    result->entries[result->entry_count] = copy;
+    result->watch_kinds[result->entry_count] = kind;
+    result->entry_count++;
+}
+
+#if defined(__linux__)
+#include <sys/inotify.h>
+#define FREAK_FS_WATCH_MASK (IN_CREATE | IN_DELETE | IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_EXCL_UNLINK | IN_ONLYDIR)
+/* The folder (relative to the watched one) an inotify watch descriptor is for. */
+static const char *freak_fs_watch_folder(freak_fs_ticket *result,int descriptor) {
+    for (size_t index = 0; index < result->watch_count; index++)
+        if (result->watch_wds[index] == descriptor) return result->watch_dirs[index];
+    return NULL;
+}
+static void freak_fs_watch_forget(freak_fs_ticket *result,int descriptor) {
+    for (size_t index = 0; index < result->watch_count; index++) {
+        if (result->watch_wds[index] != descriptor) continue;
+        free(result->watch_dirs[index]);
+        result->watch_count--;
+        result->watch_wds[index] = result->watch_wds[result->watch_count];
+        result->watch_dirs[index] = result->watch_dirs[result->watch_count];
+        return;
+    }
+}
+/* Stops watching folder and everything below it (it moved away; if it moved
+   inside the tree its new name gets fresh watches). */
+static void freak_fs_watch_drop(freak_fs_ticket *result,const char *folder) {
+    size_t length = strlen(folder);
+    for (size_t index = 0; index < result->watch_count; ) {
+        const char *known = result->watch_dirs[index];
+        if (strncmp(known,folder,length) != 0 || (known[length] != 0 && known[length] != '/')) { index++; continue; }
+        inotify_rm_watch(result->watch_fd,result->watch_wds[index]);
+        free(result->watch_dirs[index]);
+        result->watch_count--;
+        result->watch_wds[index] = result->watch_wds[result->watch_count];
+        result->watch_dirs[index] = result->watch_dirs[result->watch_count];
+    }
+}
+static char *freak_fs_watch_join(const char *folder,const char *name) {
+    size_t a = strlen(folder), b = strlen(name);
+    char *joined = freak_command_allocate(a + b + 2,1);
+    if (a) { memcpy(joined,folder,a); joined[a] = '/'; memcpy(joined + a + 1,name,b + 1); }
+    else memcpy(joined,name,b + 1);
+    return joined;
+}
+/* Watches folder (relative, "" = the root) and, when recursive, every folder
+   below it that isn't a link. announce notes what it finds as created: the
+   files of a folder that appeared were made before its watch existed. */
+static bool freak_fs_watch_add(freak_fs_ticket *result,const char *folder,bool announce) {
+    char *absolute = folder[0] ? freak_fs_watch_join(result->watch_root,folder) : NULL;
+    int descriptor = inotify_add_watch(result->watch_fd,absolute ? absolute : result->watch_root,FREAK_FS_WATCH_MASK);
+    if (descriptor < 0) {
+        int failure = errno;
+        free(absolute);
+        if (failure == ENOENT || failure == ENOTDIR) return true; /* gone again already */
+        if (failure == ENOSPC) freak_fs_ticket_error(result,"too many folders to watch (the system's inotify watch limit, fs.inotify.max_user_watches, is used up)");
+        else freak_fs_ticket_error(result,strerror(failure));
+        return false;
+    }
+    bool known = false;
+    for (size_t index = 0; index < result->watch_count; index++) {
+        if (result->watch_wds[index] != descriptor) continue;
+        /* the same folder under a new name (it moved inside the tree) */
+        size_t length = strlen(folder);
+        char *copy = freak_command_allocate(length + 1,1);
+        memcpy(copy,folder,length + 1);
+        free(result->watch_dirs[index]); result->watch_dirs[index] = copy;
+        known = true; break;
+    }
+    if (!known) {
+        if (result->watch_count >= FREAK_FS_WATCH_MAX_FOLDERS) {
+            free(absolute); freak_fs_ticket_error(result,"too many folders to watch"); return false;
+        }
+        if (result->watch_count == result->watch_capacity) {
+            size_t capacity = result->watch_capacity ? result->watch_capacity * 2 : 16;
+            int *wds = realloc(result->watch_wds,capacity * sizeof(*wds));
+            if (!wds) freak_command_fail("out of memory watching folders");
+            result->watch_wds = wds;
+            char **dirs = realloc(result->watch_dirs,capacity * sizeof(*dirs));
+            if (!dirs) freak_command_fail("out of memory watching folders");
+            result->watch_dirs = dirs; result->watch_capacity = capacity;
+        }
+        size_t length = strlen(folder);
+        char *copy = freak_command_allocate(length + 1,1);
+        memcpy(copy,folder,length + 1);
+        result->watch_wds[result->watch_count] = descriptor;
+        result->watch_dirs[result->watch_count] = copy;
+        result->watch_count++;
+    }
+    bool ok = true;
+    if (result->watch_recursive || announce) {
+        DIR *listing = opendir(absolute ? absolute : result->watch_root);
+        struct dirent *item;
+        while (ok && listing && (item = readdir(listing)) != NULL) {
+            if (strcmp(item->d_name,".") == 0 || strcmp(item->d_name,"..") == 0) continue;
+            char *child = freak_fs_watch_join(folder,item->d_name);
+            bool is_folder = item->d_type == DT_DIR;
+            if (item->d_type == DT_UNKNOWN) {
+                struct stat info;
+                char *full = freak_fs_watch_join(result->watch_root,child);
+                is_folder = lstat(full,&info) == 0 && S_ISDIR(info.st_mode);
+                free(full);
+            }
+            if (announce) freak_fs_watch_note(result,child,strlen(child),FREAK_FS_WATCH_CREATED);
+            if (is_folder && result->watch_recursive) ok = freak_fs_watch_add(result,child,announce);
+            free(child);
+        }
+        if (listing) closedir(listing);
+    }
+    free(absolute);
+    return ok;
+}
+#endif
+
+#ifdef _WIN32
+/* Starts the next overlapped ReadDirectoryChangesW on the watched folder. */
+static bool freak_fs_watch_arm(freak_fs_ticket *result) {
+    ResetEvent(result->watch_event);
+    memset(&result->watch_io,0,sizeof(result->watch_io));
+    result->watch_io.hEvent = result->watch_event;
+    return ReadDirectoryChangesW(result->watch_dir,result->watch_buffer,FREAK_FS_WATCH_BUFFER,result->watch_recursive,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE |
+            FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_CREATION,NULL,&result->watch_io,NULL) != 0;
+}
+#endif
+
+int64_t freak_fs_watch_ticket(freak_word path,bool recursive) {
+    int64_t handle = freak_fs_ticket_new(); freak_fs_ticket *result = freak_fs_ticket_require(handle);
+    char *root = freak_fs_checked_path(result,path);
+    if (!root) return handle;
+    size_t length = strlen(root);
+    while (length > 1 && (root[length - 1] == '/' || root[length - 1] == '\\')) root[--length] = 0;
+    result->watch_root = root; result->watch_recursive = recursive;
+#if defined(__linux__)
+    struct stat info;
+    if (stat(root,&info) != 0) { freak_fs_ticket_error(result,strerror(errno)); return handle; }
+    if (!S_ISDIR(info.st_mode)) { freak_fs_ticket_error(result,"can only watch a folder"); return handle; }
+    result->watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (result->watch_fd < 0) { freak_fs_ticket_error(result,strerror(errno)); return handle; }
+    result->watching = true; result->ok = true;
+    if (!freak_fs_watch_add(result,"",false)) {
+        result->watching = false;
+        close(result->watch_fd); result->watch_fd = -1;
+        /* watch_ticket's failure text stays; release frees the rest */
+        for (size_t index = 0; index < result->watch_count; index++) free(result->watch_dirs[index]);
+        result->watch_count = 0;
+    }
+#elif defined(_WIN32)
+    wchar_t *name = freak_command_wide(root);
+    result->watch_dir = CreateFileW(name,FILE_LIST_DIRECTORY,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,NULL,
+            OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,NULL);
+    free(name);
+    if (result->watch_dir == INVALID_HANDLE_VALUE) {
+        result->watch_dir = NULL;
+        freak_fs_ticket_error(result,"could not open the folder to watch"); return handle;
+    }
+    result->watch_event = CreateEventW(NULL,TRUE,FALSE,NULL);
+    result->watch_buffer = freak_command_allocate(FREAK_FS_WATCH_BUFFER,1);
+    if (!result->watch_event) {
+        CloseHandle(result->watch_dir); result->watch_dir = NULL;
+        freak_fs_ticket_error(result,"could not create a watch event"); return handle;
+    }
+    result->watching = true; result->ok = true;
+    if (!freak_fs_watch_arm(result)) {
+        result->watching = false;
+        CloseHandle(result->watch_event); CloseHandle(result->watch_dir);
+        result->watch_event = result->watch_dir = NULL;
+        freak_fs_ticket_error(result,"the folder can't be watched");
+    }
+#else
+    freak_fs_ticket_error(result,"file watching isn't available on this system yet");
+#endif
+    return handle;
+}
+
+int64_t freak_fs_watch_poll(int64_t ticket) {
+    freak_fs_ticket *result = freak_fs_watch_require(ticket);
+    freak_fs_watch_clear(result);
+    result->watch_overflow = false;
+#if defined(__linux__)
+    _Alignas(struct inotify_event) char buffer[FREAK_FS_WATCH_BUFFER];
+    for (;;) {
+        ssize_t count = read(result->watch_fd,buffer,sizeof(buffer));
+        if (count <= 0) break;
+        for (char *at = buffer; at < buffer + count; ) {
+            struct inotify_event *event = (struct inotify_event *)at;
+            at += sizeof(struct inotify_event) + event->len;
+            if (event->mask & IN_Q_OVERFLOW) { result->watch_overflow = true; continue; }
+            if (event->mask & IN_IGNORED) {
+                const char *gone = freak_fs_watch_folder(result,event->wd);
+                /* the watched folder itself went away: tell the caller to rescan */
+                if (gone && !gone[0]) result->watch_overflow = true;
+                freak_fs_watch_forget(result,event->wd); continue;
+            }
+            const char *folder = freak_fs_watch_folder(result,event->wd);
+            if (!folder || !event->len) continue;
+            char *relative = freak_fs_watch_join(folder,event->name);
+            int64_t kind = 0;
+            if (event->mask & IN_CREATE) kind = FREAK_FS_WATCH_CREATED;
+            else if (event->mask & (IN_MODIFY | IN_CLOSE_WRITE)) kind = FREAK_FS_WATCH_CHANGED;
+            else if (event->mask & IN_DELETE) kind = FREAK_FS_WATCH_REMOVED;
+            else if (event->mask & IN_MOVED_FROM) kind = FREAK_FS_WATCH_RENAMED_FROM;
+            else if (event->mask & IN_MOVED_TO) kind = FREAK_FS_WATCH_RENAMED_TO;
+            if (kind) freak_fs_watch_note(result,relative,strlen(relative),kind);
+            if (result->watch_recursive && (event->mask & IN_ISDIR) && (event->mask & IN_MOVED_FROM))
+                freak_fs_watch_drop(result,relative);
+            /* a new folder: watch it too, and report what is in it already */
+            if (result->watch_recursive && (event->mask & IN_ISDIR) && (event->mask & (IN_CREATE | IN_MOVED_TO))) {
+                if (!freak_fs_watch_add(result,relative,true)) { result->watch_overflow = true; result->ok = true; }
+            }
+            free(relative);
+        }
+    }
+#elif defined(_WIN32)
+    for (;;) {
+        DWORD count = 0;
+        if (!GetOverlappedResult(result->watch_dir,&result->watch_io,&count,FALSE)) {
+            DWORD failure = GetLastError();
+            if (failure == ERROR_IO_INCOMPLETE) break;
+            result->watch_overflow = true;
+            if (!freak_fs_watch_arm(result)) break;
+            continue;
+        }
+        if (count == 0) result->watch_overflow = true; /* its buffer overflowed */
+        for (DWORD offset = 0; count; ) {
+            FILE_NOTIFY_INFORMATION *item = (FILE_NOTIFY_INFORMATION *)(result->watch_buffer + offset);
+            int characters = (int)(item->FileNameLength / sizeof(WCHAR));
+            int bytes = characters ? WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,item->FileName,characters,NULL,0,NULL,NULL) : 0;
+            if (bytes > 0) {
+                char *relative = freak_command_allocate((size_t)bytes + 1,1);
+                if (WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,item->FileName,characters,relative,bytes,NULL,NULL) == bytes) {
+                    for (int index = 0; index < bytes; index++) if (relative[index] == '\\') relative[index] = '/';
+                    int64_t kind = 0;
+                    if (item->Action == FILE_ACTION_ADDED) kind = FREAK_FS_WATCH_CREATED;
+                    else if (item->Action == FILE_ACTION_MODIFIED) kind = FREAK_FS_WATCH_CHANGED;
+                    else if (item->Action == FILE_ACTION_REMOVED) kind = FREAK_FS_WATCH_REMOVED;
+                    else if (item->Action == FILE_ACTION_RENAMED_OLD_NAME) kind = FREAK_FS_WATCH_RENAMED_FROM;
+                    else if (item->Action == FILE_ACTION_RENAMED_NEW_NAME) kind = FREAK_FS_WATCH_RENAMED_TO;
+                    if (kind) freak_fs_watch_note(result,relative,(size_t)bytes,kind);
+                } else result->watch_overflow = true;
+                free(relative);
+            }
+            if (!item->NextEntryOffset) break;
+            offset += item->NextEntryOffset;
+            if (offset >= count) break;
+        }
+        if (!freak_fs_watch_arm(result)) { result->watch_overflow = true; break; }
+    }
+#endif
+    if (result->watch_overflow) { freak_fs_watch_clear(result); return -1; }
+    return (int64_t)result->entry_count;
+}
+
+/* What happened to entry index of the last fs::watch_poll: 1 created,
+   2 changed, 3 removed, 4 renamed away (old name), 5 renamed here (new name). */
+int64_t freak_fs_watch_kind(int64_t ticket,int64_t index) {
+    freak_fs_ticket *result = freak_fs_watch_require(ticket);
+    if (index < 0 || (uint64_t)index >= result->entry_count) freak_command_fail("watch change index out of bounds");
+    return result->watch_kinds[index];
+}
+
+static void freak_fs_watch_close(freak_fs_ticket *result) {
+#if defined(__linux__)
+    if (result->watching && result->watch_fd >= 0) close(result->watch_fd);
+    result->watch_fd = -1;
+    for (size_t index = 0; index < result->watch_count; index++) free(result->watch_dirs[index]);
+    free(result->watch_dirs); free(result->watch_wds);
+    result->watch_dirs = NULL; result->watch_wds = NULL; result->watch_count = result->watch_capacity = 0;
+#elif defined(_WIN32)
+    if (result->watch_dir) {
+        DWORD count = 0;
+        if (CancelIoEx(result->watch_dir,&result->watch_io) || GetLastError() != ERROR_NOT_FOUND)
+            GetOverlappedResult(result->watch_dir,&result->watch_io,&count,TRUE);
+        CloseHandle(result->watch_dir);
+    }
+    if (result->watch_event) CloseHandle(result->watch_event);
+    free(result->watch_buffer);
+    result->watch_dir = result->watch_event = NULL; result->watch_buffer = NULL;
+#endif
+    free(result->watch_kinds); result->watch_kinds = NULL; result->watch_slots = 0;
+    free(result->watch_root); result->watch_root = NULL;
+    result->watching = false;
+}
+
 void freak_fs_result_release(int64_t ticket) {
     freak_fs_ticket *result = freak_fs_ticket_require(ticket);
+    freak_fs_watch_close(result);
     if (result->has_directory || result->owns_lock) freak_fs_anchor_close(result->directory);
     if (result->owns_temp || result->owns_new_lock) freak_fs_anchor_close(result->temp_parent);
     free(result->temp_name); result->temp_name = NULL;
