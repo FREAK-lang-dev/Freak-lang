@@ -16,6 +16,7 @@ import time
 import v3_word_foundation as foundation
 from v4_locked_source import materialize
 import v4_cli_route
+import v4_launcher_places
 
 
 def digest(path: Path) -> str:
@@ -170,6 +171,7 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_dr
             print("ok  " + check, flush=True)
     if build_driver_only:
         return report
+    report["places"] = v4_launcher_places.verify(built / "freak-v4", env, root / "places")
     report["tls"] = tls_through_bundle(built, repo, root, env)
     print("Verifying freak build/run/check --v4 through the development bundle", flush=True)
     report["cli_route"] = v4_cli_route.verify(installed, env, root / "cli-route", clang)["checks"]
