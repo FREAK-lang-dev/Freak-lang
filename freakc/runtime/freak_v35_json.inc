@@ -26,16 +26,21 @@ typedef struct {
 typedef struct {
     uint8_t kind, boolean;
     uint32_t parent;
-    unsigned char *text;
-    uint32_t text_length;
-    /* capacity 0 with count > 0: parsed container. An array with NULL edges
-       has contiguous direct child indices immediately after the parent;
-       otherwise the edges live in document chunks. On append, materialize
-       either representation into ordinary owned edges before growing. */
-    freak_json_edge *edges;
-    uint32_t count, capacity;
-    uint32_t *key_table;
-    uint32_t key_capacity;
+    /* Scalar and container payloads are mutually exclusive. Their tag is
+       fixed at allocation; null/boolean use neither payload. Boundaries
+       consult kind before interpreting the active union member. */
+    union {
+        struct { unsigned char *text; uint32_t text_length; };
+        struct {
+            /* capacity 0 with count > 0: parsed container. An array with NULL
+               edges has implicit contiguous child indices; otherwise edges
+               live in document chunks. Mutation materializes owned edges. */
+            freak_json_edge *edges;
+            uint32_t count, capacity;
+            uint32_t *key_table;
+            uint32_t key_capacity;
+        };
+    };
 } freak_json_node;
 /* String and number text lives in per-document chunks, freed with the document. */
 typedef struct freak_json_chunk { struct freak_json_chunk *next; size_t used, capacity; } freak_json_chunk;
@@ -110,6 +115,7 @@ static freak_json_node *freak_json_typed(freak_json_document *d, int64_t view, i
 static void freak_json_dispose(freak_json_document *d) {
     for (size_t i = 0; d->node_heap && i < d->count; i++) {
         freak_json_node *n = &d->nodes[i];
+        if (n->kind != 5 && n->kind != 6) continue;
         if (n->capacity) free(n->edges);
         free(n->key_table);
     }
@@ -661,6 +667,7 @@ int64_t freak_json_document_make_array(int64_t doc) { freak_json_document *d = f
 int64_t freak_json_document_make_object(int64_t doc) { freak_json_document *d = freak_json_require(doc); return freak_json_view(d, freak_json_add_node(d, 6, 0)); }
 static unsigned freak_json_height(freak_json_document *d, uint32_t index) {
     freak_json_node *n = &d->nodes[index - 1]; unsigned height = 1;
+    if (n->kind != 5 && n->kind != 6) return height;
     for (uint32_t i = 0; i < n->count; i++) {
         unsigned child = 1 + freak_json_height(d, n->edges ? n->edges[i].child : index + 1 + i);
         if (child > height) height = child;
