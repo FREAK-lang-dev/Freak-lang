@@ -3413,6 +3413,19 @@ task v4_mir_call_args_payload_count(payload: word) -> int {
     give back count
 }
 
+-- Sequential readers advance to end_pos + 1. Keep empty and trailing
+-- fields consistent with v4_mir_call_args_payload_at, including its -1.
+task v4_mir_call_args_payload_end(payload: word, start_pos: int) -> int {
+    pilot end_pos = v4_index_of_from(payload, ",", start_pos)
+    if end_pos < 0 { give back payload.length() }
+    give back end_pos
+}
+
+task v4_mir_call_args_payload_read(payload: word, start_pos: int, end_pos: int) -> int {
+    if start_pos >= payload.length() { give back 0 - 1 }
+    give back word_to_int(v4_slice(payload, start_pos, end_pos))
+}
+
 task v4_mir_call_args_payload_at(payload: word, wanted: int) -> int {
     if payload == "" or wanted < 0 {
         give back 0 - 1

@@ -45,6 +45,33 @@ task v4_llvm_body_resource_run() -> void {
     -- A fragment join borrows its elements and releases its scratch array.
     pilot again = v4_codegen_llvm_body_line_from_mir(mir, body)
     v4_llvm_body_resource_assert(again == text, "repeat exact")
+    -- Non-contiguous IDs, numeric ordering, and a repeated child. The
+    -- sorted, reordered and no-scratch readers must emit each ID once.
+    pilot children = v4_codegen_llvm_fragment_new()
+    v4_codegen_llvm_collect_construct_children(children, mir, body, "1,2,10,99,111", 5)
+    pilot expected = v4_codegen_llvm_fragment_finish(children)
+    v4_llvm_body_resource_assert(expected.starts_with("  %rv.0.1 = ") and expected.contains("  %rv.0.111 = "), "ordered children")
+    pilot shuffled = "10,111,2,99,10,1"
+    children = v4_codegen_llvm_fragment_new()
+    v4_codegen_llvm_collect_construct_children(children, mir, body, shuffled, 6)
+    v4_llvm_body_resource_assert(v4_codegen_llvm_fragment_finish(children) == expected, "reordered children")
+    children = v4_codegen_llvm_fragment_new()
+    pilot holders = array_new()
+    pilot handle = array_new()
+    -- The resource fixture uses the LLVM 1024-live-array ceiling.
+    repeat until handle < 0 or array_len(holders) >= 1024 {
+        array_push(holders, word_from_int(handle))
+        handle = array_new()
+    }
+    v4_codegen_llvm_collect_construct_children(children, mir, body, shuffled, 6)
+    v4_llvm_body_resource_assert(handle < 0, "expected live-array ceiling")
+    pilot held = array_len(holders)
+    repeat until held <= 0 {
+        held -= 1
+        array_release(word_to_int(array_get(holders, held)))
+    }
+    array_release(holders)
+    v4_llvm_body_resource_assert(v4_codegen_llvm_fragment_finish(children) == expected, "no child order scratch")
     say "llvm-body-resource statements=12000 depth=2048 exact=true first-return=true"
 }
 
