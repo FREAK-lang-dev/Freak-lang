@@ -4789,10 +4789,11 @@ static int64_t freak_byte_buffer_slot_for_handle(int64_t handle) {
         return -1;
     }
     int64_t slot = (int64_t)(uint32_t)(raw & UINT64_C(0xffffffff));
-    uint32_t generation = (uint32_t)(raw >> 32) & FREAK_BYTE_BUFFER_GENERATION_MAX;
-    if (slot < 0 || slot >= freak_byte_buffer_count) return -1;
+    if (slot >= freak_byte_buffer_count) return -1;
     freak_byte_buffer_record* buffer = &freak_byte_buffers[slot];
-    if (!buffer->in_use || buffer->generation != generation) return -1;
+    /* The link field holds the exact live handle until release, and a
+       nonnegative free-list link or -1 afterwards. Domain was checked above. */
+    if (buffer->next_free != handle) return -1;
     return slot;
 }
 
@@ -4914,7 +4915,7 @@ static int64_t freak_byte_buffer_create_with_status(
     buffer->length = 0;
     buffer->capacity = 0;
     buffer->cursor = 0;
-    buffer->next_free = -1;
+    buffer->next_free = freak_byte_buffer_make_handle(slot, buffer->generation);
     buffer->status = initial_status;
     buffer->in_use = true;
     freak_word_foundation_audit_byte_buffer_create();
