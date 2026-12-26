@@ -23767,6 +23767,12 @@ def check_v4_native_patterns() -> None:
         ("tier3_check_route_builtin", "task confess(c: int) -> route {\n    route BadEnd\n}\ntask main() -> int {\n    check route confess(5) {\n"
          "        TrueRoute -> give back 1\n        _ -> give back 0\n    }\n    give back 0\n}\n",
          "check route needs route source|got route"),
+        # Arms are `pattern -> result`. A `=>` arm used to compile and match
+        # nothing, so the whole when silently did nothing.
+        ("tier3_when_fat_arrow", "task main() -> int {\n    pilot n = 3\n    when n {\n        3 => say 3\n        _ => say 0\n    }\n    give back 0\n}\n",
+         "when and check arms use -> not =>"),
+        ("tier3_check_fat_arrow", "task main() -> int {\n    pilot m: maybe<int> = some(3)\n    check m {\n        got v => say v\n"
+         "        nobody -> say 0\n    }\n    give back 0\n}\n", "when and check arms use -> not =>"),
     )
     for stem, text, reason in rejected_cases:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
@@ -23779,8 +23785,44 @@ def check_v4_native_patterns() -> None:
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
             raise RuntimeError(f"V4 pattern case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
+    # `=>` after closure parameters stays legal inside when and check arms.
+    arrows_source = RUNTIME_BUILD_ROOT / "tier3_when_closure_arrows.fk"
+    arrows_source.write_text(NATIVE_WHEN_CLOSURE_ARROWS, encoding="utf-8")
+    arrows_exe = RUNTIME_BUILD_ROOT / ("tier3_when_closure_arrows.exe" if sys.platform == "win32" else "tier3_when_closure_arrows.native")
+    arrows_exe.unlink(missing_ok=True)
+    arrows_built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(arrows_source), "-o", str(arrows_exe)],
+        label="V4 build command: when closure arrows", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if arrows_built.returncode != 0 or not arrows_exe.exists():
+        raise RuntimeError(f"V4 rejected closures inside when arms:\n{arrows_built.stdout}{arrows_built.stderr}")
+    arrows_ran = run_with_heartbeat([str(arrows_exe)], label="V4 when closure arrows execute", timeout_seconds=10, memory_limit_mb=128)
+    if arrows_ran.returncode != 0 or arrows_ran.stdout.replace("\r\n", "\n") != "6\n4\n":
+        raise RuntimeError(f"V4 closures inside when arms printed the wrong output: {arrows_ran.stdout!r}")
     print(f"V4 native patterns: run=exact exit={NATIVE_PATTERNS_EXIT} layout-probes={probes} "
-          f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)}")
+          f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)} closure-arrows=ok")
+
+
+# Closures keep their `=>` inside when and check arms (bible 1.8): the arm
+# arrow diagnostic only fires on a `=>` that sits directly in the arm list.
+NATIVE_WHEN_CLOSURE_ARROWS = """task main() {
+    pilot f = |x: int| => x + 1
+    pilot n = 3
+    when n {
+        1 -> say "one"
+        3 -> {
+            pilot h = |y: int| => y * f(y)
+            say h(2)
+        }
+        _ -> say "other"
+    }
+    pilot m: maybe<int> = some(n)
+    check m {
+        got v -> say f(v)
+        nobody -> say "none"
+    }
+}
+"""
 
 NATIVE_C_WIDTHS_HELPERS = """int cw_add_int(int a, int b) { return a + b; }
 unsigned cw_shift_uint(unsigned a) { return a << 4; }
