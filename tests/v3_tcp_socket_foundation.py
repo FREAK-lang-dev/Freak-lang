@@ -473,10 +473,11 @@ def exercise_connected_status(binary: Path, root: Path, *, timeout_case: bool) -
 
 
 def exercise_failure_statuses(binary: Path, root: Path) -> None:
+    # Bound but never listening, so a connection is refused. Closing it would
+    # let a suite running in parallel listen on the port before we connect.
     unused = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     unused.bind(("127.0.0.1", 0))
     refused_port = unused.getsockname()[1]
-    unused.close()
 
     occupied = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     # Raw reuse listener first, then managed listener: the managed endpoint
@@ -491,6 +492,7 @@ def exercise_failure_statuses(binary: Path, root: Path) -> None:
         )
     finally:
         occupied.close()
+        unused.close()
     assert executed.returncode == 0, executed.stdout + executed.stderr
     assert executed.stdout.strip().splitlines() == ["2", "4", "5", "1"], (
         executed.stdout,
