@@ -134,3 +134,45 @@ say "global-const-return-left-kind=" + v4_mir_rvalue_kind(v4_global_const_mir, v
 say "global-const-return-left-text=" + v4_mir_rvalue_text(v4_global_const_mir, v4_global_const_main_body, v4_global_const_return_left)
 say "global-const-return-left-ty=" + v4_mir_rvalue_ty(v4_global_const_mir, v4_global_const_main_body, v4_global_const_return_left)
 say "global-const-mir-diagnostics=" + word_from_int(v4_mir_diag_count(v4_global_const_mir))
+
+-- Compare completed subgraphs with a deliberately uncached walk on the
+-- same signature table. Each new initializer doubles the paths to C0.
+task v4_global_const_shared_walks() -> void {
+    pilot src = "fixed pilot C0: int = 0\n"
+    pilot i = 1
+    repeat until i > 8 {
+        pilot child = "C" + word_from_int(i - 1)
+        src = src + "fixed pilot C" + word_from_int(i) + ": int = " + child + " + " + child + "\n"
+        i += 1
+    }
+    src = src + "fixed pilot BOTH: int = C8 + C7\n"
+    pilot stream = v4_lex_text(1, src)
+    pilot tree = v4_parse_stream(1, stream)
+    pilot hir = v4_hir_lower_tree(1, tree)
+    pilot resolved = v4_resolve_lower_hir(1, hir)
+    pilot ty = v4_ty_lower_resolve(1, resolved)
+    pilot root = v4_ty_const_signature_id_for_name(ty, "BOTH")
+    pilot second = v4_ty_const_signature_id_for_name(ty, "C2")
+    if root < 0 or second < 0 or v4_ty_diag_count(ty) != 0 { panic("invalid shared constant fixture") }
+
+    pilot before = v4_ty_signature_index_lookup_probes
+    if v4_ty_const_cycle_path_for_sig(ty, root, "") != "" { panic("false cycle in uncached walk") }
+    pilot uncached = v4_ty_signature_index_lookup_probes - before
+    before = v4_ty_signature_index_lookup_probes
+    v4_ty_validate_const_cycles(ty)
+    pilot indexed = v4_ty_signature_index_lookup_probes - before
+    if indexed <= 0 or indexed >= uncached or v4_ty_diag_count(ty) != 0 { panic("shared dependencies were revisited") }
+    if v4_ty_const_cycle_path_for_sig(ty, second, "C0") != "C0|C2|C1|C0" { panic("ignored caller prefix") }
+
+    -- Model a duplicate recovery signature with the initializer of C2.
+    -- The first C0 is a literal. The second refers to C1 and back to C0.
+    pilot duplicate = v4_ty_add_signature(ty, "duplicate-C0", v4_ty_const_sig, "C0", "", v4_ty_signature_hir_item(ty, second))
+    if duplicate < 0 { panic("missing duplicate constant") }
+    v4_ty_validate_const_cycles(ty)
+    if v4_ty_diag_count(ty) != 1 { panic("lost duplicate constant cycle") }
+    pilot diag = v4_ty_diag(ty, 0)
+    if v4_diag_message(diag) != "Yuuko constant loop: fixed pilot C0 depends on itself via C0 -> C1 -> C0" { panic("wrong duplicate constant path") }
+    if v4_diag_span(diag) != v4_ty_const_name_span(ty, duplicate) { panic("wrong duplicate constant span") }
+}
+
+v4_global_const_shared_walks()

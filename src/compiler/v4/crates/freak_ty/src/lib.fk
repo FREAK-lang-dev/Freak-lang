@@ -7806,7 +7806,13 @@ task v4_ty_const_dep_name_at_token(ty_id: int, stream_id: int, token_id: int, st
     give back name
 }
 
+-- A caller may supply an arbitrary path prefix. Only the validation pass
+-- knows that each active name resolves to the corresponding signature.
 task v4_ty_const_cycle_path_for_sig(ty_id: int, sig_id: int, seen_consts: word) -> word {
+    give back v4_ty_const_cycle_walk(ty_id, sig_id, seen_consts, 0 - 1)
+}
+
+task v4_ty_const_cycle_walk(ty_id: int, sig_id: int, seen_consts: word, completed: int) -> word {
     if sig_id < 0 or sig_id >= v4_ty_signature_count(ty_id) {
         give back ""
     }
@@ -7814,6 +7820,10 @@ task v4_ty_const_cycle_path_for_sig(ty_id: int, sig_id: int, seen_consts: word) 
         give back ""
     }
 
+    if completed >= 0 {
+        pilot mark: word = array_get(completed, sig_id)
+        if mark == "1" { give back "" }
+    }
     pilot const_name = v4_ty_signature_name(ty_id, sig_id)
     pilot next_seen = v4_ty_const_cycle_seen_append(seen_consts, const_name)
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
@@ -7832,7 +7842,7 @@ task v4_ty_const_cycle_path_for_sig(ty_id: int, sig_id: int, seen_consts: word) 
             }
             pilot dep_sig = v4_ty_const_signature_id_for_name(ty_id, dep_name)
             if dep_sig >= 0 {
-                pilot dep_path = v4_ty_const_cycle_path_for_sig(ty_id, dep_sig, next_seen)
+                pilot dep_path = v4_ty_const_cycle_walk(ty_id, dep_sig, next_seen, completed)
                 if dep_path != "" {
                     give back dep_path
                 }
@@ -7840,23 +7850,63 @@ task v4_ty_const_cycle_path_for_sig(ty_id: int, sig_id: int, seen_consts: word) 
         }
         token_id += 1
     }
+    -- Never mark an active or failed walk. A cycle still needs the
+    -- first witness in token order, relative to each diagnosing root.
+    if completed >= 0 { array_set(completed, sig_id, "1") }
     give back ""
 }
 
+-- One flag per signature, local to this validation. A malformed name
+-- containing the path delimiter can alias a different active name, so
+-- keep the original walk for that entire file.
+task v4_ty_const_cycle_marks(ty_id: int, first_root: int, sig_count: int) -> int {
+    pilot completed = array_new()
+    if completed < 0 { give back 0 - 1 }
+    pilot sig = first_root
+    repeat until sig >= sig_count {
+        if v4_ty_sig_kind_is_root_binding(v4_ty_signature_kind(ty_id, sig)) {
+            pilot name = v4_ty_signature_name(ty_id, sig)
+            if name.contains("|") {
+                array_release(completed)
+                give back 0 - 1
+            }
+        }
+        sig += 1
+    }
+    if not v4_ty_child_handle_ensure_slot(completed, sig_count - 1, "0") {
+        array_release(completed)
+        give back 0 - 1
+    }
+    give back completed
+}
+
 task v4_ty_validate_const_cycles(ty_id: int) -> void {
+    pilot completed = 0 - 1
+    pilot attempted: bool = false
     pilot sig_id = 0
     pilot sig_count = v4_ty_signature_count(ty_id)
     repeat until sig_id >= sig_count {
         if v4_ty_sig_kind_is_root_binding(v4_ty_signature_kind(ty_id, sig_id)) {
-            pilot cycle_path = v4_ty_const_cycle_path_for_sig(ty_id, sig_id, "")
+            if not attempted {
+                completed = v4_ty_const_cycle_marks(ty_id, sig_id, sig_count)
+                attempted = true
+            }
+            pilot const_name = v4_ty_signature_name(ty_id, sig_id)
+            -- A duplicate root can see a cycle through the first binding
+            -- of its own name even if that binding is cycle-free.
+            pilot marks = completed
+            if marks >= 0 and v4_ty_const_signature_id_for_name(ty_id, const_name) != sig_id {
+                marks = 0 - 1
+            }
+            pilot cycle_path = v4_ty_const_cycle_walk(ty_id, sig_id, "", marks)
             if cycle_path != "" {
-                pilot const_name = v4_ty_signature_name(ty_id, sig_id)
                 pilot span = v4_ty_const_name_span(ty_id, sig_id)
                 v4_ty_add_error_diag(ty_id, span, "Yuuko constant loop: " + v4_ty_const_binding_prefix(ty_id, sig_id) + " " + const_name + " depends on itself via " + v4_ty_alias_cycle_chain_display(cycle_path), "break the constant cycle with a literal or a const task boundary")
             }
         }
         sig_id += 1
     }
+    if completed >= 0 { array_release(completed) }
 }
 
 -- A compile-time constant cannot read a bootstrap global: the global only
