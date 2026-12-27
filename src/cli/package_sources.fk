@@ -788,7 +788,8 @@ task package_lock_matches_graph(frozen: bool) -> bool {
 -- it just saved while the user runs the program. The lock is only held while
 -- the package graph is read, so the second command waits its turn. The
 -- runtime words every other failure (a folder that isn't private, a bad
--- name) differently, and those are reported at once.
+-- name) differently, and those are reported at once. Windows has one wording
+-- for a lock that is held and one that can't be opened, so it waits for both.
 fixed pilot PACKAGE_LOCK_WAIT_MS = 15000
 fixed pilot PACKAGE_LOCK_POLL_MS = 25
 -- A wait longer than this says what it is waiting for.
@@ -796,12 +797,18 @@ fixed pilot PACKAGE_LOCK_NOTE_MS = 1000
 
 task package_hold_graph_lock(private: int) -> int {
     pilot mut held = fs::lock_dir_ticket(private, "graph.lock")
+    -- by the clock: a busy machine sleeps longer than it was asked to
+    pilot started = time::monotonic_ns()
     pilot mut waited = 0
+    pilot mut noted = false
     repeat until fs::result_ok(held) or waited >= PACKAGE_LOCK_WAIT_MS or not fs::result_error(held).contains("lock is held") {
-        if waited == PACKAGE_LOCK_NOTE_MS { say_err("note: waiting for another freak command in this project to finish") }
+        if waited >= PACKAGE_LOCK_NOTE_MS and not noted {
+            say_err("note: waiting for another freak command in this project to finish")
+            noted = true
+        }
         fs::result_release(held)
         time::sleep(PACKAGE_LOCK_POLL_MS)
-        waited += PACKAGE_LOCK_POLL_MS
+        waited = (time::monotonic_ns() - started) / 1000000
         held = fs::lock_dir_ticket(private, "graph.lock")
     }
     give back held
