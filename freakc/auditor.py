@@ -2655,7 +2655,7 @@ def audit_conformance(paths: List[Path]) -> int:
         "doctor": (
             repo / "src" / "cli" / "doctor.fk",
             (
-                "modules_expected\\\": 18",
+                "modules_expected\\\": 19",
                 "files_expected\\\": 54",
                 "FREAK_V3_ABI",
                 "FREAK_V3_RUNTIME_API",
