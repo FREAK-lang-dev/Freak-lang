@@ -270,6 +270,12 @@ jobs:
           --smoke int_inline_codegen_smoke.fk
           --smoke borrowck_candidate_scaling_smoke.fk
 
+      # A real DLL, loaded by Python and by C# through DllImport. Linux runs
+      # the same checks on a .so in tests/v4_cli_route.py.
+      - name: Shared library from Python and C# (Windows)
+        if: runner.os == 'Windows'
+        run: python -u tests/v4_shared_library.py --work "$env:RUNNER_TEMP/v4-shared-library" --require-csharp
+
   # Linux arm64 native execution lane (release checklist tier 8). GitHub's
   # ubuntu-24.04-arm runners cost public repositories nothing extra, so this
   # lane runs on pull requests too: the native backend gates the macOS and

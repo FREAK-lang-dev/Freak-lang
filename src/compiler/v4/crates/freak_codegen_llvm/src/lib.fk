@@ -946,11 +946,25 @@ task v4_codegen_llvm_ffi_call_suffix(abi: word) -> word {
     give back " nounwind"
 }
 
+-- Shared libraries (build_llvm.fk's kind=shared). The library publishes each
+-- launched @extern_callback task of the entry file under its own C name: that
+-- name is the C-ABI trampoline's, and the FREAK body moves to freak.user.NAME
+-- as `main` does. The names are " a b " for the module being lowered, and ""
+-- for a program, whose symbols this never changes.
+pilot v4_codegen_llvm_shared_mode: bool = false
+pilot v4_codegen_llvm_shared_exports = ""
+-- Resolved per target at module assembly: `dllexport` on Windows. ELF has no
+-- such keyword; the linker's version script reads the freak.export notes.
+pilot v4_codegen_llvm_export_marker = "$DLLEXPORT$ "
+-- One line per exported name, read by the tools that write the link line.
+pilot v4_codegen_llvm_export_note = "; freak.export "
+
 task v4_codegen_llvm_callback_trampoline_name(task_name: word) -> word {
     give back v4_ty_extern_callback_trampoline_name(task_name)
 }
 
 task v4_codegen_llvm_callback_trampoline_symbol(task_name: word) -> word {
+    if v4_codegen_llvm_is_shared_export(task_name) { give back v4_codegen_llvm_symbol(task_name) }
     give back v4_codegen_llvm_symbol(v4_codegen_llvm_callback_trampoline_name(task_name))
 }
 
@@ -973,6 +987,12 @@ task v4_codegen_llvm_callback_trampoline_call_args(ty_id: int, sig_id: int) -> w
     give back v4_codegen_llvm_fragment_finish(parts)
 }
 
+-- What stands between `define` and the calling convention of a trampoline.
+task v4_codegen_llvm_callback_trampoline_storage(task_name: word) -> word {
+    if v4_codegen_llvm_is_shared_export(task_name) { give back v4_codegen_llvm_export_marker }
+    give back ""
+}
+
 task v4_codegen_llvm_callback_trampoline_line(mir_id: int, ty_id: int, sig_id: int, abi: word) -> word {
     if v4_codegen_llvm_signature_has_c_width_key(ty_id, sig_id) { give back v4_codegen_llvm_c_width_trampoline_line(mir_id, ty_id, sig_id, abi) }
     pilot cc = v4_codegen_llvm_calling_convention(abi)
@@ -984,7 +1004,7 @@ task v4_codegen_llvm_callback_trampoline_line(mir_id: int, ty_id: int, sig_id: i
     pilot call_args = v4_codegen_llvm_callback_trampoline_call_args(ty_id, sig_id)
     pilot freak_cc = v4_codegen_llvm_calling_convention(v4_ty_signature_call_abi(ty_id, sig_id))
 
-    pilot header = "define " + cc + " " + return_ty + " " + tramp_symbol + "(" + named_params + ") nounwind {\n"
+    pilot header = "define " + v4_codegen_llvm_callback_trampoline_storage(task_name) + cc + " " + return_ty + " " + tramp_symbol + "(" + named_params + ") nounwind {\n"
     pilot body = "entry:\n"
     if return_ty == "void" {
         body = body + "  tail call " + freak_cc + " void " + target_symbol + "(" + call_args + ")\n"
@@ -1680,7 +1700,7 @@ task v4_codegen_llvm_c_width_trampoline_line(mir_id: int, ty_id: int, sig_id: in
     if freak_ret == "void" { body = body + "  " + call + "\n  ret void\n" } else if ret_key == "" { body = body + "  %r = " + call + "\n  ret " + freak_ret + " %r\n" } else {
         body = body + "  %r = " + call + "\n  %n = call $T." + ret_key + "$ @freak.cabi.narrow." + ret_key + "(" + freak_ret + " %r)\n  ret $T." + ret_key + "$ %n\n"
     }
-    give back "define " + cc + " " + c_ret + " " + v4_codegen_llvm_callback_trampoline_symbol(task_name) + "(" + params + ") nounwind {\n" + body + "}"
+    give back "define " + v4_codegen_llvm_callback_trampoline_storage(task_name) + cc + " " + c_ret + " " + v4_codegen_llvm_callback_trampoline_symbol(task_name) + "(" + params + ") nounwind {\n" + body + "}"
 }
 
 task v4_codegen_llvm_signature_named_params(ty_id: int, sig_id: int) -> word {
@@ -1878,6 +1898,61 @@ task v4_codegen_llvm_is_c_library_name(name: word) -> bool {
     give back v4_codegen_llvm_c_names.contains(" " + name + " ")
 }
 
+task v4_codegen_llvm_shared_enable() -> void { v4_codegen_llvm_shared_mode = true }
+
+task v4_codegen_llvm_is_shared_export(name: word) -> bool {
+    if v4_codegen_llvm_shared_exports == "" { give back false }
+    give back v4_codegen_llvm_shared_exports.contains(" " + name + " ")
+}
+
+-- Collects the exported names; "" or why the library cannot be built.
+task v4_codegen_llvm_shared_collect(ty_id: int) -> word {
+    v4_codegen_llvm_shared_exports = ""
+    if not v4_codegen_llvm_shared_mode { give back "" }
+    pilot names = " "
+    pilot sig_id = 0
+    repeat until sig_id >= v4_ty_signature_count(ty_id) {
+        if v4_codegen_llvm_should_emit_callback_trampoline(ty_id, sig_id) and v4_ty_signature_is_library_export(ty_id, sig_id) {
+            pilot name = v4_ty_signature_name(ty_id, sig_id)
+            -- C, C# and linker scripts spell the name, so it must be a C one.
+            if v4_codegen_llvm_symbol(name) != "@" + name { give back "a shared library cannot export " + name + ": C names use only a-z, A-Z, 0-9 and _" }
+            -- The runtime inside the library calls these itself.
+            if name == "main" or name == "DllMain" or name.starts_with("freak_") or v4_codegen_llvm_is_c_library_name(name) { give back "a shared library cannot export " + name + ": the C library or the FREAK runtime uses that name; rename the task" }
+            names = names + name + " "
+        }
+        sig_id += 1
+    }
+    if names == " " { give back "a shared library exports nothing here; write @extern_callback(\"C\") above a `launch task` in the file you build" }
+    v4_codegen_llvm_shared_exports = names
+    give back ""
+}
+
+task v4_codegen_llvm_shared_export_notes() -> word {
+    pilot out = ""
+    pilot start = 1
+    pilot at = 1
+    repeat until at >= v4_codegen_llvm_shared_exports.length() {
+        if v4_codegen_llvm_shared_exports.char_at(at) == " " {
+            out = out + v4_codegen_llvm_export_note + v4_slice(v4_codegen_llvm_shared_exports, start, at) + "\n"
+            start = at + 1
+        }
+        at += 1
+    }
+    give back out
+}
+
+-- A library has no main: what a program's main does before the user's code
+-- runs when the library is loaded, before any exported task can be called.
+-- There are no arguments, and globals live as long as the process.
+task v4_codegen_llvm_shared_entry(mir_id: int) -> word {
+    pilot out = "define internal void @freak.library.load() " + "{" + "\nentry:\n" + v4_codegen_llvm_policy_entry_line() + v4_codegen_llvm_bootstrap_entry_line(mir_id)
+    if v4_mir_module_init_body(mir_id) >= 0 { out = out + "  call void " + v4_codegen_llvm_callable_symbol(mir_id, v4_mir_module_init_name) + "()\n" }
+    out = out + "  ret void\n}\n"
+    -- 65535 is LLVM's default constructor priority, as Clang gives C's.
+    out = out + "@llvm.global_ctors = appending global [1 x " + "{" + " i32, ptr, ptr }] [" + "{" + " i32, ptr, ptr } " + "{" + " i32 65535, ptr @freak.library.load, ptr null }]\n"
+    give back out + v4_codegen_llvm_shared_export_notes()
+}
+
 -- The source entry remains a normal FREAK task. Only the generated C entry
 -- knows argc/argv and the runtime setup ABI; calls to source main stay FREAK.
 task v4_codegen_llvm_callable_symbol(mir_id: int, name: word) -> word {
@@ -1885,6 +1960,7 @@ task v4_codegen_llvm_callable_symbol(mir_id: int, name: word) -> word {
         give back "@freak.user.main"
     }
     if v4_codegen_llvm_is_c_library_name(name) and v4_codegen_llvm_find_mir_body(mir_id, name) >= 0 { give back "@freak.user." + name }
+    if v4_codegen_llvm_is_shared_export(name) { give back "@freak.user." + name }
     give back v4_codegen_llvm_symbol(name)
 }
 
@@ -1980,7 +2056,7 @@ task v4_codegen_llvm_use_symbol_value(mir_id: int, text: word) -> word {
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot trampoline = v4_ty_extern_callback_export_symbol_name(ty_id, text)
     if trampoline != "" {
-        give back v4_codegen_llvm_symbol(trampoline)
+        give back v4_codegen_llvm_callback_trampoline_symbol(text)
     }
     pilot sig_id = v4_ty_task_signature_id_for_name(ty_id, text)
     if sig_id >= 0 { give back v4_codegen_llvm_signature_symbol(mir_id, ty_id, sig_id) }
@@ -6064,12 +6140,14 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         v4_codegen_llvm_active_word_borrow = v4_mir_transform_borrow_id(mir_id)
     }
     pilot ty_id = v4_mir_ty_id(mir_id)
+    -- Before any symbol is spelled: exported tasks change theirs.
+    pilot shared_error = v4_codegen_llvm_shared_collect(ty_id)
     v4_codegen_llvm_lower_signatures(codegen_id, mir_id, ty_id)
     v4_codegen_llvm_lower_calls(codegen_id, mir_id)
     -- Seal every module fact together. MIR IDs may be reused on restore;
     -- emitted bodies must never mix with globals from a different MIR epoch.
-    pilot native_error = ""
-    if not owned_words { native_error = v4_codegen_llvm_native_word_error(mir_id) }
+    pilot native_error = shared_error
+    if not owned_words and native_error == "" { native_error = v4_codegen_llvm_native_word_error(mir_id) }
     if native_error == "" { native_error = v4_codegen_llvm_native_mir_error(mir_id) }
     if owned_words and native_error == "" { native_error = v4_codegen_llvm_owned_word_error(mir_id) }
     if native_error == "" { native_error = v4_codegen_llvm_native_entry_error(mir_id) }
@@ -12345,6 +12423,7 @@ task v4_codegen_llvm_word_globals(mir_id: int) -> word {
 }
 
 task v4_codegen_llvm_native_entry_error(mir_id: int) -> word {
+    if v4_codegen_llvm_shared_mode { give back "" }
     pilot main_id = v4_codegen_llvm_find_mir_body(mir_id, "main")
     if main_id < 0 {
         -- A script initializer gets a generated entry that sets up args.
@@ -12713,6 +12792,7 @@ task v4_codegen_llvm_sealed_body_calling_convention(line: word) -> word {
     -- A module-private task (v4_codegen_llvm_body_linkage) names its linkage first.
     pilot cc_start = 7
     if line.starts_with("define internal ") { cc_start = 16 }
+    if line.starts_with("define " + v4_codegen_llvm_export_marker) { cc_start = 7 + v4_codegen_llvm_export_marker.length() }
     pilot end_pos = cc_start
     repeat until end_pos >= line.length() or line.char_at(end_pos) == " " or line.char_at(end_pos) == "\n" or line.char_at(end_pos) == "\r" or line.char_at(end_pos) == "\t" {
         end_pos += 1
@@ -13076,6 +13156,7 @@ task v4_codegen_llvm_policy_entry_line() -> word {
 }
 
 task v4_codegen_llvm_native_entry(mir_id: int) -> word {
+    if v4_codegen_llvm_shared_mode { give back v4_codegen_llvm_shared_entry(mir_id) }
     pilot main_id = v4_codegen_llvm_find_mir_body(mir_id, "main")
     -- A bootstrap-mode script without main runs its root statements only.
     if main_id < 0 and v4_mir_module_init_body(mir_id) >= 0 {
@@ -13730,7 +13811,7 @@ task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
     pilot parts = v4_codegen_llvm_fragment_new()
     v4_codegen_llvm_fragment_push(parts, "target triple = \"" + v4_target_spec_triple(target_spec) + "\"\n\n")
     pilot entry: word = array_get(v4_codegen_llvm_native_entry_lines, codegen_id)
-    if entry != "" { v4_codegen_llvm_fragment_push(parts, "declare void @freak_llvm_setup_args(i64, i64)\n") }
+    if entry != "" and not v4_codegen_llvm_shared_mode { v4_codegen_llvm_fragment_push(parts, "declare void @freak_llvm_setup_args(i64, i64)\n") }
     if entry.contains("@freak_v4_panic_policy(") { v4_codegen_llvm_fragment_push(parts, "declare void @freak_v4_panic_policy(i32)\n") }
     pilot globals: word = array_get(v4_codegen_llvm_word_global_lines, codegen_id)
     if globals != "" {
@@ -13748,7 +13829,7 @@ task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
     repeat until decl_id >= v4_codegen_llvm_decl_count(codegen_id) {
         pilot line = v4_codegen_llvm_decl_line(codegen_id, decl_id)
         pilot symbol = v4_codegen_llvm_decl_symbol(codegen_id, decl_id)
-        pilot supplied: bool = (entry != "" and symbol == "@freak_llvm_setup_args") or (globals != "" and symbol == "@freak_llvm_say")
+        pilot supplied: bool = (entry != "" and not v4_codegen_llvm_shared_mode and symbol == "@freak_llvm_setup_args") or (globals != "" and symbol == "@freak_llvm_say")
         pilot first = decl_id
         if line.starts_with("declare ") {
             if declaration_index >= 0 { first = v4_codegen_llvm_decl_symbol_index_lookup(codegen_id, declaration_index, symbol) } else {
@@ -13802,6 +13883,11 @@ task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
     pilot body_id = 0
     repeat until body_id >= v4_codegen_llvm_body_count(codegen_id) {
         pilot body_text = v4_codegen_llvm_ptrsize_redirect(v4_codegen_llvm_body_line(codegen_id, body_id), redirected)
+        if v4_codegen_llvm_shared_mode {
+            pilot export_storage = ""
+            if v4_target_spec_triple(target_spec).contains("windows") { export_storage = "dllexport " }
+            body_text = body_text.replace(v4_codegen_llvm_export_marker, export_storage)
+        }
         if body_text.contains("@freak.cabi.narrow.") or body_text.contains("@freak.cabi.widen.") { helpers_used = true }
         v4_codegen_llvm_fragment_push(parts, "\n")
         v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_abi_resolve(v4_codegen_llvm_c_width_resolve_text(body_text, target_spec), array_get(v4_codegen_llvm_shape_lines, codegen_id), target_spec))

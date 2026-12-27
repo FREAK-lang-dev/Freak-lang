@@ -4386,6 +4386,18 @@ task v4_ty_extern_callback_export_symbol_name(ty_id: int, task_name: word) -> wo
     give back v4_ty_extern_callback_trampoline_name(task_name)
 }
 
+-- Whether a shared library publishes the task: a launched, non-generic
+-- @extern_callback task of the entry file. Imported modules keep theirs.
+task v4_ty_signature_is_library_export(ty_id: int, sig_id: int) -> bool {
+    if not v4_ty_signature_has_extern_callback(ty_id, sig_id) { give back false }
+    if v4_ty_signature_type_generic_count(ty_id, sig_id) != 0 { give back false }
+    pilot hir_id = v4_ty_signature_hir_id(ty_id)
+    pilot item = v4_ty_signature_hir_item(ty_id, sig_id)
+    if v4_hir_item_visibility(hir_id, item) != v4_visibility_universe { give back false }
+    if not v4_module_build_active() { give back true }
+    give back v4_module_at_offset(v4_span_start(v4_hir_item_span(hir_id, item))) == 0
+}
+
 task v4_ty_normalize_call_abi(abi: word) -> word {
     if abi == "" {
         give back ""

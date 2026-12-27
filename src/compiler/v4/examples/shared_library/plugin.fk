@@ -1,0 +1,85 @@
+-- A native plugin: freak build plugin.fk --v4 --shared makes plugin.dll on
+-- Windows and libplugin.so on Linux. Host.cs loads it with DllImport, as a
+-- Unity script does. tests/v4_shared_library.py builds and calls both.
+use std::ffi::{c_int, c_float, c_bool}
+
+-- C# calls every launched @extern_callback task by its own name.
+@extern_callback("C")
+launch task add(a: c_int, b: c_int) -> c_int { give back a + b }
+
+@extern_callback("C")
+launch task lerp(from: c_float, to: c_float, amount: c_float) -> c_float { give back from + (to - from) * amount }
+
+@extern_callback("C")
+launch task is_even(value: c_int) -> c_bool { give back value % 2 == 0 }
+
+-- A C# array: C# keeps it in place for the call, FREAK changes it there.
+@extern_callback("C")
+launch task scale_all(values: *mut c_float, count: c_int, by: c_float) -> void {
+    trust me "C# passes an array of count floats and holds it for the call" on my honor as .ace {
+        pilot mut index = 0
+        repeat until index >= count {
+            pilot slot = values.offset(index)
+            slot.write(slot.read() * by)
+            index += 1
+        }
+    }
+}
+
+-- Text from C#: UTF-8 bytes and how many there are.
+task text_from(data: *const tiny, length: int) -> word {
+    pilot buffer = ByteBuffer::with_capacity(length)
+    trust me "C# passes length readable bytes" on my honor as .ace {
+        pilot mut index = 0
+        repeat until index >= length {
+            buffer.write_byte(data.offset(index).read())
+            index += 1
+        }
+    }
+    pilot text = buffer.to_word()
+    buffer.release()
+    give back text
+}
+
+-- Text to C#: copied into the caller's buffer. Gives back the bytes the whole
+-- text needs, so C# can tell when its buffer was too small.
+task text_into(text: word, out: *mut tiny, capacity: int) -> int {
+    pilot buffer = ByteBuffer::new()
+    buffer.write_word(text)
+    pilot length = buffer.length()
+    trust me "C# passes capacity writable bytes" on my honor as .ace {
+        pilot mut index = 0
+        repeat until index >= length or index >= capacity {
+            out.offset(index).write(buffer.read_byte())
+            index += 1
+        }
+    }
+    buffer.release()
+    give back length
+}
+
+@extern_callback("C")
+launch task greet(name: *const tiny, name_length: c_int, out: *mut tiny, capacity: c_int) -> c_int {
+    pilot greeting = "Hello, " + text_from(name, name_length) + "!"
+    give back text_into(greeting, out, capacity)
+}
+
+-- FREAK calls back into C#, for progress or for Debug.Log.
+@extern_callback("C")
+launch task count_down(from: c_int, tick: extern [C] task(left: c_int) -> void) -> void {
+    pilot mut left = from
+    repeat until left < 0 {
+        tick(left)
+        left -= 1
+    }
+}
+
+-- Not launched, so C# cannot see it.
+@extern_callback("C")
+task private_helper(value: c_int) -> c_int { give back value }
+
+-- Runs with `freak run plugin.fk --v4`; a library never calls it.
+task main() -> int {
+    say word_from_int(add(2, 3))
+    give back 0
+}

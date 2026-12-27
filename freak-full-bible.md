@@ -3865,6 +3865,11 @@ Rules:
   }
   ```
 
+- `freak build --v4 --shared` builds a shared library (`.so` on Linux, DLL on
+  Windows). It exports each `launch`ed `@extern_callback` task of the built
+  file under the task's own name, with the ABI the annotation names. Nothing
+  else in the library is visible, no `task main` is needed, and root values
+  are set when the library is loaded.
 - A callback must catch FREAK panics before returning to the OS. If a panic reaches a foreign callback boundary, the process aborts.
 - The compiler emits a warning when an `extern` block declares a known stack-unwinder import — `setjmp`/`_setjmp`/`sigsetjmp`/`__sigsetjmp`, `longjmp`/`_longjmp`/`siglongjmp`, the Itanium `_Unwind_*` and `__cxa_*` primitives, or the Windows `RaiseException` — detected either by the member name or by an `@link_name("...")` override. These primitives can transfer control past FREAK destructors and the `@extern_callback` panic-boundary contract. Wrap them in a C shim that converts the non-local jump into an integer error code and expose only a `result<T, E>`-returning safe wrapper. Low-level code that genuinely needs these primitives (kernel modules, JIT trampolines, coroutine engines) may opt out of the warning with `@allow_unwinder` on the individual extern member or on the entire extern block.
 - OS handles are resources. Wrap them in shapes with explicit `drop` behavior or standard-library RAII wrappers.

@@ -187,7 +187,7 @@ task cli_compiler_default() -> word {
 task cli_v4_takes_flag(flag: word) -> bool {
     if not flag.starts_with("-") and flag != "+03" { give back true }
     if flag == "-o" or flag == "-g" or flag == "+03" or flag == "--output" or flag == "--emit-llvm" { give back true }
-    if flag == "--lto" or flag == "--tlto" or flag == "--flto" or flag == "--size-sections" or flag == "--bootstrap-root" { give back true }
+    if flag == "--lto" or flag == "--tlto" or flag == "--flto" or flag == "--size-sections" or flag == "--shared" or flag == "--bootstrap-root" { give back true }
     if flag == "--O0" or flag == "--O1" or flag == "--O2" or flag == "--O3" { give back true }
     if flag == "--locked" or flag == "--offline" or flag == "--frozen" { give back true }
     if flag == "--timings" or flag.starts_with("--timings=") { give back true }
@@ -345,6 +345,15 @@ task cli_v4_prepare_graph(given_source: word) -> word {
     give back ""
 }
 
+-- game.dll or libgame.so beside the source: the names Windows, Linux and
+-- C#'s DllImport("game") look for.
+task cli_v4_library_path(stem: word, windows: bool) -> word {
+    if windows { give back stem + ".dll" }
+    pilot mut at = package_path_byte_length(stem)
+    repeat until at == 0 or stem.char_at(at - 1) == "/" or (cli_is_windows() and stem.char_at(at - 1) == "\\") { at -= 1 }
+    give back stem.substring(0, at) + "lib" + stem.substring(at, package_path_byte_length(stem) - at) + ".so"
+}
+
 -- What cli_v4_read_flags read from the command line, or why it refused it.
 pilot mut cli_v4_refusal = ""
 pilot mut cli_v4_source = ""
@@ -362,6 +371,7 @@ pilot mut cli_v4_lto = ""
 pilot mut cli_v4_plus03 = false
 pilot mut cli_v4_size_sections = false
 pilot mut cli_v4_debug_lines = false
+pilot mut cli_v4_shared = false
 pilot mut cli_v4_program_arg_start = 0
 
 task cli_v4_refuse(message: word) -> bool {
@@ -387,6 +397,7 @@ task cli_v4_read_flags(subcmd: word, src_file: word, flag_start: int, args_cnt: 
     cli_v4_plus03 = false
     cli_v4_size_sections = false
     cli_v4_debug_lines = false
+    cli_v4_shared = false
     cli_v4_program_arg_start = args_cnt
     pilot builds = subcmd == "build" or subcmd == "run"
     pilot mut index = flag_start
@@ -428,6 +439,9 @@ task cli_v4_read_flags(subcmd: word, src_file: word, flag_start: int, args_cnt: 
         } else if flag == "--size-sections" {
             if not builds { give back cli_v4_refuse("--size-sections is only valid for build and run") }
             cli_v4_size_sections = true
+        } else if flag == "--shared" {
+            if subcmd != "build" { give back cli_v4_refuse("--shared is only valid for freak build; a library has no main to run") }
+            cli_v4_shared = true
         } else if flag == "-g" {
             -- DWARF line tables, as V3.5's LB10 writes for every build;
             -- the V4 route asks for them (the module is unchanged without).
@@ -471,7 +485,7 @@ task cli_v4_read_flags(subcmd: word, src_file: word, flag_start: int, args_cnt: 
         } else if cli_v4_source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
             cli_v4_source = flag
         } else if flag != "--v4" {
-            give back cli_v4_refuse(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, -g, --target=TRIPLE, --emit-llvm, --manifest-path=PATH, --locked, --offline, --frozen, --timings[=MODE] and --bootstrap-root")
+            give back cli_v4_refuse(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, --shared, -g, --target=TRIPLE, --emit-llvm, --manifest-path=PATH, --locked, --offline, --frozen, --timings[=MODE] and --bootstrap-root")
         }
         index += 1
     }
@@ -543,7 +557,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             cli_v4_output = cli_strip_fk(cli_v4_source)
             -- The program's suffix follows the target it is linked for.
             -- The default program suffix follows the target, not the host.
-            if cli_v4_emit_llvm { cli_v4_output = cli_v4_output + ".ll" } else if cli_link_is_windows(cli_v4_cross) { cli_v4_output = cli_v4_output + ".exe" }
+            if cli_v4_emit_llvm { cli_v4_output = cli_v4_output + ".ll" } else if cli_v4_shared { cli_v4_output = cli_v4_library_path(cli_v4_output, cli_link_is_windows(cli_v4_cross)) } else if cli_link_is_windows(cli_v4_cross) { cli_v4_output = cli_v4_output + ".exe" }
         }
         destination = cli_v4_absolute(cli_v4_output)
         if destination == "" {
@@ -559,6 +573,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             if cli_v4_lto != "off" { process::command_arg(command, "--lto=" + cli_v4_lto) }
             if cli_v4_size_sections { process::command_arg(command, "--size-sections") }
         }
+        if cli_v4_shared { process::command_arg(command, "--shared") }
         if cli_v4_debug_lines { process::command_arg(command, "-g") }
     }
     if cli_v4_cross != "" { process::command_arg(command, "--target=" + cli_v4_cross) }

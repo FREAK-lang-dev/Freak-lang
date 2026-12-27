@@ -30,6 +30,7 @@ import sys
 
 import compiler_choice
 import v4_package_route
+import v4_shared_library
 
 # The four native freak_target triples (src/compiler/v4/crates/freak_target).
 # Literal on purpose: the test pins the CLI contract, not the crate's list.
@@ -370,6 +371,7 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
         result = freak(*args, expect=1)
         assert message in text(result.stdout), (args, text(result.stdout))
     checks.append(f"{len(refusals)} named refusals")
+    checks += v4_shared_library.verify_cli(cli, {**env, "FREAK_CLANG": clang}, work / "shared", windows_clang(clang))
     checks.append(cross_links(freak, links, work, clang, Path(env["FREAK_HOME"]) / "v4" / "runtime"))
     return {"status": "pass", "checks": checks}
 
