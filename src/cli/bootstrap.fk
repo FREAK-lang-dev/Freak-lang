@@ -1257,7 +1257,7 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
         process::command_arg(check_command, "check")
         process::command_arg(check_command, cli_host_path_join(stage_root, "native-corpus-00.fk"))
         pilot checked = cli_bootstrap_capture(check_command, 120000, CLI_BOOTSTRAP_TOOL_LIMIT, "native preview frontend probe")
-        if not checked.starts_with("FREAK V4 preview: checked ") { cli_bootstrap_fail("native preview check did not validate its source") }
+        if not checked.starts_with("FREAK V4: checked ") { cli_bootstrap_fail("native preview check did not validate its source") }
     }
     if cli_bootstrap_error == "" {
         pilot launcher_hash = cli_bootstrap_hash_file(launcher)
@@ -1278,6 +1278,6 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     fs::result_release(parent)
     if published { fs::result_release(owned) } else { cli_bootstrap_cleanup(owned) }
     if cli_bootstrap_error != "" { give back false }
-    say "Verified native V4 preview: " + destination
+    say "Verified native V4 compiler: " + destination
     give back true
 }
