@@ -3888,7 +3888,7 @@ Rules:
   }
   ```
 
-- `freak build --v4 --shared` builds a shared library (`.so` on Linux, DLL on
+- `freak build --shared` builds a shared library (`.so` on Linux, DLL on
   Windows). It exports each `launch`ed `@extern_callback` task of the built
   file under the task's own name, with the ABI the annotation names. Nothing
   else in the library is visible, no `task main` is needed, and root values

@@ -1,4 +1,4 @@
--- A native plugin: freak build plugin.fk --v4 --shared makes plugin.dll on
+-- A native plugin: freak build plugin.fk --shared makes plugin.dll on
 -- Windows and libplugin.so on Linux. Host.cs loads it with DllImport, as a
 -- Unity script does. tests/v4_shared_library.py builds and calls both.
 use std::ffi::{c_int, c_float, c_bool}
@@ -78,7 +78,7 @@ launch task count_down(from: c_int, tick: extern [C] task(left: c_int) -> void) 
 @extern_callback("C")
 task private_helper(value: c_int) -> c_int { give back value }
 
--- Runs with `freak run plugin.fk --v4`; a library never calls it.
+-- Runs with `freak run plugin.fk`; a library never calls it.
 task main() -> int {
     say word_from_int(add(2, 3))
     give back 0

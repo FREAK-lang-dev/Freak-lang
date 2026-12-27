@@ -199,7 +199,7 @@ def verify(build: Builder, work: Path, require_csharp: bool = False) -> list[str
 
 
 def verify_cli(cli: Path, env: dict[str, str], work: Path, windows_clang: str) -> list[str]:
-    """`freak build --v4 --shared` through the installed CLI and its launcher."""
+    """`freak build --shared` through the installed CLI and its launcher."""
     def freak(*args: str, cwd: Path = work, extra: dict[str, str] | None = None) -> tuple[int, str]:
         ran = subprocess.run([str(cli), *args], cwd=cwd, env={**env, "NO_COLOR": "1", **(extra or {})},
                              capture_output=True, timeout=300)
@@ -220,9 +220,10 @@ def verify_cli(cli: Path, env: dict[str, str], work: Path, windows_clang: str) -
     names.mkdir()
     shutil.copy2(work / "importing.fk", names)
     shutil.copy2(work / "helper.fk", names)
-    # The default name, and the profiles that link differently.
+    # The default name and compiler, and the profiles that link differently.
     for options in ((), ("--opt=0",), ("--lto",), ("--size-sections",)):
-        status, printed = freak("build", "importing.fk", "--v4", "--shared", *options, cwd=names)
+        status, printed = freak("build", "importing.fk", "--shared", *options, cwd=names,
+                                extra={"FREAK_DEFAULT_COMPILER": ""})
         assert status == 0, (options, printed)
         built = names / "libimporting.so"
         assert exported(built) == {"quad"}, (options, exported(built))
@@ -232,8 +233,9 @@ def verify_cli(cli: Path, env: dict[str, str], work: Path, windows_clang: str) -
         built.unlink()
     checks.append("shared library: libNAME.so by default; --opt=0, --lto and --size-sections link and run")
 
-    status, printed = freak("run", "importing.fk", "--v4", "--shared", cwd=names)
-    assert status != 0 and "a library has no main to run" in printed, printed
+    for compiler in ("--v4", "--v3.5"):
+        status, printed = freak("run", "importing.fk", compiler, "--shared", cwd=names)
+        assert status != 0 and "a library has no main to run" in printed, (compiler, printed)
     status, printed = freak("build", "importing.fk", "--v3.5", "--shared", cwd=names)
     assert status != 0 and "with V4 only" in printed, printed
     checks.append("shared library: freak run and --v3.5 refuse --shared by name")
