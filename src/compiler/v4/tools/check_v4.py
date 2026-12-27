@@ -22773,6 +22773,13 @@ def check_v4_native_std() -> None:
     print(f"V4 native std: programs={len(NATIVE_STD_PROGRAMS)} run=exact rejections={len(NATIVE_STD_REJECTED)}")
 
 
+# Limit for one build that joins std/time.fk, the largest std module. The
+# self-host lane's stage 1 compiler is unoptimized and shares the runner with
+# the other checks: it took 460 s for the contract on 2026-12-27, where the
+# release V4 takes 3 s. Lower it when V4's front end gets faster.
+NATIVE_STD_LARGE_BUILD_SECONDS = 900
+
+
 # std/ through Meiya (tier 4 row "std/ files borrow-clean under Meiya").
 # A `use std::<m>::*` probe joins a module whole, so Meiya checks every task
 # of it; each probe must reach codegen with no diagnostic. The inventory is
@@ -22821,7 +22828,7 @@ def check_v4_native_std_meiya() -> None:
         built = run_with_heartbeat(
             [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm",
              "--std-root", str(home / "std")],
-            label=f"V4 std Meiya: {name}", timeout_seconds=300, memory_limit_mb=1024,
+            label=f"V4 std Meiya: {name}", timeout_seconds=NATIVE_STD_LARGE_BUILD_SECONDS, memory_limit_mb=1024,
         )
         text = built.stdout + built.stderr
         refused = NATIVE_STD_MEIYA_REFUSED.get(name)
@@ -22899,14 +22906,11 @@ def check_v4_native_std_time() -> None:
     """std::time through V4: V3.5's own contract file, unchanged, as a strict program."""
     sys.path.insert(0, str(ROOT / "tests"))
     import v3_std_time  # noqa: E402  (the shared output check)
-    # The largest program in this group (2,600 lines with std/time.fk). A stage 1
-    # compiler built without optimization needs minutes for it while the other
-    # checks share the runner, so its limit is wider than theirs.
     executable = RUNTIME_BUILD_ROOT / ("tier4_std_time" + (".exe" if sys.platform == "win32" else ".native"))
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
         [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(v3_std_time.CONTRACT), "-o", str(executable)],
-        label="V4 build command: std::time contract", timeout_seconds=900, memory_limit_mb=1024,
+        label="V4 build command: std::time contract", timeout_seconds=NATIVE_STD_LARGE_BUILD_SECONDS, memory_limit_mb=1024,
     )
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the std::time contract:\n{built.stdout}{built.stderr}")
