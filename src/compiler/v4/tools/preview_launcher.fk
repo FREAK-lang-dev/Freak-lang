@@ -863,6 +863,11 @@ task preview_publish_dsym_file(owned: int, stage_root: word, from: word, parent:
     give back true
 }
 
+-- The most the runtime reads into memory at once (64 MiB), and rwxr-xr-x
+-- (0755), what Clang gives a program under the usual umask.
+pilot PREVIEW_PROGRAM_MAX_BYTES = 67108864
+pilot PREVIEW_PROGRAM_MODE = 493
+
 -- Move a finished file out of the private staging directory to where the user
 -- asked for it. Any folder the user can write is fine, whoever owns it or can
 -- write there too: a D: drive, a container's bind mount, a shared folder. A
@@ -880,14 +885,21 @@ task preview_place(owned: int, stage_root: word, staged: word, to: word) -> int 
     pilot hidden = fs::rename_relative_new_checked(owned, staged, owned, secret)
     if not fs::result_ok(hidden) {
         fs::result_release(hidden)
-        -- File systems without a no-replace rename: rename by path, then make
-        -- sure through the held directory that it was our file.
-        pilot moved = fs::rename_checked(preview_join(stage_root, staged), from)
-        if not fs::result_ok(moved) { give back moved }
-        fs::result_release(moved)
-        pilot ours = fs::read_relative_bytes_limit_ticket(owned, secret, 1)
-        if fs::result_missing(ours) { give back ours }
-        fs::result_release(ours)
+        -- File systems without a no-replace rename: copy it, also through the
+        -- held directory.
+        pilot read = fs::read_relative_bytes_limit_ticket(owned, staged, PREVIEW_PROGRAM_MAX_BYTES)
+        if not fs::result_ok(read) { give back read }
+        pilot bytes: ByteBuffer = fs::result_bytes(read)
+        fs::result_release(read)
+        pilot written = fs::write_relative_bytes_checked(owned, secret, bytes)
+        bytes.release()
+        if not fs::result_ok(written) { give back written }
+        fs::result_release(written)
+        if staged == preview_program_name() and not preview_target_windows() {
+            pilot executable = fs::set_mode_relative_checked(owned, secret, PREVIEW_PROGRAM_MODE)
+            if not fs::result_ok(executable) { give back executable }
+            fs::result_release(executable)
+        }
     } else { fs::result_release(hidden) }
     pilot placed = fs::rename_new_checked(from, to)
     if fs::result_ok(placed) or fs::result_completed(placed) or fs::exists(to) { give back placed }
