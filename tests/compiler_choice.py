@@ -40,11 +40,20 @@ READY = 'edition = "alternative-4"\n'
 OLD = 'edition = "alternative-3"\n'
 
 
+def own(path: Path) -> None:
+    """A CI token makes Administrators the owner of what it creates on Windows,
+    and Hangar writes a lock file only into a project the user owns."""
+    if os.name == "nt":
+        user = subprocess.check_output(["whoami"], text=True).strip()
+        subprocess.run(["icacls", str(path), "/setowner", user, "/T", "/Q"], check=True, capture_output=True)
+
+
 def write(root: Path, files: dict[str, str]) -> Path:
     for relative, body in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8")
+    own(root)
     return root
 
 
@@ -81,6 +90,7 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     flag_lists_agree(Path(__file__).resolve().parents[1])
     work.mkdir(parents=True)
     work = work.resolve()
+    own(work)
     default = {**env, "NO_COLOR": "1"}
     default.pop("FREAK_DEFAULT_COMPILER", None)
     pinned = {**default, "FREAK_DEFAULT_COMPILER": "v3.5"}
