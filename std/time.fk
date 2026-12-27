@@ -320,6 +320,8 @@ impl TimeText {
         pilot i = at
         if i < 0 { give back TimeRead { at: -1, n: 0 } }
         repeat while i - at < high and time_is_digit(self.byte(i)) {
+            -- No date or length needs nine digits, and this can't overflow.
+            if n > 99999999 { give back TimeRead { at: -1, n: 0 } }
             n = n * 10 + self.byte(i) - 48
             i += 1
         }
@@ -500,9 +502,12 @@ task time_link_target(path: word) -> word {
     give back out
 }
 
--- What `tzutil /g` says: a Windows zone name.
+-- What `tzutil /g` says: a Windows zone name. It's asked for by its full path,
+-- so another tzutil.exe on PATH never runs.
 task time_tzutil() -> word {
-    pilot ask = process::command_new("tzutil.exe")
+    pilot windows = process::env("SystemRoot")
+    if windows == "" { windows = "C:\\Windows" }
+    pilot ask = process::command_new(windows + "\\System32\\tzutil.exe")
     process::command_arg(ask, "/g")
     pilot status = process::command_run(ask, 10000, 4096, 4096)
     pilot out = ""
@@ -833,24 +838,33 @@ task duration_parse(source: word) -> DurationRead {
     if days > 10675199 or hour.at == -1 or hour.n > 23 or text.byte(hour.at) != 58 { give back time_no_duration() }
     pilot minute = text.read_int(hour.at + 1, 1, 2)
     if minute.at == -1 or minute.n > 59 { give back time_no_duration() }
-    -- The longest one that fits is a little under 10675199.02:49.
-    if days == 10675199 and hour.n * 60 + minute.n > 167 { give back time_no_duration() }
+    -- The longest one that fits is 10675199.02:48:05.4775807.
+    if days == 10675199 and hour.n * 60 + minute.n > 168 { give back time_no_duration() }
     pilot stop = minute.at
     pilot ticks = days * TIME_DAY + hour.n * TIME_HOUR + minute.n * TIME_MIN
+    pilot more = 0
     if text.byte(stop) == 58 {
         pilot second = text.read_int(stop + 1, 1, 2)
         if second.at == -1 or second.n > 59 { give back time_no_duration() }
         stop = second.at
-        ticks += second.n * TIME_SEC
+        more = second.n * TIME_SEC
         if text.byte(stop) == 46 {
             pilot rest = text.read_fraction(stop + 1, 1, 7)
             if rest.at < 0 { give back time_no_duration() }
             stop = rest.at
-            ticks += rest.n
+            more += rest.n
         }
     }
     if stop != text.data.byte_length() { give back time_no_duration() }
-    if negative { ticks = 0 - ticks }
+    pilot room = 9223372036854775807 - ticks
+    if negative {
+        -- Below zero there is room for one tick more.
+        if more - 1 > room { give back time_no_duration() }
+        ticks = 0 - ticks - more
+    } else {
+        if more > room { give back time_no_duration() }
+        ticks += more
+    }
     give back DurationRead { duration: duration_ticks(ticks), worked: true }
 }
 
@@ -1059,7 +1073,11 @@ impl DateTime {
 
     -- Real time: an hour is an hour, also when the clocks change on the way.
     task plus(self, by: Duration) -> DateTime { give back self.leap(by.ticks) }
-    task minus(self, by: Duration) -> DateTime { give back self.leap(0 - by.ticks) }
+    task minus(self, by: Duration) -> DateTime {
+        -- Longer than all of time, and the shortest Duration has no opposite.
+        if time_far(by.ticks, TIME_LAST - TIME_FIRST) { give back self.plus(by) }
+        give back self.leap(0 - by.ticks)
+    }
     task add_ms(self, n: int) -> DateTime { give back self.leap_units(n, TIME_MS) }
     task add_seconds(self, n: int) -> DateTime { give back self.leap_units(n, TIME_SEC) }
     task add_minutes(self, n: int) -> DateTime { give back self.leap_units(n, TIME_MIN) }
@@ -1132,7 +1150,10 @@ impl DateTime {
     }
 
     task offset(self) -> Duration { give back duration_ticks(self.shift * TIME_SEC) }
-    task time_zone(self) -> TimeZone { give back TimeZone { id: self.zone } }
+    task time_zone(self) -> TimeZone {
+        if self.trouble != 0 { give back TimeZone { id: TIME_NO_ZONE } }
+        give back TimeZone { id: self.zone }
+    }
     task zone_name(self) -> word { give back time_zone_name(self.zone) }
     -- EET, EEST, GMT...
     task zone_short(self) -> word { give back time_clock_name(self.zone, time_clock_at(self.zone, time_floor(self.moment, TIME_SEC))) }
@@ -1548,7 +1569,9 @@ task time_read_exact(text: TimeText, pattern: TimeText) -> TimeParts {
     pilot size = pattern.data.byte_length()
     pilot at = 0
     pilot i = 0
-    pilot half = -1
+    -- AM is 1, PM is 2. Is the hour told on a 12-hour clock?
+    pilot half = 0
+    pilot twelve = false
     pilot weekday = -1
     if size == 0 { give back p }
     if size == 2 and pattern.data.byte_at(0) == 37 { i = 1 }
@@ -1592,8 +1615,10 @@ task time_read_exact(text: TimeText, pattern: TimeText) -> TimeParts {
             if c == 77 { p.m = part.n }
             if c == 100 { p.d = part.n }
             if c == 72 or c == 104 { p.h = part.n }
-            if c == 104 and (part.n == 0 or part.n > 12) { give back p }
-            if c == 104 and half < 0 { half = 0 }
+            if c == 104 {
+                if part.n > 12 { give back p }
+                twelve = true
+            }
             if c == 109 { p.mi = part.n }
             if c == 115 { p.s = part.n }
             at = part.at
@@ -1649,10 +1674,13 @@ task time_read_exact(text: TimeText, pattern: TimeText) -> TimeParts {
         i += n
     }
     if at != text.data.byte_length() { give back p }
-    if half >= 0 {
+    if twelve {
         p.h = p.h % 12
         if half == 2 { p.h += 12 }
     }
+    -- 03 PM on a 24-hour clock contradicts itself.
+    if half == 1 and p.h > 11 { give back p }
+    if half == 2 and p.h < 12 { give back p }
     if weekday >= 0 and p.m >= 1 and p.m <= 12 {
         if time_weekday(time_days_from(p.y, p.m, p.d)) != weekday { give back p }
     }

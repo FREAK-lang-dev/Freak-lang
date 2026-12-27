@@ -62,6 +62,8 @@ task curses() -> void {
     holds("huge months", datetime_epoch().add_months(-9223372036854775807).cursed())
     holds("huge ms", datetime_from_ms(9223372036854775807).cursed())
     holds("stays cursed", datetime_utc(2026, 13, 1, 0, 0, 0).add_days(1).add_months(1).to_utc().cursed())
+    holds("its zone stays cursed", datetime_in("Mars/Olympus", 2026, 1, 1, 0, 0, 0).time_zone().at(2026, 1, 1, 0, 0, 0).cursed())
+    holds("shortest duration off", datetime_epoch().minus(duration_ticks(-9223372036854775807 - 1)).cursed())
     holds("fine", not datetime_epoch().cursed())
     same("bad pattern", "(cursed: 'q' isn't a date format)", datetime_epoch().format("q"))
 }
@@ -144,6 +146,12 @@ task reading() -> void {
     same("exact", "2026-12-26T20:10:00+02:00", datetime_parse_exact("26/12/2026 8:10 PM", "dd/MM/yyyy h:mm tt", "Europe/Bucharest").iso())
     same("exact names", "2026-12-05T00:00:00Z", datetime_parse_exact("December 5, 2026", "MMMM d, yyyy", "UTC").iso())
     holds("wrong weekday", datetime_parse_exact("Sun, 26 Dec 2026", "ddd, dd MMM yyyy", "UTC").cursed())
+    holds("too many digits", datetime_parse_exact("99999999999999999999", "yyyyyyyyyyyyyyyyyyyy", "UTC").cursed())
+    same("padded year", "2026-01-01T00:00:00Z", datetime_parse_exact("00000000000000002026", "yyyyyyyyyyyyyyyyyyyy", "UTC").iso())
+    same("PM on a 24-hour clock", "2026-12-26T13:00:00Z", datetime_parse_exact("2026-12-26 13 PM", "yyyy-MM-dd HH tt", "UTC").iso())
+    holds("hour 25 PM", datetime_parse_exact("2026-12-26 25 PM", "yyyy-MM-dd HH tt", "UTC").cursed())
+    holds("03 PM on a 24-hour clock", datetime_parse_exact("2026-12-26 03 PM", "yyyy-MM-dd HH tt", "UTC").cursed())
+    same("12 AM", "2026-12-26T00:00:00Z", datetime_parse_exact("2026-12-26 12 AM", "yyyy-MM-dd hh tt", "UTC").iso())
     holds("left over", datetime_parse_exact("2026-12-26 x", "yyyy-MM-dd", "UTC").cursed())
 }
 
@@ -160,6 +168,10 @@ task lengths() -> void {
     pilot read = duration_parse("1.02:03:04.5")
     holds("reads", read.worked)
     same("read", "1.02:03:04.5000000", read.duration.text())
+    same("longest", "10675199.02:48:05.4775807", duration_parse("10675199.02:48:05.4775807").duration.text())
+    same("shortest", "-10675199.02:48:05.4775808", duration_parse("-10675199.02:48:05.4775808").duration.text())
+    pilot over = duration_parse("10675199.02:48:05.4775808")
+    holds("a tick too long", not over.worked)
     pilot bad = duration_parse("25:00")
     holds("refuses", not bad.worked)
 }
@@ -191,7 +203,7 @@ task clocks() -> void {
     pilot wall = datetime_utc_now()
     pilot unix = time_unix()
     pilot raw = time::now_ms()
-    holds("now", raw - wall.to_ms() >= 0 and raw - wall.to_ms() < 60000 and raw / 1000 - unix < 60)
+    holds("now", raw - wall.to_ms() >= 0 and raw - wall.to_ms() < 60000 and raw / 1000 - unix >= 0 and raw / 1000 - unix < 60)
     sleep_until(wall.clone())
     same("local zone from FREAK_TIME_ZONE", process::env("FREAK_TIME_ZONE"), timezone_local().name())
     same("today", "00:00:00", datetime_today().time_of_day().text())
