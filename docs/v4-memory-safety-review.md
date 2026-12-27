@@ -7,31 +7,32 @@ mechanism and tests behind it in V4, and lists the holes. It ends with
 recommended wording. The row stays open until the maintainer (TeRiRi) signs
 off.
 
-Checked at `main` `6d4c065e` (2026-12-05), Linux x86_64, Clang 18. Every repro
-below was built with `python3 src/compiler/v4/tools/build_v4.py X.fk -o X` and run
-there.
+First checked at `main` `6d4c065e` (2026-12-05), Linux x86_64, Clang 18, where
+every repro in 3.1 was built and run. Updated 2026-12-27 after the fixes in
+section 3: the corpus counts, 3.2 to 3.6 and section 5 describe that state.
 
 ## Verdict
 
-**V4 is not yet memory safe as a whole, and the shipping compiler is less so.**
+**No memory error that V4 accepts in safe code is known.** Safe code is code
+outside `trust me` and outside C itself.
 
-- V4's checker (Meiya) and runtime checks cover the safe language well: 451
-  safety cases at the time of the review, 0 failures, and generated-code
-  sanitizer gates in CI. The review found memory errors that every V4 stage
-  accepted (a dangling loan, a double transfer, loans and moves hidden by a
-  shadowed name, and two ways to free a list under a live loan); Meiya now
-  refuses all of them (3.1). No accepted memory error is known today, but some
-  forms are still stopped only by a codegen fence (3.2).
-- `extern` calls are not gated behind `trust me` in V4, although bible 16.1
-  says calling a foreign symbol is unsafe.
-- `freak build` (V3.5, what users run today) checks ownership only behind
-  `--strict-borrow`, and then only mutability and single-owner moves. Its
-  default is "leak-everything". The claim reads as a property of the language
-  people install; for that compiler it is not true.
+- V4's checker (Meiya) and runtime checks cover the safe language: 855 safety
+  cases with no failure, run again under AddressSanitizer, LeakSanitizer and
+  UBSan in CI. The review found memory errors that every V4 stage accepted (a
+  dangling loan, a double transfer, loans and moves hidden by a shadowed name,
+  and two ways to free a list under a live loan); Meiya refuses all of them
+  (3.1). The forms that only a codegen fence stopped are now refused by the
+  checker (3.2).
+- A call into C needs `trust me`, as bible 16.1 says (3.4).
+- This is testing and review, not a proof. A new hole is a bug to fix and a
+  safety case to add.
+- V3.5 checks ownership only behind `--strict-borrow`, and then only mutability
+  and single-owner moves. Its default is "leak-everything". The claim is about
+  V4 and must not be made for V3.5.
 
-Recommendation: do not say "memory safe" unqualified until the "Before the
-claim" list at the end is closed. Use the wording in "Recommended README
-wording" now.
+Recommendation: the claim can be made for V4 once item 4 of "Before the claim"
+holds and the maintainer signs. Until then use the wording in "Recommended
+README wording".
 
 ## 1. Where the claim is made
 
@@ -67,37 +68,39 @@ Scoop manifests, the install scripts and the editor extensions do not either.
 
 ### Evidence
 
-**Safety corpus** (`tests/v4_safety`, run in V4 CI on every PR). Run for this
-review with the cached compiler:
+**Safety corpus** (`tests/v4_safety`, run in V4 CI on every PR, its programs a
+second time with `--sanitize`):
 
 ```
 python3 -u tests/v4_safety/run_safety.py --compiler build/v4_smoke/v35_seed/freak_v4_compiler/freak_v4_compiler
-V4 safety: cases=451 pass=435 known=16 fail=0 xpass=0 elapsed=10.0s known-issues=#245,#248,#249,#250,#251
+V4 safety: cases=855 pass=849 known=6 fail=0 xpass=0 known-issues=#251
 ```
 
 | Area | Cases | Pass | Known (issue) |
 |---|---|---|---|
-| `borrowck_moves` | 49 | 49 | |
-| `borrowck_lends` | 61 | 61 | |
-| `borrowck_lifetimes` | 28 | 28 | |
-| `borrowck_closures` | 32 | 31 | 1 (#248) |
-| `bounds` | 23 | 21 | 2 (#249, #250) |
-| `numeric` | 26 | 22 | 4 (#249, #250) |
-| `init` | 5 | 2 | 3 (#245) |
-| `option_result` | 39 | 39 | |
-| `exhaustiveness` | 13 | 13 | |
-| `unsafe` | 48 | 48 | |
-| `ffi` | 23 | 23 | |
-| `shared` | 24 | 24 | |
-| `dyn` | 37 | 37 | |
-| `mutability` | 8 | 8 | |
-| `types` | 26 | 26 | |
-| `diagnostics` | 9 | 3 | 6 (#251, wording only) |
-| **Total** | **451** | **435** | **16** |
+| `borrowck_closures` | 61 | 61 |  |
+| `borrowck_lends` | 99 | 99 |  |
+| `borrowck_lifetimes` | 43 | 43 |  |
+| `borrowck_moves` | 93 | 93 |  |
+| `bounds` | 33 | 33 |  |
+| `conformance` | 64 | 64 |  |
+| `diagnostics` | 30 | 24 | 6 (#251, wording only) |
+| `dyn` | 65 | 65 |  |
+| `exhaustiveness` | 17 | 17 |  |
+| `ffi` | 30 | 30 |  |
+| `init` | 20 | 20 |  |
+| `modules` | 33 | 33 |  |
+| `mutability` | 8 | 8 |  |
+| `numeric` | 37 | 37 |  |
+| `option_result` | 46 | 46 |  |
+| `shared` | 62 | 62 |  |
+| `types` | 66 | 66 |  |
+| `unsafe` | 48 | 48 |  |
+| **Total** | **855** | **849** | **6** |
 
 A known case states the correct behaviour for an open bug; if it starts
-passing, the run fails (XPASS) so the fix removes the marker. The open PRs of
-the Replaces V3 line add more (#414: 5 numeric cases, #416: 19 module cases).
+passing, the run fails (XPASS) so the fix removes the marker. The six left are
+about the wording or position of a refusal (#251), not about what is refused.
 
 **Generated-code sanitizer and ownership gates** (`.github/workflows/v4-ci.yml`,
 18 steps named "sanitizer"). Generated programs and the C runtime helpers they
@@ -241,22 +244,22 @@ corrupting the heap. It is
 defense in depth, not a proof: it covers owned words only, and #324 and the
 list cases were dangling reads it cannot see.
 
-### 3.2 Caught only by a codegen fence
+### 3.2 Caught only by a codegen fence. Closed.
 
-The checker accepts these; codegen refuses them by name today, so no binary is
-produced. Each becomes a soundness hole as soon as codegen learns the form.
-Removing any of these fences must come with the checker fix.
+The checker accepted these and codegen refused them by name, so no binary was
+produced, but each would have become a soundness hole as soon as codegen
+learned the form. The checker now refuses them, so `freak check` and the
+language server say so too.
 
-- **#245 (P1)** reading an uninitialized local (`pilot a: int` then `give back
-  a`) passes TY, MIR and Meiya; codegen stops with `native rvalue not yet
-  supported: Unknown`. `freak check` and the language server accept it.
-- **#248 (P2)** `||` zero-parameter closures lower to `Unknown` and skip
-  capture checks.
-- **#326 (P2)** a loan pushed into `List<(lend mut Ship, int)>` gets no
-  diagnostic; Meiya marks the body `blocked` silently, and the codegen fence
-  `native aggregate lend slots are not yet supported` hides it.
-- **#274 (P1)** is fixed: control flow inside index operands, map keys, literal
-  fields and store targets runs in source order
+- **#245 (P1)** reading a local that may be uninitialized is refused on every
+  path that can reach the read (`init/`).
+- **#248 (P2)** `||` closures without parameters go through the same capture
+  checks as any other closure (`borrowck_closures/zero_param_*`).
+- **#326 (P2)** a loan pushed into a list or map, directly or inside a tuple or
+  shape, is refused as `Meiya cannot store a lend inside a list yet`
+  (`borrowck_lends/`).
+- **#274 (P1)** control flow inside index operands, map keys, literal fields and
+  store targets runs in source order
   (`option_result/list_index_short_circuit_run`,
   `option_result/list_index_question_run`). It used to run short-circuits
   eagerly, then was fenced.
@@ -266,37 +269,24 @@ Removing any of these fences must come with the checker fix.
 - **#299 (P1)** is fixed: `and` / `or` in shape and route constructor fields
   skip the right side (`option_result/literal_field_short_circuit_run`). They
   used to evaluate both.
-- **#249 (P2)** out-of-range literals and fractional indexes pass the
-  frontend and are refused only by the native backend.
-- **#250 (P2)** runtime safety failures use three exit paths (panic exit 101,
-  trap exit 1, word abort 134). Not unsafe, but a supervisor cannot tell a
-  safety stop from a normal failure by status alone.
+- **#249 (P2)** is fixed: literals out of their type's range and fractional
+  indexes are refused by the checker (`numeric/`, `bounds/`).
+- **#250 (P2)** is fixed: every runtime safety stop (panic, trap, dead word)
+  exits with status 101, so a supervisor can tell it from a normal failure.
 
 ### 3.4 By design: the perimeter fence
 
 - **`trust me` and raw pointers.** Gated by honor level and covered by 48
   `unsafe` cases. Code inside is unchecked by definition; `freak audit-trust`
   lists the blocks.
-- **FFI calls are not gated.** Bible 16.1: "Importing a symbol is safe; calling
-  it is unsafe unless the imported task is wrapped by a standard-library API
-  that proves the contract." V4 accepts a call outside `trust me`:
-
-  ```fk
-  extern [C] {
-      task abs(v: std::ffi::c_int) -> std::ffi::c_int
-  }
-
-  task main() {
-      say abs(0 - 42)
-  }
-  ```
-
-  builds and prints `42`. Only the signature types are checked. The bible's own
-  `count_byte` example in 16.1 also calls an extern outside `trust me`, so the
-  spec contradicts itself. **Decided (TeRiRi,
-  2026-12-24):** extern calls are gated behind `trust me`, as 16.1 says, and the
-  bible's example is corrected to match. Not built yet. V3.5 gates neither
-  calls nor its pointer helpers (bible 16, V3.5 note).
+- **Calls into C need `trust me`** (bible 16.1; decided by TeRiRi,
+  2026-12-24). Calling a task declared in an `extern` block, or a C function
+  pointer, outside a `trust me` block is `call to C needs a trust me block`.
+  Any honor level will do. `freak audit-trust` lists the C calls of each block.
+  Exempt: `std` and V4's own bootstrap sources, which wrap C behind safe tasks
+  and are part of what is reviewed, and packages of edition `alternative-3`,
+  because V3.5 has no `trust me`. A V4 program that depends on such a package
+  trusts its C calls unseen. Evidence: `ffi/extern_call_*`.
 - **Foreign code** is outside the checker in every design; a C library can
   corrupt memory regardless.
 
@@ -315,8 +305,8 @@ Removing any of these fences must come with the checker fix.
 ### 3.6 Coverage gaps in the gates
 
 - Valgrind is manual (section 2).
-- The sanitizer gates cover selected generated programs and runtime helpers;
-  the safety corpus itself runs its `run` cases without sanitizers.
+- The sanitizers see a bug only when a program runs into it; the refusals in the
+  corpus are checked by their diagnostics alone.
 - V3.5 `--strict-borrow` is opt-in and not run over `std/` (which is not
   BC-clean), so the shipping compiler's checker covers user code only when
   asked.
@@ -336,8 +326,8 @@ For the README "Memory Safety" section, keep the Phase 1 text for V3.5 and add:
 
 > The V4 compiler checks ownership, loans and lifetimes on every build (not
 > behind a flag), checks bounds and integer overflow at run time, and fences
-> raw pointers behind `trust me`. Its safety corpus is 451 programs. It is not
-> yet a guarantee: open soundness issues are listed in
+> raw pointers and calls into C behind `trust me`. Its safety corpus is 855 programs. What it
+> does not cover is listed in
 > [docs/v4-memory-safety-review.md](docs/v4-memory-safety-review.md).
 
 This review changes no claim text itself; the wording above is for the
@@ -351,15 +341,13 @@ The README can say "memory safe" (meaning: safe code, outside `trust me` and
 reads of uninitialized or dead memory) when all of these hold:
 
 1. #324 and #270 fixed in Meiya, with safety cases. Done.
-2. #245 fixed in the checker (definite initialization), not only fenced at
-   codegen; same for #248 and #326.
-3. Extern calls gated behind `trust me` (3.4; decided by TeRiRi, 2026-12-24),
-   and the bible made consistent.
+2. #245, #248 and #326 fixed in the checker, not only fenced at codegen. Done.
+3. Calls into C gated behind `trust me`, and the bible made consistent. Done.
 4. V4 is the compiler `freak build` runs by default (the Replaces V3 line), or
-   the claim is scoped to V4 in words.
+   the claim is scoped to V4 in words. Open.
 5. The safety corpus has no known case in the `borrowck_*`, `init` and
-   `bounds` areas except wording (#251).
-6. Optional but cheap: a CI job that runs the safety corpus's `run` cases with
-   `-fsanitize=address,undefined` or valgrind.
+   `bounds` areas except wording (#251). Done.
+6. Optional: a CI job that runs the safety corpus under sanitizers. Done.
 
-Sign-off: TeRiRi. Decided 2026-12-24: the fixes come first, then the claim.
+Sign-off: TeRiRi. Decided 2026-12-24: the fixes come first, then the claim. Not
+signed yet.
