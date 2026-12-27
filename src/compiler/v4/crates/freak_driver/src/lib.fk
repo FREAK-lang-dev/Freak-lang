@@ -2139,10 +2139,10 @@ task v4_module_graph_prelude_tasks(text: word) -> word {
     pilot idx = 0
     pilot length = text.length()
     repeat until idx > length {
-        if idx == length or text.byte_at(idx) == 10 { -- line end
+        if idx == length or v4_code_at(text, idx) == 10 { -- line end
             pilot line = ""
             -- Only a line that starts with l or t can declare a task.
-            pilot initial = text.byte_at(line_start)
+            pilot initial = v4_code_at(text, line_start)
             if initial == 108 or initial == 116 { line = v4_slice(text, line_start, idx) }
             if line.starts_with("launch ") { line = v4_slice(line, 7, line.length()) }
             if line.starts_with("task ") {

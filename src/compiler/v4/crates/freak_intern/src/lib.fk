@@ -127,7 +127,7 @@ task v4_intern_add_list(table: int, list: word) -> void {
     pilot length = list.length()
     repeat until i > length {
         -- Past the last byte the answer is -1, which also ends a word.
-        pilot byte = list.byte_at(i)
+        pilot byte = v4_code_at(list, i)
         if byte == 32 or byte < 0 {
             if i > start { v4_intern(table, v4_slice(list, start, i)) }
             start = i + 1

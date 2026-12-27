@@ -354,9 +354,9 @@ task v4_lex_char_at(text: word, pos: int) -> word {
     give back text.char_at(pos)
 }
 
--- Character classes work on byte values. The word forms take one character;
+-- Character classes work on character codes. The word forms take one character;
 -- the _at forms read a position of the source without making a word for it.
--- Outside the text both answer false (byte_at gives -1).
+-- Outside the text both answer false (v4_code_at gives -1).
 task v4_lex_byte_is_digit(code: int) -> bool {
     give back code >= 48 and code <= 57
 }
@@ -392,16 +392,16 @@ task v4_lex_is_ident_continue(ch: word) -> bool {
 }
 
 task v4_lex_digit_at(text: word, pos: int) -> bool {
-    give back v4_lex_byte_is_digit(text.byte_at(pos))
+    give back v4_lex_byte_is_digit(v4_code_at(text, pos))
 }
 
 task v4_lex_ident_start_at(text: word, pos: int) -> bool {
-    pilot code = text.byte_at(pos)
+    pilot code = v4_code_at(text, pos)
     give back v4_lex_byte_is_alpha(code) or code == 95
 }
 
 task v4_lex_ident_continue_at(text: word, pos: int) -> bool {
-    give back v4_lex_byte_is_ident_continue(text.byte_at(pos))
+    give back v4_lex_byte_is_ident_continue(v4_code_at(text, pos))
 }
 
 task v4_lex_number_suffix_has_boundary(text: word, pos: int) -> bool {
@@ -602,12 +602,12 @@ task v4_lex_is_horizontal_space(ch: word) -> bool {
 }
 
 task v4_lex_horizontal_space_at(text: word, pos: int) -> bool {
-    pilot code = text.byte_at(pos)
+    pilot code = v4_code_at(text, pos)
     give back code == 32 or code == 9 or code == 13
 }
 
 task v4_lex_newline_at(text: word, pos: int) -> bool {
-    give back text.byte_at(pos) == 10
+    give back v4_code_at(text, pos) == 10
 }
 
 task v4_lex_is_newline(ch: word) -> bool {
@@ -1058,7 +1058,7 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
             pilot string_start = pos
             pilot closed = false
             repeat until pos >= text_len or closed {
-                pilot str_code = text.byte_at(pos)
+                pilot str_code = v4_code_at(text, pos)
                 if str_code == 34 {
                     closed = true
                 } else if str_code == 92 {

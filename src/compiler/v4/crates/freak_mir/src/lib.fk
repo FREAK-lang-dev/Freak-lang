@@ -1722,8 +1722,12 @@ task v4_mir_block_part(block_record: word, wanted: int) -> word {
     pilot start_pos = 0
     pilot i = 0
     pilot length = block_record.length()
+    -- Bytes and positions agree only in ASCII text (see v4_code_at).
+    pilot by_byte: bool = length == block_record.byte_length()
     repeat until i >= length {
-        if block_record.byte_at(i) == 124 { -- |
+        pilot code = 0
+        if by_byte { code = block_record.byte_at(i) } else { code = v4_code_at(block_record, i) }
+        if code == 124 { -- |
             if part == wanted {
                 give back v4_slice(block_record, start_pos, i)
             }
