@@ -1,5 +1,6 @@
 -- V4 extern callback boundary bridge smoke fixture.
 -- Verification prepends the V4 crates before this file.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_extern_callback_bridge_good_source() -> word {
     pilot hook_braces = "{" + " on_tick: cb " + "}"

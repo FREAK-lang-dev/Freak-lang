@@ -7,8 +7,8 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = malloc(8)
     trust me "load" on my honor as .cadet {
+        pilot p = malloc(8)
         pilot v: int = p.read()
     }
     give back 0

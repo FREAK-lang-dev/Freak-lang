@@ -1,4 +1,6 @@
 -- All independent native failure cases are selected into one source per process.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
+
 task v4_checked_numeric_native_source(case_id: int) -> word {
     if case_id == 0 { give back "\ntask main() -> int " + "{" + " pilot left=9223372036854775807; pilot right=1; left + right;\n give back 0 " + "}" + "\n\n" }
     if case_id == 1 { give back "\ntask main() -> int " + "{" + " pilot left=-9223372036854775808; pilot right=1; left - right;\n give back 0 " + "}" + "\n\n" }

@@ -18,6 +18,6 @@ task hero() -> int {
 }
 
 task main() {
-    say c_abs(0 - 42)
+    trust me "abs reads no memory" { say c_abs(0 - 42) }
     say old() + hero()
 }

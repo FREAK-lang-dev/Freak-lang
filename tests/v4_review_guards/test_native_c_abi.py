@@ -71,16 +71,18 @@ class NativeCAbi(unittest.TestCase):
 @extern_callback("C")
 task identity(value: std::ffi::c_isize) -> std::ffi::c_isize { give back value }
 task main() -> int {
-    if echo_isize(0 - 4294967338) != 0 - 4294967338 { give back 1 }
-    if same_isize(4294967338) != 4294967338 { give back 2 }
-    if echo_size(4294967338) != 4294967338 { give back 3 }
-    if echo_float(1.5) != 1.5 { give back 4 }
-    if echo_double(42.125) != 42.125 { give back 5 }
-    if accept_ptr(echo_ptr(probe_ptr())) != 42 { give back 6 }
-    touch_void()
-    if count_void() != 1 { give back 7 }
-    if invoke_callback(identity, 0 - 4294967338) != 0 - 4294967338 { give back 8 }
-    if invoke_callback(identity, 4294967338) != 4294967338 { give back 9 }
+    trust me "the helpers match these declarations" {
+        if echo_isize(0 - 4294967338) != 0 - 4294967338 { give back 1 }
+        if same_isize(4294967338) != 4294967338 { give back 2 }
+        if echo_size(4294967338) != 4294967338 { give back 3 }
+        if echo_float(1.5) != 1.5 { give back 4 }
+        if echo_double(42.125) != 42.125 { give back 5 }
+        if accept_ptr(echo_ptr(probe_ptr())) != 42 { give back 6 }
+        touch_void()
+        if count_void() != 1 { give back 7 }
+        if invoke_callback(identity, 0 - 4294967338) != 0 - 4294967338 { give back 8 }
+        if invoke_callback(identity, 4294967338) != 4294967338 { give back 9 }
+    }
     give back 42
 }
 '''
@@ -110,14 +112,16 @@ task main() -> int {
 @extern_callback("C")
 task twice(value: std::ffi::c_short) -> std::ffi::c_short { give back value * 2 }
 task main() -> int {
-    pilot small: tiny = 250t
-    pilot flag: bool = true
-    pilot half: float32 = 0.5
-    -- sum_varargs answers 1 when C read exactly the promoted values.
-    if sum_varargs(4, small, flag, half, 0 - 4294967338) != 1 { give back 1 }
-    if apply_short(twice, 0 - 300) != 0 - 600 { give back 2 }
-    pilot negate = negate_pointer()
-    if negate(0 - 32768) != 0 - 32768 { give back 3 }
+    trust me "the helpers match these declarations" {
+        pilot small: tiny = 250t
+        pilot flag: bool = true
+        pilot half: float32 = 0.5
+        -- sum_varargs answers 1 when C read exactly the promoted values.
+        if sum_varargs(4, small, flag, half, 0 - 4294967338) != 1 { give back 1 }
+        if apply_short(twice, 0 - 300) != 0 - 600 { give back 2 }
+        pilot negate = negate_pointer()
+        if negate(0 - 32768) != 0 - 32768 { give back 3 }
+    }
     give back 42
 }
 '''
@@ -177,7 +181,7 @@ short (*negate_pointer(void))(short) { return negate; }
             ("impl_local", 'shape A { marker: int }\nimpl A { task width(value: std::ffi::c_isize) -> std::ffi::c_isize {\n pilot local: std::ffi::c_int = value\n give back local\n } }\n', "native C scalar ABI not yet supported:"),
             ("variadic_pointer", 'extern [C] { task outside(callback: extern [C] task(value: std::ffi::c_int, args: ...) -> std::ffi::c_int) -> void }\n', "native C variadic function pointers are not yet supported"),
             ("variadic_value", 'extern [C] { task outside(value: std::ffi::c_isize, args: ...) -> std::ffi::c_isize }\n'
-             'task take() -> int {\n pilot f = outside\n give back f(1, 2)\n}\n', "native C variadic function pointers are not yet supported: outside"),
+             'task take() -> int {\n pilot f = outside\n trust me "test" { give back f(1, 2) }\n give back 0\n}\n', "native C variadic function pointers are not yet supported: outside"),
         ])
         for name, prefix, reason in cases:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
@@ -189,7 +193,7 @@ short (*negate_pointer(void))(short) { return negate; }
         for name, prefix, body, reason in (
             ("local", "", "pilot value: std::ffi::c_int = 42", "native C scalar ABI not yet supported:"),
             ("inferred_cast", 'extern [C] { task probe_ptr() -> *mut tiny }\n',
-             'pilot p = probe_ptr()\n trust me "test raw C width cast" on my honor as .ace {\n'
+             'trust me "test raw C width cast" on my honor as .ace {\n pilot p = probe_ptr()\n'
              ' pilot value = p.cast<std::ffi::c_int>()\n }', "native C scalar ABI not yet supported:"),
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:

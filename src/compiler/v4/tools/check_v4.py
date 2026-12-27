@@ -20623,10 +20623,10 @@ NATIVE_DYN_REJECTED = (
      "native dyn erasure of generic shape and route instances is not yet supported: Box<NoFoo>"),
     # Vtable constants and drop entries are private symbols.
     ("tier3_dyn_reserved_vtable", "extern [C] {\n @link_name(\"freak.vtable.Square.Widget\")\n"
-     " task f(a: std::ffi::c_int) -> std::ffi::c_int\n}\ntask main() -> int { give back f(1) }\n",
+     " task f(a: std::ffi::c_int) -> std::ffi::c_int\n}\ntask main() -> int { trust me \"test\" { give back f(1) } give back 0 }\n",
      "native private runtime symbol conflict: @\"freak.vtable.Square.Widget\""),
     ("tier3_dyn_reserved_drop", "extern [C] {\n @link_name(\"freak.dyn.drop.Square\")\n"
-     " task f(a: std::ffi::c_int) -> std::ffi::c_int\n}\ntask main() -> int { give back f(1) }\n",
+     " task f(a: std::ffi::c_int) -> std::ffi::c_int\n}\ntask main() -> int { trust me \"test\" { give back f(1) } give back 0 }\n",
      "native private runtime symbol conflict: @\"freak.dyn.drop.Square\""),
     ("tier3_dyn_lend_mut_of_shared", NATIVE_DYN_WIDGET + "task bump(lend mut w: dyn Widget) -> void { w.grow(1) }\n"
      "task show(lend w: dyn Widget) -> void { bump(lend mut w) }\ntask main() -> int { give back 0 }\n",
@@ -23934,10 +23934,10 @@ def check_v4_native_c_widths() -> None:
          "native C scalar ABI not yet supported: std::ffi::c_int"),
         ("tier3_c_width_link_alias", "extern [C] {\n task f(a: std::ffi::c_int) -> std::ffi::c_int\n"
          " @link_name(\"f\")\n task g(a: std::ffi::c_isize) -> std::ffi::c_int\n}\n"
-         "task main() -> int { give back f(1) + g(2) }\n",
+         "task main() -> int { trust me \"test\" { give back f(1) + g(2) } give back 0 }\n",
          "native declaration symbol has incompatible signatures: @f"),
         ("tier3_c_width_reserved", "extern [C] {\n @link_name(\"freak_v4_cabi_check_int32\")\n"
-         " task f(a: std::ffi::c_isize) -> std::ffi::c_isize\n}\ntask main() -> int { give back f(1) }\n",
+         " task f(a: std::ffi::c_isize) -> std::ffi::c_isize\n}\ntask main() -> int { trust me \"test\" { give back f(1) } give back 0 }\n",
          "native private runtime symbol conflict: @freak_v4_cabi_check_int32"),
     )
     for stem, text, reason in rejected_cases:
@@ -24209,18 +24209,18 @@ def check_v4_native_c_abi() -> None:
         ("tier3_c_abi_variadic_callback", "@extern_callback(\"C\")\ntask cb(a: std::ffi::c_int, args: ...) -> std::ffi::c_int { give back a }\n"
          "task main() -> int { give back 0 }\n", "@extern_callback tasks cannot be variadic"),
         ("tier3_c_abi_variadic_value", "extern [C] { task f(n: std::ffi::c_isize, args: ...) -> std::ffi::c_isize }\n"
-         "task main() -> int {\n pilot p = f\n give back p(1, 2)\n}\n",
+         "task main() -> int {\n pilot p = f\n trust me \"test\" { give back p(1, 2) } give back 0\n}\n",
          "native C variadic function pointers are not yet supported: f"),
         ("tier3_c_abi_variadic_pointer_type", "extern [C] { task f(cb: extern [C] task(n: std::ffi::c_int, args: ...) -> std::ffi::c_int) -> void }\n"
          "task main() -> int { give back 0 }\n", "native C variadic function pointers are not yet supported"),
         ("tier3_c_abi_word_vararg", "extern [C] { task f(n: std::ffi::c_int, args: ...) -> std::ffi::c_int }\n"
-         "task main() -> int { give back f(1, \"text\") }\n", "variadic call argument is not C vararg safe"),
+         "task main() -> int { trust me \"test\" { give back f(1, \"text\") } give back 0 }\n", "variadic call argument is not C vararg safe"),
         ("tier3_c_abi_tuple_vararg", "extern [C] { task f(n: std::ffi::c_int, args: ...) -> std::ffi::c_int }\n"
-         "task main() -> int { give back f(1, (1, 2)) }\n", "variadic call argument is not C vararg safe"),
+         "task main() -> int { trust me \"test\" { give back f(1, (1, 2)) } give back 0 }\n", "variadic call argument is not C vararg safe"),
         ("tier3_c_abi_freak_task_type", "task g(cb: task(v: std::ffi::c_int) -> std::ffi::c_int) -> int { give back 0 }\n"
          "task main() -> int { give back 0 }\n", "native C scalar ABI not yet supported: std::ffi::c_int"),
         ("tier3_c_abi_alias_callback", "alias Cb = extern [C] task(v: std::ffi::c_short) -> std::ffi::c_short\n"
-         "task use(cb: Cb) -> int { give back cb(5) }\ntask main() -> int { give back 0 }\n",
+         "task use(cb: Cb) -> int { trust me \"test\" { give back cb(5) } give back 0 }\ntask main() -> int { give back 0 }\n",
          "native C scalar ABI not yet supported: std::ffi::c_short"),
         ("tier3_c_abi_pointee_callback", "extern [C] { task f(cb: extern [C] task(v: *mut std::ffi::c_int) -> std::ffi::c_int) -> void }\n"
          "task main() -> int { give back 0 }\n", "native C scalar ABI not yet supported: std::ffi::c_int"),
@@ -24230,7 +24230,7 @@ def check_v4_native_c_abi() -> None:
          "task main() -> int { give back 0 }\n", "callback parameter type is not FFI-safe"),
         ("tier3_c_abi_width_mismatch", "extern [C] { task f(cb: extern [C] task(v: std::ffi::c_int) -> std::ffi::c_int) -> void }\n"
          "@extern_callback(\"C\")\ntask wide(v: std::ffi::c_isize) -> std::ffi::c_isize { give back v }\n"
-         "task main() -> int {\n f(wide)\n give back 0\n}\n", "callback value must use extern ABI"),
+         "task main() -> int {\n trust me \"test\" { f(wide) }\n give back 0\n}\n", "callback value must use extern ABI"),
     )
     for stem, text, reason in rejected_cases:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
@@ -24294,18 +24294,18 @@ NATIVE_C_WORDS_REJECTED = (
     ("tier3_c_word_callback_type", "extern [C] { task f(cb: extern [C] task(lend s: word) -> std::ffi::c_int) -> void }\n"
      "task main() -> int { give back 0 }\n", "callback parameter type is not FFI-safe"),
     ("tier3_c_word_variadic", "extern [C] { task f(lend s: word, args: ...) -> std::ffi::c_int }\n"
-     "task main() -> int {\n    pilot w = \"hi\"\n    give back f(lend w, 1)\n}\n",
+     "task main() -> int {\n    pilot w = \"hi\"\n    trust me \"test\" { give back f(lend w, 1) } give back 0\n}\n",
      "native lend word parameters of variadic C declarations are not yet supported: f"),
     ("tier3_c_word_task_value", "extern [C] { task f(lend s: word) -> std::ffi::c_int }\n"
      "task main() -> int {\n    pilot p = f\n    give back 0\n}\n", "native word task pointer contracts are not yet supported"),
     ("tier3_c_word_needs_lend", "extern [C] { task f(lend s: word) -> std::ffi::c_size }\n"
-     "task main() -> int {\n    pilot w = \"hi\"\n    give back f(w)\n}\n", "borrowed call argument needs lend"),
+     "task main() -> int {\n    pilot w = \"hi\"\n    trust me \"test\" { give back f(w) } give back 0\n}\n", "borrowed call argument needs lend"),
     ("tier3_c_word_temporary", "extern [C] { task f(lend s: word) -> std::ffi::c_size }\n"
-     "task main() -> int { give back f(lend \"abc\") }\n", "lend source must be a place"),
+     "task main() -> int { trust me \"test\" { give back f(lend \"abc\") } give back 0 }\n", "lend source must be a place"),
     ("tier3_c_word_after_move", "extern [C] { task f(lend s: word) -> std::ffi::c_size }\ntask eat(w: word) -> int { give back 0 }\n"
-     "task main() -> int {\n    pilot w = \"hi\"\n    eat(w)\n    give back f(lend w)\n}\n", "w was moved"),
+     "task main() -> int {\n    pilot w = \"hi\"\n    eat(w)\n    trust me \"test\" { give back f(lend w) } give back 0\n}\n", "w was moved"),
     ("tier3_c_word_rewrite_lent", "extern [C] { task f(lend s: word) -> std::ffi::c_int }\n"
-     "task main() -> int {\n    pilot mut w = \"hi\"\n    pilot r = lend w\n    w = \"yo\"\n    give back f(r)\n}\n",
+     "task main() -> int {\n    pilot mut w = \"hi\"\n    pilot r = lend w\n    w = \"yo\"\n    trust me \"test\" { give back f(r) } give back 0\n}\n",
      "Meiya refuses this rewrite while the value is borrowed"),
 )
 
@@ -24530,7 +24530,7 @@ def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
             "declaration_alias", host_target(),
             'extern [C] {\n @link_name("native_same")\n task first() -> std::ffi::c_isize\n'
             ' @link_name("native_same")\n task second(value: std::ffi::c_isize) -> std::ffi::c_isize\n}\n'
-            'task main() -> int { give back first() }\n',
+            'task main() -> int { trust me "test" { give back first() } give back 0 }\n',
             "native declaration symbol has incompatible signatures: @native_same",
         ),
         (
@@ -24550,14 +24550,14 @@ def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
         (
             "c_long_width", host_target(),
             'extern [C] { task outside() -> std::ffi::c_isize }\n'
-            'task main() -> int {\n pilot value: std::ffi::c_long = outside()\n give back value\n}\n',
+            'task main() -> int {\n pilot value: std::ffi::c_long\n trust me "test" { value = outside() }\n give back value\n}\n',
             "native C scalar ABI not yet supported: std::ffi::c_long",
         ),
         (
             "c_width_cast", host_target(),
             'extern [C] { task probe_ptr() -> *mut tiny }\n'
-            'task main() -> int {\n pilot p = probe_ptr()\n'
-            ' trust me "test raw C width cast" on my honor as .ace {\n'
+            'task main() -> int {\n trust me "test raw C width cast" on my honor as .ace {\n'
+            '  pilot p = probe_ptr()\n'
             '  pilot value = p.cast<std::ffi::c_int>()\n }\n give back 42\n}\n',
             "native C scalar ABI not yet supported: std::ffi::c_int",
         ),
@@ -24566,13 +24566,13 @@ def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
             # variadic extern used as a task value is not.
             "c_variadic_value", host_target(),
             'extern [C] { task outside(value: std::ffi::c_isize, args: ...) -> std::ffi::c_isize }\n'
-            'task main() -> int {\n pilot f = outside\n give back f(1, 2)\n}\n',
+            'task main() -> int {\n pilot f = outside\n trust me "test" { give back f(1, 2) } give back 0\n}\n',
             "native C variadic function pointers are not yet supported: outside",
         ),
         (
             "target_cc", "aarch64-apple-darwin",
             'extern [stdcall] { task outside() -> std::ffi::c_isize }\n'
-            'task main() -> int { give back outside() }\n',
+            'task main() -> int { trust me "test" { give back outside() } give back 0 }\n',
             "native target calling convention not supported: stdcall for aarch64-apple-darwin",
         ),
         (
@@ -24580,7 +24580,7 @@ def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
             'shape A { marker: int }\n'
             'impl A { task b() -> int { give back 42 } }\n'
             'extern [C] {\n @link_name("A::b")\n task outside() -> std::ffi::c_isize\n}\n'
-            'task main() -> int { give back outside() }\n',
+            'task main() -> int { trust me "test" { give back outside() } give back 0 }\n',
             'native body symbol conflicts with explicit ABI declaration: @"A::b"',
         ),
         (
@@ -24588,7 +24588,7 @@ def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
             '@extern_callback("C")\n'
             'task callback() -> std::ffi::c_isize { give back 42 }\n'
             'extern [C] {\n @link_name("__freak_callback_callback")\n task outside() -> std::ffi::c_isize\n}\n'
-            'task main() -> int { give back outside() }\n',
+            'task main() -> int { trust me "test" { give back outside() } give back 0 }\n',
             "native body symbol conflicts with explicit ABI declaration: @__freak_callback_callback",
         ),
         (
@@ -24615,7 +24615,7 @@ def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
         contract_cases.append((
             label, host_target(),
             f'extern [C] {{\n @link_name("{symbol}")\n task outside() -> std::ffi::c_isize\n}}\n'
-            'task main() -> int { give back outside() }\n',
+            'task main() -> int { trust me "test" { give back outside() } give back 0 }\n',
             "native entry symbol conflicts with explicit ABI declaration",
         ))
     def _check_contract_case(item: tuple[str, str, str, str]) -> str:
