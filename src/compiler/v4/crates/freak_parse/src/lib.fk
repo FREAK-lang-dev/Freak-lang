@@ -2231,8 +2231,7 @@ task v4_parse_arm_stack_cut(stack: word) -> int {
 
 -- The bracket depth saved in the stack entry that starts at `cut`.
 task v4_parse_arm_stack_depth(stack: word, cut: int) -> int {
-    pilot digits = stack.substring(cut + 1, stack.length() - cut - 2)
-    give back digits.to_int()
+    give back v4_nonnegative_int_range(stack, cut + 1, stack.length() - 1)
 }
 
 -- Next non-trivia token at or after idx, or the token count.
