@@ -20262,6 +20262,8 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # (an alias, a selection); a helper's private task does not, and a
     # call inside an interpolation hole joins too.
     ("std_prelude_imports", "std_prelude_imports/main.fk", "42\n5\n9\ngcd 2 and {literal(1)}\n{value: bool_to_word(true)} stays text\n1\n", 0, "bootstrap"),
+    # A glob binds the names its module launches, and only those.
+    ("std_prelude_glob", "std_prelude_glob/main.fk", "42\n5\n", 0, "bootstrap"),
     # Interpolation holes alone: a tab before `(` still reads as a call, and
     # a `{value: ...}` body is text, the same split MIR lowers.
     ("std_prelude_holes", "std_prelude_holes.fk", "hex ff\n{value: std_abs(1)} stays text\n", 0, "bootstrap"),

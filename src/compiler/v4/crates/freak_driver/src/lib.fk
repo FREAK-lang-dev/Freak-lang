@@ -813,9 +813,11 @@ pilot v4_module_graph_std_files = 0
 -- std.toml modules whose mode is `always` (V3.5 pastes them into every
 -- build), in manifest order, one per line between newlines.
 pilot v4_module_graph_std_always = "\n"
--- Item names each discovered module declares, as "<row>|<name>" lines
--- between newlines: what a glob or whole std module import binds.
-pilot v4_module_graph_declared = "\n"
+-- Per module row, the item names it declares and those another module may
+-- name, each one per line between newlines. Discovery visits the rows in
+-- order, so a row's names are at its number.
+pilot v4_module_graph_item_names = 0
+pilot v4_module_graph_public_names = 0
 pilot v4_module_graph_ready = 0
 -- The joined input's stream, tree and HIR. The build lexes, parses and
 -- lowers the entry itself (file id 0, the joined input's id) and hands
@@ -1894,13 +1896,16 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
         array_release(v4_module_graph_diags)
         array_release(v4_module_graph_std_names)
         array_release(v4_module_graph_std_files)
+        array_release(v4_module_graph_item_names)
+        array_release(v4_module_graph_public_names)
     }
     v4_module_graph_texts = array_new()
     v4_module_graph_diags = array_new()
     v4_module_graph_std_names = array_new()
     v4_module_graph_std_files = array_new()
     v4_module_graph_std_always = "\n"
-    v4_module_graph_declared = "\n"
+    v4_module_graph_item_names = array_new()
+    v4_module_graph_public_names = array_new()
     v4_module_graph_ready = 1
     v4_module_graph_load_std(std_root)
     v4_module_graph_manifest_reset()
@@ -1957,42 +1962,34 @@ task v4_module_graph_discover(first: int, entry_hir: int, root_dir: word, std_ro
             pilot tree = v4_parse_stream_mode(file_id, stream, v4_parse_mode_strict)
             hir = v4_hir_lower_tree(file_id, tree)
         }
+        pilot names = array_new()
+        pilot public_names = array_new()
         if hir >= 0 {
             pilot item_idx = 0
             repeat until item_idx >= v4_hir_item_count(hir) {
                 if v4_hir_item_kind(hir, item_idx) == v4_hir_import {
                     v4_module_graph_import(module_id, hir, item_idx, root_dir, std_root)
                 } else {
-                    v4_module_graph_declared = v4_module_graph_declared + word_from_int(module_id) + "|" + v4_hir_item_name(hir, item_idx) + "\n"
+                    array_push(names, v4_hir_item_name(hir, item_idx) + "\n")
+                    if v4_resolve_module_item_public(hir, module_id, item_idx) { array_push(public_names, v4_hir_item_name(hir, item_idx) + "\n") }
                 }
                 item_idx += 1
             }
         }
+        array_push(v4_module_graph_item_names, word_join(names))
+        array_push(v4_module_graph_public_names, word_join(public_names))
+        array_release(names)
+        array_release(public_names)
         module_id += 1
     }
 }
 
--- The names module row `module_id` declares, appended to `names` (one per
--- line between newlines).
-task v4_module_graph_module_names(module_id: int, names: word) -> word {
-    pilot out = names
-    pilot prefix = "\n" + word_from_int(module_id) + "|"
-    pilot at = v4_index_of_from(v4_module_graph_declared, prefix, 0)
-    repeat until at < 0 {
-        pilot name_start = at + prefix.length()
-        pilot name_end = v4_index_of_from(v4_module_graph_declared, "\n", name_start)
-        out = out + v4_slice(v4_module_graph_declared, name_start, name_end) + "\n"
-        at = v4_index_of_from(v4_module_graph_declared, prefix, name_end)
-    }
-    give back out
-}
-
 -- The names a module binds (the bootstrap entry, or an alternative-3 module
--- whose text starts at `base` of the joined input): its own items and what its uses
--- bring in (a selection or its alias, a plain path's leaf or alias, every
--- name of a globbed module or a whole std module). Only these keep a call
--- out of the prelude; a name another module declares but the entry does
--- not import is still a prelude candidate.
+-- whose text starts at `base` of the joined input): its own items and what its
+-- uses bring in (a selection or its alias, a plain path's leaf or alias, every
+-- launched name of a globbed module, every name of a whole std module). Only
+-- these keep a call out of the prelude; a name another module declares but the
+-- entry does not import is still a prelude candidate.
 task v4_module_graph_bound_names(hir: int, base: int) -> word {
     pilot bound = "\n"
     pilot item_idx = 0
@@ -2014,9 +2011,13 @@ task v4_module_graph_bound_names(hir: int, base: int) -> word {
                 }
                 array_release(entries)
             } else if v4_resolve_import_is_glob(import_path) {
-                if target >= 0 { bound = v4_module_graph_module_names(target, bound) }
+                if target >= 0 {
+                    pilot launched: word = array_get(v4_module_graph_public_names, target)
+                    bound = bound + launched
+                }
             } else if target >= 0 and v4_module_origin(target) == v4_module_origin_std and v4_module_name(target) == v4_resolve_std_leaf(import_path) {
-                bound = v4_module_graph_module_names(target, bound)
+                pilot whole: word = array_get(v4_module_graph_public_names, target)
+                bound = bound + whole
             } else {
                 pilot bound_as = v4_hir_import_alias(hir, item_idx)
                 if bound_as == "" { bound_as = v4_resolve_path_leaf(import_path) }
@@ -2199,7 +2200,8 @@ task v4_module_graph_std_prelude(entry_hir: int, root_dir: word, std_root: word)
             if v3_module {
                 bound = v4_module_graph_bound_names(v4_hir_lower_tree(file_id, v4_parse_stream_mode(file_id, stream, v4_parse_mode_bootstrap)), v4_module_start(module_id))
             } else {
-                bound = v4_module_graph_module_names(module_id, bound)
+                pilot own: word = array_get(v4_module_graph_item_names, module_id)
+                bound = bound + own
             }
             pilot calls = v4_module_graph_prelude_calls(stream, bound)
             pilot before = v4_module_count()

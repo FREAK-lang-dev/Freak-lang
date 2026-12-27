@@ -1112,7 +1112,8 @@ file still gets `unknown task: std_abs`.
 Evidence: `examples/std_prelude_native.fk` (math, convert, version and string, an
 own `std_min`), `examples/std_prelude_imports/` (an alias, a helper's
 private task, an explicit selection next to the prelude, a call in an
-interpolation hole), `examples/std_prelude_holes.fk` (a module joined from
+interpolation hole), `examples/std_prelude_glob/` (a glob binds only what its
+module launches), `examples/std_prelude_holes.fk` (a module joined from
 a hole alone, a tab before `(`, a `{value: ...}` body that MIR keeps as
 text and so joins nothing) and the strict refusal `tier4_std_prelude_strict` in
 `check_v4_native_parity_blockers`; `tests/suite/07_math_stdlib` passes the
