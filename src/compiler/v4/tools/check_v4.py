@@ -23916,7 +23916,7 @@ def check_v4_native_c_widths() -> None:
         raise RuntimeError(f"V4 native C widths printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     # Any argument passes 3000000000 to a C int: checked, never truncated.
     failed = run_with_heartbeat([str(executable), "narrow"], label="V4 native C width check", timeout_seconds=10, memory_limit_mb=128)
-    if failed.returncode != 1 or NATIVE_C_WIDTHS_PANIC not in failed.stderr or "recorded=" in failed.stdout:
+    if failed.returncode != 101 or NATIVE_C_WIDTHS_PANIC not in failed.stderr or "recorded=" in failed.stdout:
         raise RuntimeError(f"V4 native C width narrowing was not checked: exit={failed.returncode} "
                            f"stdout={failed.stdout!r} stderr={failed.stderr!r}")
     rejected_cases = (
@@ -24201,7 +24201,7 @@ def check_v4_native_c_abi() -> None:
     # through an extern function pointer. Both are checked, never truncated.
     for arguments in (["callback"], ["pointer", "arg"]):
         failed = run_with_heartbeat([str(executable), *arguments], label="V4 native C ABI check", timeout_seconds=10, memory_limit_mb=128)
-        if failed.returncode != 1 or NATIVE_C_ABI_PANIC not in failed.stderr or "unreachable=" in failed.stdout \
+        if failed.returncode != 101 or NATIVE_C_ABI_PANIC not in failed.stderr or "unreachable=" in failed.stdout \
                 or failed.stdout.replace("\r\n", "\n") != NATIVE_C_ABI_EXPECTED:
             raise RuntimeError(f"V4 native C ABI narrowing was not checked for {arguments}: exit={failed.returncode} "
                                f"stdout={failed.stdout!r} stderr={failed.stderr!r}")

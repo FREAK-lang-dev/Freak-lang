@@ -32,6 +32,7 @@ static bool freak_v4_arguments_cleanup_registered = false;
 static _Noreturn void freak_v4_system_fail(const char *reason) {
     fprintf(stderr, "FREAK: V4 system runtime: %s\n", reason);
     fflush(stderr);
+    if (freak_v4_word_fail_exit) freak_v4_word_fail_exit();
     exit(1);
 }
 

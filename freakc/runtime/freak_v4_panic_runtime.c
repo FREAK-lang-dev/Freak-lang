@@ -15,8 +15,7 @@
 
 static _Noreturn void freak_v4_panic_word_fail(const char *reason) {
     fprintf(stderr, "FREAK: V4 word panic: %s\n", reason);
-    fflush(stderr);
-    abort();
+    freak_v4_word_fail_end();
 }
 
 static void freak_v4_panic_begin_report(void) {
@@ -311,6 +310,17 @@ static _Noreturn void freak_v4_panic_end_unwind(void) {
        kept; atexit handlers and leak checks do not run, as with abort. */
     (void)fflush(NULL);
     _Exit(FREAK_V4_PANIC_EXIT_STATUS);
+}
+
+static void freak_v4_panic_end_abort(void) {
+    freak_v4_panic_begin_abort();
+    abort();
+}
+
+void freak_v4_panic_policy(int32_t status) {
+    void (*end)(void) = status == FREAK_V4_PANIC_EXIT_STATUS ? freak_v4_panic_end_unwind : freak_v4_panic_end_abort;
+    freak_v4_numeric_fail_exit = end;
+    freak_v4_word_fail_exit = end;
 }
 
 _Noreturn void freak_v4_panic_abort(int64_t message) {

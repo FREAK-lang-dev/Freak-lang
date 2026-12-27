@@ -35,6 +35,8 @@ LIMITS = {"i32": (-(1 << 31), (1 << 31) - 1), "u32": (0, (1 << 32) - 1)}
 OWNED_SOURCE_NAMES = (
     "freakc/runtime/freak_v4_c_integer_runtime.c",
     "freakc/runtime/freak_v4_c_integer_runtime.h",
+    "freakc/runtime/freak_v4_numeric_runtime.c",
+    "freakc/runtime/freak_v4_numeric_runtime.h",
     "tests/v4_c_integer_runtime_probe.c",
     "tests/v4_c_integer_runtime.py",
     "tests/v4_c_integer_runtime_vectors.json",
@@ -481,7 +483,8 @@ def run_gate(clang: Path, directory: Path, report: dict, sanitize: bool) -> Cons
         binary = directory / (f"c32-O{opt}" + suffix)
         command = [str(clang), *flags, "-I", str(runtime),
                    str(frozen / "tests/v4_c_integer_runtime_probe.c"),
-                   str(runtime / "freak_v4_c_integer_runtime.c"), "-o", str(binary)]
+                   str(runtime / "freak_v4_c_integer_runtime.c"),
+                   str(runtime / "freak_v4_numeric_runtime.c"), "-o", str(binary)]
         compiled = runner.run(command, f"compile-O{opt}", compiling=True)
         require(compiled.returncode == 0, f"checked32 O{opt} compilation failed")
         conservation.admit_binary(binary)

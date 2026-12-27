@@ -13064,6 +13064,17 @@ task v4_codegen_llvm_bootstrap_entry_line(mir_id: int) -> word {
     give back ""
 }
 
+-- The checks inside the runtime (arithmetic, conversions, words) end the
+-- process like a panic of this module's policy. Only a build tool's module,
+-- the one with panic sites, is linked with the panic runtime.
+task v4_codegen_llvm_policy_entry_line() -> word {
+    if not v4_codegen_llvm_sites_on { give back "" }
+    -- 101 is FREAK_V4_PANIC_EXIT_STATUS (freak_v4_panic_runtime.h).
+    pilot status = "0"
+    if v4_codegen_llvm_active_panic_policy == "unwind" { status = "101" }
+    give back "  call void @freak_v4_panic_policy(i32 " + status + ")\n"
+}
+
 task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     pilot main_id = v4_codegen_llvm_find_mir_body(mir_id, "main")
     -- A bootstrap-mode script without main runs its root statements only.
@@ -13071,6 +13082,7 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
         pilot script = "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
         script = script + "  %argc.ext = sext i32 %argc to i64\n  %argv.int = ptrtoint ptr %argv to i64\n"
         script = script + "  call void @freak_llvm_setup_args(i64 %argc.ext, i64 %argv.int)\n"
+        script = script + v4_codegen_llvm_policy_entry_line()
         script = script + v4_codegen_llvm_bootstrap_entry_line(mir_id)
         if v4_codegen_llvm_mir_uses_typed_process(mir_id) { script = script + "  call void @freak_v4_process_setup_args(i64 %argc.ext, i64 %argv.int)\n" }
         script = script + "  call void " + v4_codegen_llvm_callable_symbol(mir_id, v4_mir_module_init_name) + "()\n"
@@ -13080,6 +13092,7 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     pilot out = "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
     out = out + "  %argc.ext = sext i32 %argc to i64\n  %argv.int = ptrtoint ptr %argv to i64\n"
     out = out + "  call void @freak_llvm_setup_args(i64 %argc.ext, i64 %argv.int)\n"
+    out = out + v4_codegen_llvm_policy_entry_line()
     out = out + v4_codegen_llvm_bootstrap_entry_line(mir_id)
     if v4_codegen_llvm_mir_uses_typed_process(mir_id) { out = out + "  call void @freak_v4_process_setup_args(i64 %argc.ext, i64 %argv.int)\n" }
     -- Bootstrap mode: globals and root statements run once, before main.
@@ -13718,6 +13731,7 @@ task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
     v4_codegen_llvm_fragment_push(parts, "target triple = \"" + v4_target_spec_triple(target_spec) + "\"\n\n")
     pilot entry: word = array_get(v4_codegen_llvm_native_entry_lines, codegen_id)
     if entry != "" { v4_codegen_llvm_fragment_push(parts, "declare void @freak_llvm_setup_args(i64, i64)\n") }
+    if entry.contains("@freak_v4_panic_policy(") { v4_codegen_llvm_fragment_push(parts, "declare void @freak_v4_panic_policy(i32)\n") }
     pilot globals: word = array_get(v4_codegen_llvm_word_global_lines, codegen_id)
     if globals != "" {
         v4_codegen_llvm_fragment_push(parts, "declare void @freak_llvm_say(i64)\n")
