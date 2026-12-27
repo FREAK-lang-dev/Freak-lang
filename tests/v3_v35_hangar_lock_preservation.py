@@ -786,7 +786,7 @@ def init_generation_controls(root: Path, invocation: tuple[str, Path, list[str]]
         assert tomllib.loads((target / "hangar.toml").read_text()) == {
             "project": {"name": "fresh-project", "version": "0.1.0", "kind": "app", "entry": "src/main.fk"}}, output
         assert (target / "src/main.fk").read_text() == (
-            '-- fresh-project -- a FREAK project\n\nsay "Hello from fresh-project!"\n')
+            '-- fresh-project -- a FREAK project\n\ntask main() {\n    say "Hello from fresh-project!"\n}\n')
         assert (target / "hangar_modules").is_dir() and not (target / "hangar.lock").exists()
         assert report.read_bytes() == b"" and not tuple(target.glob(".freak/transaction.*")), output
         assert (target / ".freak/graph.lock").is_file() == (label == "existing-empty")
@@ -895,7 +895,7 @@ def init_effect_authority_controls(root: Path, invocation: tuple[str, Path, list
     assert tomllib.loads((target / "hangar.toml").read_text()) == {
         "project": {"name": "fresh-project", "version": "0.1.0", "kind": "app", "entry": "src/main.fk"}}, output
     assert (target / "src/main.fk").read_bytes() == (
-        b'-- fresh-project -- a FREAK project\n\nsay "Hello from fresh-project!"\n')
+        b'-- fresh-project -- a FREAK project\n\ntask main() {\n    say "Hello from fresh-project!"\n}\n')
     assert report.read_bytes() == b"" and (state / "graph.lock").read_bytes() == b""
 
     target = root / f"{name}-init-retained-nongraph-files"
