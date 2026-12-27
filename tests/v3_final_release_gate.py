@@ -129,7 +129,7 @@ def manifest_entries(repo: Path) -> list[tuple[Path, str]]:
         elif source_text == "src/compiler/v4/native-runtime.manifest":
             assert destination == "runtime/v4-native.manifest", (source_text, destination)
         else:
-            assert source_text.startswith(("std/", "templates/v35/")), source_text
+            assert source_text.startswith(("std/", "templates/v35/", "templates/v4/")), source_text
             assert destination == source_text, (source_text, destination)
         source = (repo / source_text).resolve()
         source.relative_to(repo.resolve())
@@ -697,6 +697,8 @@ def isolated_runtime_env(root: Path, inherited: dict[str, str]) -> dict[str, str
     env = inherited.copy()
     env.pop("FREAK_HOME", None)
     env["NO_COLOR"] = "1"
+    # What a user gets: CI pins V3.5 for the V3 lanes, this gate must not.
+    env.pop("FREAK_DEFAULT_COMPILER", None)
     for name in ("HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE"):
         location = root / f"empty-{name.lower()}"
         location.mkdir(exist_ok=True)
@@ -757,7 +759,7 @@ def assert_exact_installed_discovery(
         'task main() { say "FINAL_RELEASE_INSTALLED_OK" }\n', encoding="utf-8"
     )
     trace_env = {**env, "FREAK_RUNTIME_CACHE_TRACE": "1"}
-    built = run([str(freak), "build", str(hello)], hostile, trace_env, timeout=300)
+    built = run([str(freak), "build", str(hello), "--v3.5"], hostile, trace_env, timeout=300)
     require_ok(built, "installed compiler build")
     # A release archive ships hash-checked objects for every platform, and they
     # go before the older Windows bundle that PR-built archives still link.
@@ -1556,6 +1558,8 @@ def main() -> int:
             child_root.mkdir(exist_ok=True)
             child_env = isolated_runtime_env(child_root, install_env)
             child_env["FREAK_IRBUILDER_SHADOW"] = "1"
+            # The children are the V3.5 suites, run on the installed payload.
+            child_env["FREAK_DEFAULT_COMPILER"] = "v3.5"
             child_env["FREAK_V3_TEST_OBJ_CACHE"] = str(shared_obj_cache)
             run_child_gate(
                 label=label,
