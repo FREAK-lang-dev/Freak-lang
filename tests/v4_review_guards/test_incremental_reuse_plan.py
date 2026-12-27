@@ -184,6 +184,19 @@ class BuildObjectsTests(ProgramFixture):
         self.assertEqual(self.build(self.plan(), scopes=["1 lib__limit"]).reused, 2)
 
 
+class EntityReferenceTests(unittest.TestCase):
+    def test_self_strings_and_duplicate_uses_preserve_first_use_order(self) -> None:
+        text = '@values = constant [5 x ptr] [ptr @"last one", ptr @z, ptr @values, ptr @z, ptr @a]'
+        self.assertEqual(units.parse_module(text)[0].refs, ('@"last one"', "@z", "@a"))
+        self.assertEqual(units.entity_refs('@buffer = constant [5 x i8] c"@fake"', "@buffer"), ())
+
+    def test_wide_body_with_references_repeated_in_reverse(self) -> None:
+        names = tuple(f"@callee{i}" for i in range(512))
+        calls = "".join(f"  call void {name}()\n" for name in (*names, *reversed(names)))
+        text = "define void @caller() {\n" + calls + "  ret void\n}\n"
+        self.assertEqual(units.parse_module(text)[0].refs, names)
+
+
 class SkippedInterfaceTests(unittest.TestCase):
     def problem(self, module: int, interface: list[str], text: str = MODULE, strong=None) -> str:
         return units.Splitter(text, BODIES, 0).skipped_error(module, interface, {} if strong is None else strong)

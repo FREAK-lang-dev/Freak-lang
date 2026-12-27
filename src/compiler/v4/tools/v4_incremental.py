@@ -121,11 +121,13 @@ def parse_units(output: str) -> tuple[list[Module], set[tuple[int, int]], dict[s
 
 
 def entity_refs(text: str, own: str) -> tuple[str, ...]:
-    found = []
+    # The work list consumes references in first-use order. A dict keeps
+    # that order without scanning all preceding names on every match.
+    found: dict[str, None] = {}
     for match in SYMBOL.finditer(C_STRING.sub("", text)):
         name = match.group(0)
-        if name != own and name not in found:
-            found.append(name)
+        if name != own:
+            found[name] = None
     return tuple(found)
 
 
