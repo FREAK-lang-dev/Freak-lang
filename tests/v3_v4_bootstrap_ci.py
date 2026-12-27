@@ -16,7 +16,7 @@ import time
 import v3_word_foundation as foundation
 from v4_locked_source import materialize
 import v4_cli_route
-import v4_compiler_choice
+import compiler_choice
 import launcher_places
 
 
@@ -192,7 +192,7 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_dr
         # The TLS and CLI route checks are POSIX tests. This one covers what a
         # Windows user types: files, projects, new projects and `freak test`.
         print("Verifying the default compiler through the development bundle", flush=True)
-        report["compiler_choice"] = v4_compiler_choice.verify(
+        report["compiler_choice"] = compiler_choice.verify(
             installed, {**env, "FREAK_CLANG": clang}, root / "choice")
         return report
     report["tls"] = tls_through_bundle(built, repo, root, env)

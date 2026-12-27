@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 from v3_v35_acceptance import run_command
-import v4_compiler_choice
+import compiler_choice
 
 _CHILD_PRINT_LOCK = threading.Lock()
 # Longest-running child gates scheduled first so 4-core execution avoids
@@ -919,7 +919,7 @@ def assert_installed_v4_preview(
     assert ran.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], ran.stdout
     checked = run([str(freak), "check", str(source), "--v4"], work, env, timeout=300)
     require_ok(checked, "installed freak check --v4")
-    for check in v4_compiler_choice.verify(freak, env, work / "choice"):
+    for check in compiler_choice.verify(freak, env, work / "choice"):
         print("PASS " + check)
     print("PASS installed bundled V4 through freak v4 and freak build/run/check --v4")
 
