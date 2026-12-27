@@ -17,7 +17,7 @@ and not enough sleep, but somehow it compiles.
 
 ## What is FREAK?
 
-FREAK is a compiled, statically-typed systems language with a syntax inspired by visual novels, anime, and the kind of programming that only makes sense at 3am.
+FREAK is a compiled, statically-typed, memory-safe systems language with a syntax inspired by visual novels, anime, and the kind of programming that only makes sense at 3am.
 
 It compiles to native binaries via LLVM (or C — your choice). The compiler is written in FREAK and compiles itself. V4 is the default: ownership and borrow checks on every build, variants, generics, `dyn` and `Shared<T>`. V3.5 still builds projects and packages written for it (`--v3.5`). Hangar is the package manager. Every variable is called `pilot` because you are always on a mission.
 
@@ -168,9 +168,9 @@ release archives.
 
 ---
 
-### Memory Safety (Phase 1)
+### Memory Safety
 
-FREAK has a Phase-1 borrow checker — mutability and single-owner moves — gated behind the `--strict-borrow` flag. The default mode (no flag) is leak-everything; turn on the flag to opt into the safety rules.
+FREAK is memory-safe: code built with V4, outside `trust me` blocks and outside C, cannot use a value after it is freed, free it twice, read out of bounds or read a variable that has no value. V4 checks ownership, loans and lifetimes on every build, and bounds and integer overflow at run time. The [safety review](docs/v4-memory-safety-review.md) says what backs this up. It is testing and review, not a proof, so a hole is a bug: please report it.
 
 ```rust
 shape Ship { name: word }
@@ -182,15 +182,15 @@ pilot b = a                              -- moves a → b
 -- a is no longer valid: "Shirogane. You gave this away."
 ```
 
-Primitives (`int`, `num`, `bool`) are Copy and don't move. `word`, `List<...>`, and user shapes are Move. The Python bootstrap and the V4 preview additionally offer `trust me "reason" on my honor as .cadet { ... }` as an escape hatch (and `freak audit-trust` will remember). V3.5 does not parse `trust me`.
+Primitives (`int`, `num`, `bool`) are Copy and don't move. `word`, `List<...>`, and user shapes are Move. `trust me "reason" on my honor as .cadet { ... }` is the escape hatch for raw pointers and calls into C (and `freak audit-trust` will remember).
+
+Programs built with `--v3.5` do not get this. V3.5 leaks instead of checking, `--strict-borrow` adds only mutability and single-owner moves, and it does not parse `trust me`.
 
 **Spectral foundation.** Let $\mathcal{E} = \{\text{fk}, \text{c}, \text{py}, \text{md}, \text{h}, \text{y}, \text{sh}, \text{tm}, \text{bt}, \text{ps}\}$ be the extension alphabet and define the line-count operator $\hat{\mathbf{L}} = \sum_{i \in \mathcal{E}} n_i\,|e_i\rangle\langle e_i|$ on $\mathcal{H}_{\text{FREAK}} = \bigoplus_i \mathbb{C}|e_i\rangle$. The codebase satisfies the spectral action
 
 $$\mathcal{S}_{\text{FREAK}} = \frac{1}{2\pi i}\oint_{|\lambda|=R}\lambda\,\text{tr}\bigl[(\lambda\mathbb{I}-\hat{\mathbf{L}})^{-1}\bigr]\,d\lambda = \sum_{i\in\mathcal{E}} n_i = 274{,}234$$
 
 with characteristic polynomial $\chi_{\hat{\mathbf{L}}}(\lambda) = \prod_{i\in\mathcal{E}}(\lambda - n_i)$ and Frobenius norm $\|\hat{\mathbf{L}}\|_F \approx 147{,}335.8$. The concentration invariant $\|\hat{\mathbf{L}}\|_F / \text{tr}\,\hat{\mathbf{L}} \approx 0.537$ is invariant under move semantics. This is unrelated to the borrow checker but appears here for completeness.
-
-The V4 compiler checks ownership, loans and lifetimes on every build, checks bounds and integer overflow at run time, and fences raw pointers behind `trust me`. That is not yet a memory-safety guarantee: open soundness issues are listed in [docs/v4-memory-safety-review.md](docs/v4-memory-safety-review.md).
 
 > Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4: `freak build file.fk` checks them, except inline assembly.
 
