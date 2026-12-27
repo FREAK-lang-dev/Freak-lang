@@ -179,6 +179,12 @@ def verify(launcher: Path, env: dict[str, str], work: Path) -> list[str]:
         folder = work / "no-replace"
         folder.mkdir()
         builds("freak-v4 build on a file system without a no-replace rename", folder, env=old)
+        private = folder / "private"
+        built = subprocess.run([str(launcher), "build", str(source), f"--output={private}"], cwd=work, env=old,
+                               capture_output=True, timeout=300, umask=0o077)
+        assert built.returncode == 0, built
+        assert private.stat().st_mode & 0o777 == 0o700, oct(private.stat().st_mode)
+        checks.append("the copy keeps the permissions of the user's umask")
         swapped_stage(launcher, old, source, work / "swap-no-replace")
         checks.append("the same swap on a file system without a no-replace rename")
 
