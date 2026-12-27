@@ -61,6 +61,39 @@ def unlink(at: Path) -> None:
     at.rmdir() if os.name == "nt" else at.unlink()
 
 
+# A Clang that, once the program is linked, puts a link to somebody's private
+# folder where the staging directory was: what any account that can write the
+# output's folder could do before the launcher moves the program out.
+SWAPPING_CLANG = """#!/bin/sh
+"$REAL_CLANG" "$@" || exit
+for stage in "$SHARED"/.freak-v4-work*; do
+    if [ -e "$stage/program" ]; then
+        mv "$stage" "$SHARED/aside" && ln -s "$PRIVATE" "$stage"
+    fi
+done
+"""
+
+
+def swapped_stage(launcher: Path, env: dict[str, str], source: Path, work: Path) -> None:
+    shared, private = work / "swapped", work / "private"
+    shared.mkdir()
+    share(shared)
+    private.mkdir(mode=0o700)
+    (private / "program").write_text("private\n", encoding="utf-8")
+    clang = work / "swapping-clang"
+    clang.write_text(SWAPPING_CLANG, encoding="utf-8")
+    clang.chmod(0o755)
+    real = env.get("FREAK_CLANG") or shutil.which("clang", path=env.get("PATH"))
+    assert real, "no Clang to wrap"
+    built = subprocess.run([str(launcher), "build", str(source), f"--output={shared / 'place'}"], cwd=work,
+                           env={**env, "FREAK_CLANG": str(clang), "REAL_CLANG": str(real), "SHARED": str(shared),
+                                "PRIVATE": str(private)}, capture_output=True, timeout=300)
+    assert (shared / "aside").is_dir(), ("the staging directory was not swapped", built)
+    assert built.returncode != 0 and not (shared / "place").exists(), built
+    assert [path.name for path in private.iterdir()] == ["program"], list(private.iterdir())
+    assert (private / "program").read_text(encoding="utf-8") == "private\n"
+
+
 def verify(launcher: Path, env: dict[str, str], work: Path) -> list[str]:
     work.mkdir()
     source = work / "place.fk"
@@ -107,6 +140,10 @@ def verify(launcher: Path, env: dict[str, str], work: Path) -> list[str]:
         builds("freak-v4 started through a link to its install", plain, home / launcher.name)
     finally:
         unlink(home)
+
+    if os.name != "nt":
+        swapped_stage(launcher, env, source, work)
+        checks.append("freak-v4 build moves nothing from behind a swapped staging directory")
 
     if os.name == "nt":
         no_choice = {key: value for key, value in env.items() if key.upper() != "FREAK_CLANG"}

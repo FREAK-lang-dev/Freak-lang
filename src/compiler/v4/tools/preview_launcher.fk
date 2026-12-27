@@ -1,5 +1,7 @@
 -- Standalone native launcher template. Bootstrap replaces only validated ASCII
 -- provenance/profile tokens and the generated, escaped runtime byte inventory.
+extern task freak_os_random_u64() -> int
+
 pilot preview_source_commit = "@@SOURCE_COMMIT@@"
 pilot preview_source_input_sha256 = "@@SOURCE_INPUT_SHA256@@"
 pilot preview_locked_source = "@@LOCKED_SOURCE@@"
@@ -845,15 +847,15 @@ task preview_publish_dsym(owned: int, stage_root: word, parent: int, parent_path
     if not found { give back preview_fail("Clang -g wrote no .dSYM for the program") }
     pilot bundle = leaf + ".dSYM/Contents/"
     if not preview_mkdirs(parent, bundle + "Resources/DWARF/" + leaf) { give back false }
-    if not preview_publish_dsym_file(stage_root, staged + "Info.plist", parent, parent_path, bundle + "Info.plist") { give back false }
-    give back preview_publish_dsym_file(stage_root, staged + "Resources/DWARF/" + preview_program_name(), parent, parent_path, bundle + "Resources/DWARF/" + leaf)
+    if not preview_publish_dsym_file(owned, stage_root, staged + "Info.plist", parent, parent_path, bundle + "Info.plist") { give back false }
+    give back preview_publish_dsym_file(owned, stage_root, staged + "Resources/DWARF/" + preview_program_name(), parent, parent_path, bundle + "Resources/DWARF/" + leaf)
 }
 
 -- Replace one file of a .dSYM that an earlier build may have left.
-task preview_publish_dsym_file(stage_root: word, from: word, parent: int, parent_path: word, to: word) -> bool {
+task preview_publish_dsym_file(owned: int, stage_root: word, from: word, parent: int, parent_path: word, to: word) -> bool {
     pilot stale = fs::remove_relative_file_checked(parent, to)
     fs::result_release(stale)
-    pilot moved = preview_place(preview_join(stage_root, from), preview_join(parent_path, to))
+    pilot moved = preview_place(owned, stage_root, from, preview_join(parent_path, to))
     pilot valid = fs::result_ok(moved)
     pilot error = fs::result_error(moved)
     fs::result_release(moved)
@@ -867,7 +869,26 @@ task preview_publish_dsym_file(stage_root: word, from: word, parent: int, parent
 -- file that appeared at the destination meanwhile is kept, except on file
 -- systems without a no-replace rename, where only its absence is checked.
 -- Gives back the rename's ticket.
-task preview_place(from: word, to: word) -> int {
+--
+-- The last step names both folders by path, and whoever can write the output's
+-- folder can put a link where the staging directory was. So the file first
+-- gets a name nobody can guess, through the held staging directory: behind a
+-- swapped path no file has that name, and nothing of the user's is moved.
+task preview_place(owned: int, stage_root: word, staged: word, to: word) -> int {
+    pilot secret = "out" + word_from_int(freak_os_random_u64()) + "x" + word_from_int(freak_os_random_u64())
+    pilot from = preview_join(stage_root, secret)
+    pilot hidden = fs::rename_relative_new_checked(owned, staged, owned, secret)
+    if not fs::result_ok(hidden) {
+        fs::result_release(hidden)
+        -- File systems without a no-replace rename: rename by path, then make
+        -- sure through the held directory that it was our file.
+        pilot moved = fs::rename_checked(preview_join(stage_root, staged), from)
+        if not fs::result_ok(moved) { give back moved }
+        fs::result_release(moved)
+        pilot ours = fs::read_relative_bytes_limit_ticket(owned, secret, 1)
+        if fs::result_missing(ours) { give back ours }
+        fs::result_release(ours)
+    } else { fs::result_release(hidden) }
     pilot placed = fs::rename_new_checked(from, to)
     if fs::result_ok(placed) or fs::result_completed(placed) or fs::exists(to) { give back placed }
     fs::result_release(placed)
@@ -904,7 +925,7 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     pilot mut selected = "module.ll"
     if build { selected = preview_program_name() }
     if valid {
-        pilot published = preview_place(preview_join(stage_root, selected), destination)
+        pilot published = preview_place(owned, stage_root, selected, destination)
         valid = fs::result_ok(published)
         pilot completed = fs::result_completed(published)
         pilot error = fs::result_error(published)
