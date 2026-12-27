@@ -184,6 +184,68 @@ class BuildObjectsTests(ProgramFixture):
         self.assertEqual(self.build(self.plan(), scopes=["1 lib__limit"]).reused, 2)
 
 
+class EntityReferenceTests(unittest.TestCase):
+    def test_self_strings_and_duplicate_uses_preserve_first_use_order(self) -> None:
+        text = '@values = constant [5 x ptr] [ptr @"last one", ptr @z, ptr @values, ptr @z, ptr @a]'
+        self.assertEqual(units.parse_module(text)[0].refs, ('@"last one"', "@z", "@a"))
+        self.assertEqual(units.entity_refs('@buffer = constant [5 x i8] c"@fake"', "@buffer"), ())
+
+    def test_wide_body_with_references_repeated_in_reverse(self) -> None:
+        names = tuple(f"@callee{i}" for i in range(512))
+        calls = "".join(f"  call void {name}()\n" for name in (*names, *reversed(names)))
+        text = "define void @caller() {\n" + calls + "  ret void\n}\n"
+        self.assertEqual(units.parse_module(text)[0].refs, names)
+
+
+class SplitterOwnershipTests(unittest.TestCase):
+    def test_module_queries_visit_the_report_once(self) -> None:
+        class CountedBodies(dict):
+            visits = 0
+
+            def items(self):
+                for item in super().items():
+                    self.visits += 1
+                    yield item
+
+        bodies = CountedBodies(BODIES)
+        splitter = units.Splitter(MODULE, bodies, 0)
+        strong = {}
+        for module in (0, 1):
+            text, interface = splitter.part(module)
+            self.assertTrue(text)
+            self.assertEqual(splitter.skipped_error(module, interface, strong), "")
+        self.assertEqual(strong, {"@lib_one": 1, "@user_two": 0})
+        self.assertEqual(bodies.visits, len(bodies))
+
+    def test_roots_and_first_missing_symbol_follow_report_order(self) -> None:
+        bodies = {"@z": (7, "init"), "@other": (4, "task"),
+                  "@generic": (7, "instance"), "@a": (7, "task")}
+        text = "".join(f"define void {name}() {{\n  ret void\n}}\n"
+                       for name in ("@a", "@generic", "@other", "@z", "@main"))
+        text += "@counter = global i64 0\n"
+        splitter = units.Splitter(text, bodies, 7)
+        expected = ["@z", "@a", "@main", "@counter"]
+        self.assertEqual(splitter.roots(7), expected)
+        self.assertEqual(splitter.roots(4), ["@other"])
+        self.assertEqual(splitter.roots(99), [])
+        self.assertEqual(splitter.skipped_error(7, [], {}), "@z changed")
+        self.assertEqual(splitter.skipped_error(7, ["define hidden void @z() {"], {}), "@a changed")
+        # Work list mutation and entry extras must never alter owned names.
+        self.assertEqual(splitter.part(7), (
+            "define hidden void @a() {\n  ret void\n}\n"
+            "define hidden void @z() {\n  ret void\n}\n"
+            "define void @main() {\n  ret void\n}\n"
+            "@counter = hidden global i64 0\n",
+            ["define hidden void @a() {", "define hidden void @z() {", "define void @main() {"]))
+        self.assertEqual(splitter.roots(7), expected)
+        own = ["define hidden void @z() {", "define hidden void @a() {"]
+        self.assertEqual(splitter.skipped_error(7, own, {}), "")
+
+    def test_instance_still_requires_a_definition(self) -> None:
+        with self.assertRaisesRegex(units.Fallback, "body @missing has no definition"):
+            units.Splitter(MODULE, {"@missing": (0, "instance")}, 0)
+
+
 class SkippedInterfaceTests(unittest.TestCase):
     def problem(self, module: int, interface: list[str], text: str = MODULE, strong=None) -> str:
         return units.Splitter(text, BODIES, 0).skipped_error(module, interface, {} if strong is None else strong)
