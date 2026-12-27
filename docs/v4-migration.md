@@ -589,15 +589,15 @@ Other module differences:
 
 ## 11. Runtime failures
 
-Checked failures stop the program on both compilers, with different text and,
-for some, a different exit status:
+Checked failures stop the program on both compilers, with different text and
+a different exit status. V4 exits 101 for every one of them:
 
 | Failure | V3.5 | V4 |
 |---|---|---|
 | list index out of range | `Runtime error: array index out of bounds` with the file, line, source snippet, index and length, exit 1 | `PANIC: index 5 out of bounds (len 3)` and the same details, exit 101 |
-| `int` overflow | `FREAK: integer overflow in addition`, exit 1 | `FREAK V4: int addition overflow`, exit 1 |
-| division by zero | `FREAK: integer division by zero in division`, exit 1 | `FREAK V4: int division by zero`, exit 1 |
-| `num.to_int()` out of range | `FREAK: num to int conversion out of range`, exit 1 | `FREAK V4: num to int conversion out of range`, exit 1 |
+| `int` overflow | `FREAK: integer overflow in addition`, exit 1 | `FREAK V4: int addition overflow`, exit 101 |
+| division by zero | `FREAK: integer division by zero in division`, exit 1 | `FREAK V4: int division by zero`, exit 101 |
+| `num.to_int()` out of range | `FREAK: num to int conversion out of range`, exit 1 | `FREAK V4: num to int conversion out of range`, exit 101 |
 
 V4 prints the file, line, source and values under every one of these, and
 under word requests, missing map keys, `pop()` on an empty list and
@@ -628,7 +628,7 @@ task main() {
 }
 ```
 
-<!-- check: {"name": "panic-overflow", "v4": {"exit": 1, "stderr": ["FREAK V4: int addition overflow"]}, "v35": {"exit": 1, "stderr": ["FREAK: integer overflow in addition"]}} -->
+<!-- check: {"name": "panic-overflow", "v4": {"exit": 101, "stderr": ["FREAK V4: int addition overflow"]}, "v35": {"exit": 1, "stderr": ["FREAK: integer overflow in addition"]}} -->
 ```fk
 task main() {
     pilot big = 9223372036854775807
@@ -636,7 +636,7 @@ task main() {
 }
 ```
 
-<!-- check: {"name": "panic-divide", "v4": {"exit": 1, "stderr": ["FREAK V4: int division by zero"]}, "v35": {"exit": 1, "stderr": ["FREAK: integer division by zero in division"]}} -->
+<!-- check: {"name": "panic-divide", "v4": {"exit": 101, "stderr": ["FREAK V4: int division by zero"]}, "v35": {"exit": 1, "stderr": ["FREAK: integer division by zero in division"]}} -->
 ```fk
 task main() {
     pilot zero = 0
@@ -644,7 +644,7 @@ task main() {
 }
 ```
 
-<!-- check: {"name": "panic-to-int", "v4": {"exit": 1, "stderr": ["FREAK V4: num to int conversion out of range"]}, "v35": {"exit": 1, "stderr": ["FREAK: num to int conversion out of range"]}} -->
+<!-- check: {"name": "panic-to-int", "v4": {"exit": 101, "stderr": ["FREAK V4: num to int conversion out of range"]}, "v35": {"exit": 1, "stderr": ["FREAK: num to int conversion out of range"]}} -->
 ```fk
 task main() {
     pilot huge = 100000000000000000000.0

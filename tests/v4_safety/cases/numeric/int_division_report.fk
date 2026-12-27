@@ -1,9 +1,8 @@
 -- A failed int operation names its place and both values.
 -- bible: 3.3
 -- expect: panic
--- exit: 1
 -- panic: V4: int division by zero
--- panic: int_division_report.fk:12:15
+-- panic: int_division_report.fk:11:15
 -- panic: = Values: 10 / 0
 -- panic: = Help: check that the right side is not 0 first
 -- panic: = Task: share
