@@ -51,6 +51,11 @@ launch task next_count() -> c_int {
 }
 """
 
+DIVIDING = """use std::ffi::{c_int}
+@extern_callback("C")
+launch task divide(a: c_int, b: c_int) -> c_int { give back a / b }
+"""
+
 # An imported file's launched callback stays inside the library.
 IMPORTING = """use helper::{twice}
 use std::ffi::{c_int}
@@ -183,6 +188,13 @@ def verify(build: Builder, work: Path, require_csharp: bool = False) -> list[str
     one, two = ctypes.CDLL(str(first)), ctypes.CDLL(str(second))
     assert [one.next_count(), one.next_count(), two.next_count()] == [45, 46, 45]
     checks.append("shared library: root values set on load, and separate for two libraries in one process")
+
+    # A panic ends the host process with the status a FREAK program has.
+    dividing = library("dividing", DIVIDING)
+    ran = subprocess.run([sys.executable, "-c", f"import ctypes; ctypes.CDLL({str(dividing)!r}).divide(1, 0)"],
+                         capture_output=True, text=True)
+    assert ran.returncode == 101 and "division by zero" in ran.stderr + ran.stdout, (ran.returncode, ran.stderr)
+    checks.append("shared library: a panic exits with status 101")
 
     quad = ctypes.CDLL(str(library("importing", IMPORTING, "-g")))
     assert quad.quad(5) == 20 and not hasattr(quad, "twice")
