@@ -717,11 +717,7 @@ For compact symbol and call-site lookups over MCP, see the [local code graph](to
 
 Read the bible first (`freak-full-bible.md`). It is the authoritative source. If something in the code disagrees with the bible, the bible wins.
 
-Then:
-1. Fork the repo
-2. Create your branch: `git checkout -b feature/something-cool`
-3. Write tests
-4. Submit a PR
+Then fork, write a test and open a PR. How to build everything, and the rules nobody reads, are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
