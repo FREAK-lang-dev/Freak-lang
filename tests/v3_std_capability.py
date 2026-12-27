@@ -152,6 +152,15 @@ def check_unlistable_parent(root: Path, payload: Path, env: dict[str, str], invo
     try:
         report = json.loads(invoke("doctor", "--json").stdout)
         assert report["checks"]["stdlib_api"]["ok"] is True, report
+        # The search for an enclosing hangar.toml asks each parent for one
+        # name, as in Homebrew's test sandbox; it lists nothing.
+        inner = parent / "project"
+        inner.mkdir()
+        source = inner / "below.fk"
+        source.write_text('task main() { say "BELOW_UNLISTABLE" }\n', encoding="utf-8")
+        result = invoke("run", str(source))
+        assert result.returncode == 0 and "BELOW_UNLISTABLE" in result.stdout, result.stdout + result.stderr
+        shutil.rmtree(inner)
     finally:
         parent.chmod(0o700)
         moved.rename(payload)

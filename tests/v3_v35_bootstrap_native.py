@@ -12,12 +12,15 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
 import shutil
 import shlex
 import signal
 import subprocess
 import tempfile
 import time
+
+import launcher_places
 
 NATIVE_PROGRAM_STDOUT = b'native-v4\r\n' if os.name == 'nt' else b'native-v4\n'
 # The required negative control is bound to the workflow's immutable UCRT SDK,
@@ -1350,6 +1353,7 @@ def main() -> int:
                     executed = subprocess.run([requested], cwd=root, env=contradictory, capture_output=True, timeout=30)
                     assert executed.returncode == 42 and executed.stdout == NATIVE_PROGRAM_STDOUT and not executed.stderr, executed
             checks.append('POSIX trailing-backslash parents, repeated separators and literal output leaves preserve unrelated slash-path bytes')
+        checks += launcher_places.verify(preview, contradictory, root / 'places')
         # Public preview error contracts include stale-output invalidation and aliases.
         program.write_text('task main() -> int { pilot broken = }\n', encoding='utf-8')
         stale = root / 'stale.ll'
@@ -1486,7 +1490,9 @@ def main() -> int:
                                             (payload/'runtime/freak_runtime.h').read_bytes())
             save_clang_observations(args.evidence,forwarder,clang_paths,staged_witnesses,native=native_observation)
             assert staged_witnesses and all(record['kernel_header_verified'] for record in staged_witnesses)
-            assert all(record['include_argument'].startswith('//?/') and
+            # Bootstrap stages pass the //?/ form. The launcher passes C:/...
+            # when it fits, because GNU ld cannot open the other one.
+            assert all(re.match(r'//\?/|[A-Za-z]:/', record['include_argument']) and
                        '\\' not in record['include_argument'] for record in staged_witnesses)
     report = {'status': 'pass', 'candidate_sha256': digest(candidate), 'clang_sha256': digest(clang),
               'scope': 'focused native orchestration entry' if args.entry_probe else 'installed public native CLI',
