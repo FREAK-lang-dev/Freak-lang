@@ -38,10 +38,10 @@ README wording".
 
 | Where | Text | Compiler a reader would use |
 |---|---|---|
-| `README.md` "Memory Safety (Phase 1)" | Phase-1 borrow checker behind `--strict-borrow`; default is leak-everything; full rules are V4 work | V3.5. Accurate today; it does not say "memory safe" |
+| `README.md` tagline and "Memory Safety" | "memory-safe" for code built with V4, outside `trust me` and C; says that `--v3.5` builds do not get it | V4, the default since 0.17.0 |
 | `freak-full-bible.md` §4 (line "The borrow checker enforces memory safety without a garbage collector.") | Unqualified, describes the full language | Language spec; §0.2 marks §4 "⚠️ Partial" |
 | `freak-full-bible.md` §16 ("FREAK is memory-safe until you deliberately walk to the perimeter fence. The fence is marked `extern`, `@layout(C)`, raw pointers, and `trust me`.") | Unqualified, names the escape hatches | Language spec |
-| `src/cli/main.fk` (`freak about`) | Until 0.16.1: "FREAK is a compiled, statically typed, memory-safe systems language." Since 0.16.2: "... systems language with ownership.", no claim | Printed by the shipping V3.5 CLI |
+| `src/cli/main.fk` (`freak about`) | Until 0.16.1: "FREAK is a compiled, statically typed, memory-safe systems language." 0.16.2: "... systems language with ownership.", no claim. Since 0.17.0: "memory-safe" again | The CLI, which builds with V4 by default since 0.17.0 |
 | `packaging/winget/manifests/.../FREAK.freak.locale.en-US.yaml`, every version 0.13.1 to 0.16.0 | "A compiled, statically-typed, memory-safe systems programming language" (`ShortDescription` and `Description`) | Installs V3.5 |
 | `AGENTS.md`, `CLAUDE.md` (project description) | "memory-safe systems language" | Contributor and agent docs |
 | freaklang.dev (site bundle checked 2026-12-05) | Hero line in every locale: "a compiled, statically-typed, memory-safe systems language"; feature card "Borrow Checked" says `--strict-borrow` today and full `lend` / lifetimes / `Shared<T>` with V4 | Installs V3.5. The site source is not in this repository |
@@ -311,32 +311,17 @@ language server say so too.
   BC-clean), so the shipping compiler's checker covers user code only when
   asked.
 
-## 4. Recommended README wording
+## 4. The wording
 
-Until the list below closes, for the README tagline, `freak help`, the WinGet
-description and the website hero:
-
-> FREAK is a compiled, statically typed systems language with checked
-> arithmetic, bounds-checked indexing and no null. The V4 compiler adds an
-> ownership and borrow checker (Meiya); memory safety is its goal, and the
-> [safety review](docs/v4-memory-safety-review.md) lists what is proven and
-> what is still open.
-
-For the README "Memory Safety" section, keep the Phase 1 text for V3.5 and add:
-
-> The V4 compiler checks ownership, loans and lifetimes on every build (not
-> behind a flag), checks bounds and integer overflow at run time, and fences
-> raw pointers and calls into C behind `trust me`. Its safety corpus is 855 programs. What it
-> does not cover is listed in
-> [docs/v4-memory-safety-review.md](docs/v4-memory-safety-review.md).
-
-This review changes no claim text itself; the wording above is for the
-maintainer to apply (README, `src/cli/main.fk`, the next WinGet manifest, the
-site).
+The claim is always scoped: code built with V4, outside `trust me` blocks and
+outside C. The README says so where it explains memory safety, says that it is
+testing and review and not a proof, and says that `--v3.5` builds do not get
+it. Short texts (`freak about`, the WinGet description, the website hero) may
+say "memory-safe" without the scope because V4 is what they install.
 
 ## 5. Before the claim
 
-The README can say "memory safe" (meaning: safe code, outside `trust me` and
+The README may say "memory safe" (meaning: safe code, outside `trust me` and
 `extern`, cannot cause use after free, double free, out-of-bounds access, or
 reads of uninitialized or dead memory) when all of these hold:
 
@@ -344,10 +329,10 @@ reads of uninitialized or dead memory) when all of these hold:
 2. #245, #248 and #326 fixed in the checker, not only fenced at codegen. Done.
 3. Calls into C gated behind `trust me`, and the bible made consistent. Done.
 4. V4 is the compiler `freak build` runs by default (the Replaces V3 line), or
-   the claim is scoped to V4 in words. Open.
+   the claim is scoped to V4 in words. Done, both.
 5. The safety corpus has no known case in the `borrowck_*`, `init` and
    `bounds` areas except wording (#251). Done.
 6. Optional: a CI job that runs the safety corpus under sanitizers. Done.
 
-Sign-off: TeRiRi. Decided 2026-12-24: the fixes come first, then the claim. Not
-signed yet.
+Sign-off: TeRiRi. Decided 2026-12-24: the fixes come first, then the claim.
+Signed 2026-12-27.
