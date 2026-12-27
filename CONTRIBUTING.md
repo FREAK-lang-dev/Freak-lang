@@ -64,7 +64,7 @@ Good news: most of it doesn't need the compiler built from source. [Install FREA
 
 ### Building from source
 
-You need Git, [Clang](https://releases.llvm.org/) 15 or newer on your PATH, and Python 3.10 or newer for the test scripts. Every command here runs from the root of the checkout. On Windows, type `python` where it says `python3`.
+You need Git, [Clang](https://releases.llvm.org/) 15 or newer on your PATH, and Python 3.10 or newer for the test scripts. Every command here runs from the root of the checkout. On Windows, use PowerShell, and type `python` for `python3` and `./build/freak.exe` for `./build/freak`.
 
 ```sh
 git clone https://github.com/FREAK-lang-dev/Freak-lang.git
@@ -75,8 +75,8 @@ cd Freak-lang
 
 On Windows:
 
-```bat
-build_cli.bat
+```powershell
+.\build_cli.bat
 ```
 
 On Linux and macOS, paste this into Bash. It's the same thing CI does:
