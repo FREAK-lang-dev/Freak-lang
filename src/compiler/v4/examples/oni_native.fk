@@ -18,12 +18,22 @@ task parade() -> void {
     }
 }
 
--- Words and ByteBuffers an oni owns live on its stack across a park.
+-- Runs everything until only plain suspends are left.
+task settle() -> void {
+    repeat until oni::ready_count() == 0 and oni::waiting() == 0 {
+        pilot next = oni::next_ready()
+        if next != 0 { oni::resume(next) } else { oni::poll(0 - 1) }
+    }
+}
+
+-- Words and ByteBuffers an oni owns live on its stack across a park. The
+-- first three then wait to be woken, so a slow machine cannot reorder them.
 task greet(n: int) -> void {
     pilot name: word = "oni " + word_from_int(n)
     pilot mut notes = ByteBuffer::new()
     notes.write_word(name)
-    time::sleep(40 * n)
+    time::sleep(5 * n)
+    if n < 4 { oni::suspend() }
     say name + " woke, " + notes.to_word() + " kept its notes"
     notes.release()
 }
@@ -77,10 +87,14 @@ task parent(n: int) -> void {
 }
 
 task main() -> int {
-    oni::summon("greet", 3)
-    oni::summon("greet", 1)
-    oni::summon("greet", 2)
+    pilot third = oni::summon("greet", 3)
+    pilot first = oni::summon("greet", 1)
+    pilot second = oni::summon("greet", 2)
     say "ready {oni::ready_count()} live {oni::live()}"
+    settle()
+    oni::wake(first)
+    oni::wake(second)
+    oni::wake(third)
     parade()
 
     pilot squared = oni::summon("square", 12)
@@ -112,7 +126,7 @@ task main() -> int {
     parade()
     say "current inside {oni::returned(named) == named} outside {oni::current()}"
 
-    oni::summon("parent", 1)
+    oni::summon("parent", 4)
     parade()
 
     -- Summoned a thousand times over, stacks and slots are reused.
