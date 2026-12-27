@@ -43,7 +43,9 @@ host target, separate output directories, 120 s, 1536 MiB, 64 MiB output,
 profiling disabled and the manifest's measurement stages. Alternate
 which build runs first for six pairs on one CPU. Check module.ll bytes
 across all repetitions, then run `check_program` once per side with the
-corresponding manifest, exit code `(n - 1) % 71` and empty stdout.
+corresponding manifest. For generated calls expect exit code
+`(n - 1) % 71` and empty stdout. For each control pass the exit code
+and stdout returned by its generator.
 
 ## Observations
 
