@@ -9739,6 +9739,13 @@ task v4_borrowck_mention_rvalue(mir_id: int, body_id: int, value: int, depth: in
         pilot child = 0
         repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) or v4_borrowck_mention_failed {
             if kind == v4_mir_rvalue_closure {
+                -- Resolving an implicit capture can scan the statement
+                -- prefix and local names. Keep the ordinary flat walk
+                -- rather than adding that search for every capture.
+                if v4_borrowck_mention_stmt >= 0 {
+                    v4_borrowck_mention_failed = true
+                    give back ""
+                }
                 pilot captured = v4_mir_closure_capture_local(mir_id, body_id, value, child)
                 if captured >= 0 { out = out + v4_borrowck_mention_local(captured) }
             }

@@ -136,6 +136,14 @@ pilot v4_closure_capture_def = v4_resolve_def_for_name(v4_closure_capture_resolv
 pilot v4_closure_capture_sig = v4_ty_lookup_signature(v4_closure_capture_ty, v4_closure_capture_def)
 pilot v4_closure_capture_item = v4_ty_signature_hir_item(v4_closure_capture_ty, v4_closure_capture_sig)
 pilot v4_closure_capture_body = v4_mir_lookup_body(v4_closure_capture_mir, v4_closure_capture_def)
+-- The flat index must fall back before resolving implicit captures.
+-- The ordinary walk still sees the transfer into the OneShot closure.
+pilot v4_closure_title = v4_mir_find_local(v4_closure_capture_mir, v4_closure_capture_body, "title")
+if v4_closure_title < 0 or v4_mir_body_block_count(v4_closure_capture_mir, v4_closure_capture_body) != 1 { panic("expected flat capture body") }
+v4_borrowck_mention_begin(v4_closure_capture_mir, v4_closure_capture_body)
+pilot v4_closure_live = v4_borrowck_word_local_exit_state(v4_closure_capture_mir, v4_closure_capture_body, v4_closure_title, true)
+if v4_closure_live != 0 or v4_borrowck_mention_seen >= 0 { panic("captured word must move on ordinary walk") }
+v4_borrowck_mention_end()
 pilot v4_closure_capture_result = v4_borrowck_lookup_result(v4_closure_capture_borrow, v4_closure_capture_def)
 pilot v4_closure_capture_borrow_rvalue = v4_closure_capture_rvalue_for_mode(v4_closure_capture_mir, v4_closure_capture_body, v4_ty_closure_mode_borrow)
 pilot v4_closure_capture_copy_rvalue = v4_closure_capture_rvalue_for_mode(v4_closure_capture_mir, v4_closure_capture_body, v4_ty_closure_mode_copy)
