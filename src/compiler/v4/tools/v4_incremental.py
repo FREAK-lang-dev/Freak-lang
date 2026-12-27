@@ -263,18 +263,23 @@ class Splitter:
         self.bodies = bodies
         self.defines = {e.name: e for e in self.entities if e.kind == "define"}
         self.globals = {e.name: e for e in self.entities if e.kind == "global"}
-        for symbol, (module, _) in bodies.items():
+        # The compiler report is fixed for this split. Keep report order
+        # for both the work list and the first missing interface symbol.
+        self._owned: dict[int, list[str]] = {}
+        for symbol, (module, kind) in bodies.items():
             if module < 0:
                 raise Fallback(f"no source module for body {symbol}")
             if symbol not in self.defines:
                 raise Fallback(f"body {symbol} has no definition")
+            if kind != "instance":
+                self._owned.setdefault(module, []).append(symbol)
 
     def mutable(self, name: str) -> bool:
         words, keyword, _ = global_parts(self.globals[name].text, name)
         return keyword == "global" or "appending" in words
 
     def roots(self, module: int) -> list[str]:
-        names = [name for name, (owner, kind) in self.bodies.items() if owner == module and kind != "instance"]
+        names = list(self._owned.get(module, ()))
         if module == self.entry:
             # Program-wide definitions live once, in the entry's object.
             names += [name for name, define in self.defines.items()
@@ -292,7 +297,7 @@ class Splitter:
         headers of the symbols it defines and the declarations it needs."""
         included: set[str] = set()
         declared: dict[str, str] = {}
-        work = list(self.roots(module))
+        work = self.roots(module)
         while work:
             name = work.pop()
             if name in included or name in declared:
@@ -349,11 +354,10 @@ class Splitter:
             elif name not in self.globals or self.external_line(name) != line:
                 return f"{name} changed"
         known = set(interface)
-        for name, (owner, kind) in self.bodies.items():
-            if owner == module and kind != "instance":
-                header = self.define_text(self.defines[name]).split("\n", 1)[0]
-                if header not in known:
-                    return f"{name} changed"
+        for name in self._owned.get(module, ()):
+            header = self.define_text(self.defines[name]).split("\n", 1)[0]
+            if header not in known:
+                return f"{name} changed"
         return ""
 
     def external_line(self, name: str) -> str:
