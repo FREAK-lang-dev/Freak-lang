@@ -1543,8 +1543,19 @@ int64_t freak_fs_lock_dir_ticket(int64_t root_handle,freak_word lock_name) {
     }
     int lock=openat(root->directory,name,O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,0600);
     struct stat info;
-    bool locked=lock >= 0 && fstat(lock,&info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
-        info.st_uid == geteuid() && !(info.st_mode & 0077) && flock(lock,LOCK_EX | LOCK_NB) == 0;
+    bool admitted=lock >= 0 && fstat(lock,&info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
+        info.st_uid == geteuid() && !(info.st_mode & 0077);
+    if (!admitted) {
+        /* Nobody holds this one, so callers that wait for a lock must not. */
+        freak_fs_anchor_close(lock); free(name);
+        freak_fs_ticket_error(result,"directory transaction lock is not a private regular file"); return handle;
+    }
+    bool locked=flock(lock,LOCK_EX | LOCK_NB) == 0;
+    /* The previous owner may have removed the file between the open and the
+       flock; then another command can lock its replacement under this name. */
+    struct stat named;
+    if (locked) locked=fstatat(root->directory,name,&named,AT_SYMLINK_NOFOLLOW) == 0 &&
+        named.st_dev == info.st_dev && named.st_ino == info.st_ino;
 #endif
     if (locked) { freak_fs_ticket_data(result,name,strlen(name)); result->directory=lock; result->owns_lock=true; result->kind=5; }
     else { freak_fs_anchor_close(lock); freak_fs_ticket_error(result,"directory transaction lock is held or not a private regular file"); }
