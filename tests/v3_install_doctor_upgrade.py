@@ -108,7 +108,7 @@ def check_manifest(repo: Path, entries: list[tuple[str, str]]) -> None:
             if destination not in ("std/freak_abi", "std/freak_std_api", "std/std.toml"):
                 std_destinations.append(relative)
         else:
-            relative = destination
+            continue  # the templates come from the loader's own list; doctor's report is checked against the manifest
         assert f'"{relative}"' in doctor_text, (
             f"doctor inventory does not cover manifest destination {destination}"
         )
@@ -1910,6 +1910,13 @@ def check_doctor(
     assert report["checks"]["runtime"]["files_expected"] == len(
         [destination for _, destination in manifest_entries(repo) if destination.startswith("runtime/")]
     )
+    assert report["checks"]["templates"] == {
+        "ok": True,
+        "files_expected": len(
+            [destination for _, destination in manifest_entries(repo) if destination.startswith("templates/")]
+        ),
+        "missing": "",
+    }
     assert report["checks"]["stdlib"]["modules_found"] == 18
     assert report["checks"]["stdlib"]["modules_expected"] == 18
     assert report["checks"]["abi"] == {
