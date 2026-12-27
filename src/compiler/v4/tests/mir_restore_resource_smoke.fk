@@ -129,6 +129,47 @@ task v4_restore_resource_grow(payload: word) -> word {
     give back result_payload
 }
 
+-- Exercise the optional type indexes under the fixture's real handle
+-- ceiling, after the outer caller has finished using both sealed modules.
+task v4_restore_resource_dyn_walk(mir: int) -> void {
+    v4_codegen_llvm_dyn_memo_reset()
+    v4_codegen_llvm_active_owned_mir = mir
+    pilot capacity = v4_restore_resource_capacity()
+    pilot held = array_new()
+    pilot index = 1
+    repeat until index >= capacity {
+        array_push(held, word_from_int(array_new()))
+        index += 1
+    }
+    pilot boxed = "[dyn Widget;1]"
+    v4_restore_resource_assert(array_new() < 0 and array_len(held) > 0, "walk starts exhausted")
+    v4_codegen_llvm_type_holds_dyn(mir, boxed, 0)
+    v4_restore_resource_assert(v4_codegen_llvm_fragment_error != "" and v4_codegen_llvm_dyn_memo_no_count == 0, "incomplete walk refuses admission without a negative memo")
+    v4_codegen_llvm_fragment_error = ""
+    index = array_len(held) - 1
+    array_release(word_to_int(array_get(held, index)))
+    -- One handle suffices for the queue. Repeated children must still be
+    -- recognized after the visited index fails to allocate.
+    pilot queue = array_new()
+    array_push(queue, "[int;1]")
+    array_push(queue, "dyn Widget")
+    array_push(queue, "[int;1]")
+    v4_restore_resource_assert(not v4_codegen_llvm_type_visited(queue, 1, "dyn Widget") and v4_codegen_llvm_type_visited(queue, 2, "[int;1]"), "visited prefix excludes the current item")
+    array_release(queue)
+    v4_restore_resource_assert(v4_codegen_llvm_type_holds_dyn(mir, boxed, 0) and v4_codegen_llvm_fragment_error == "", "one-handle nested dyn")
+    v4_codegen_llvm_dyn_memo_reset()
+    v4_restore_resource_assert(not v4_codegen_llvm_type_holds_dyn(mir, "([int;1], [int;1], [int;1])", 0) and v4_codegen_llvm_fragment_error == "", "one-handle repeated children")
+    v4_codegen_llvm_dyn_memo_reset()
+    repeat until index <= 0 {
+        index -= 1
+        array_release(word_to_int(array_get(held, index)))
+    }
+    array_release(held)
+    v4_restore_resource_assert(v4_restore_resource_capacity() == capacity and v4_codegen_llvm_type_holds_dyn(mir, boxed, 0), "walk recovers after exhaustion")
+    v4_codegen_llvm_dyn_memo_reset()
+    v4_codegen_llvm_active_owned_mir = 0 - 1
+}
+
 task v4_restore_resource_run() -> void {
     pilot path = "mir-restore-resource.fk"
     pilot mir = v4_mir_text_cached(path, v4_restore_resource_source())
@@ -232,6 +273,7 @@ task v4_restore_resource_run() -> void {
     v4_restore_resource_assert(v4_codegen_llvm_module_text(sealed, target) == module_a, "scratch pressure keeps sealed A")
     v4_restore_resource_assert(omitted == 1 and v4_mir_snapshot_restore(payload).starts_with("mir-snapshot-restore ok=1") and v4_mir_file_count() == 2 and v4_mir_names_handle(omitted) == omitted_names and v4_mir_body_lookup_index_handle(omitted) == omitted_index, "omitted owner lifetime preserved")
     v4_restore_resource_assert(v4_codegen_llvm_module_text(sealed, target) == module_a, "omitted owner restore keeps sealed A")
+    v4_restore_resource_dyn_walk(mir)
     say "mir-restore-resource failed-growth-closed=true maximal-gap-ids-closed=true source-equivalent=true fresh-sealing=true sealed-A-stable=true omitted-file-preserved=true"
 }
 v4_restore_resource_run()
