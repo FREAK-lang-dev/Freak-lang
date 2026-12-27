@@ -1,4 +1,6 @@
 -- No-result contracts change returned provenance, never immediate arguments.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
+
 task v4_panic_loan_assert(condition: bool, label: word) -> void { if not condition { panic("panic-loan " + label) } }
 task v4_panic_loan_run() -> void {
     pilot mode = process::arg(1)

@@ -10,8 +10,8 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = malloc(8)
     trust me "closure store" on my honor as .pilot {
+        pilot p = malloc(8)
         pilot store = |v: tiny| { p.write(v) }
         pilot load = |_| => p.read()
         store(42t)

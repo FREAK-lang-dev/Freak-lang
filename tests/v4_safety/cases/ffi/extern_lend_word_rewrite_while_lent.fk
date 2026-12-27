@@ -10,5 +10,6 @@ task main() -> int {
     pilot mut w = "hi"
     pilot r = lend w
     w = "yo"
-    give back strnlen(r)
+    trust me "strnlen stops at the length" { give back strnlen(r) }
+    give back 0
 }

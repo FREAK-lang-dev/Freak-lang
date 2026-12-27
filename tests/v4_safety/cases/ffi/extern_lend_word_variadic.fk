@@ -8,5 +8,6 @@ extern [C] {
 }
 task main() -> int {
     pilot w = "hi"
-    give back show(lend w, 1)
+    trust me "never built" { give back show(lend w, 1) }
+    give back 0
 }
