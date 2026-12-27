@@ -123,7 +123,7 @@ FREAK records the narrative weight of your code via the audit suite. What the au
 
 - **`foreshadow / payoff`** — Foreshadow a variable, payoff the promise. `freak foreshadow-audit` reports any unpaid debts and exits nonzero.
 - **`for science,`** — Used at call sites for `@experiment` tasks. `freak audit-science` lists every site.
-- **`trust me "reason" on my honor as .level { ... }`** — Escape-hatch blocks (Python bootstrap). `freak audit-trust` lists every block with its declared honor level.
+- **`trust me "reason" on my honor as .level { ... }`** — Escape-hatch blocks (Python bootstrap). `freak audit-trust` lists every block with its declared honor level and the C tasks it calls. V4 requires one around every call into C.
 - **`deus_ex_machina "monologue" { ... }`** — Requires a monologue of at least 20 words (compile error if shorter). `freak audit-miracles` lists every block; warns past 3, errors past 10.
 
 ```rust
