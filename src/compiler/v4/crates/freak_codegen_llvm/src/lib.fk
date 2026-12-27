@@ -66,6 +66,8 @@ pilot v4_codegen_llvm_record_index_text = ""
 pilot v4_codegen_llvm_record_index_ready: bool = false
 pilot v4_codegen_llvm_record_index_lines = 0 - 1
 pilot v4_codegen_llvm_record_index_names = 0 - 1
+-- Per interned name, its record line.
+pilot v4_codegen_llvm_record_index_named = 0
 pilot v4_codegen_llvm_numeric_runtime_used = false
 pilot v4_codegen_llvm_zero_fill_used = false
 -- Element types whose list drop helper this module emits ("\n"-framed).
@@ -4666,17 +4668,21 @@ task v4_codegen_llvm_record_index(records: word) -> int {
     if v4_codegen_llvm_record_index_ready and records == v4_codegen_llvm_record_index_text { give back v4_codegen_llvm_record_index_lines }
     if v4_codegen_llvm_record_index_ready {
         array_release(v4_codegen_llvm_record_index_lines)
-        array_release(v4_codegen_llvm_record_index_names)
+        v4_intern_table_release(v4_codegen_llvm_record_index_names)
+        array_release(v4_codegen_llvm_record_index_named)
     }
     v4_codegen_llvm_record_index_lines = array_new()
-    v4_codegen_llvm_record_index_names = array_new()
+    v4_codegen_llvm_record_index_names = v4_intern_table_new()
+    v4_codegen_llvm_record_index_named = array_new()
     pilot start = 0
     repeat until start >= records.length() {
         pilot stop = v4_index_of_from(records, "\n", start)
         if stop < 0 { start = records.length() } else {
             pilot line = v4_slice(records, start, stop)
             array_push(v4_codegen_llvm_record_index_lines, line)
-            array_push(v4_codegen_llvm_record_index_names, v4_codegen_llvm_record_part(line, 0))
+            -- The first record of a name is the one the name finds.
+            pilot name_id = v4_intern(v4_codegen_llvm_record_index_names, v4_codegen_llvm_record_part(line, 0))
+            if name_id == array_len(v4_codegen_llvm_record_index_named) { array_push(v4_codegen_llvm_record_index_named, line) }
             start = stop + 1
         }
     }
@@ -4687,14 +4693,10 @@ task v4_codegen_llvm_record_index(records: word) -> int {
 
 -- The record named name, or "".
 task v4_codegen_llvm_record_named(records: word, name: word) -> word {
-    pilot lines = v4_codegen_llvm_record_index(records)
-    pilot line_id = 0
-    repeat until line_id >= array_len(lines) {
-        pilot candidate: word = array_get(v4_codegen_llvm_record_index_names, line_id)
-        if candidate == name { give back array_get(lines, line_id) }
-        line_id += 1
-    }
-    give back ""
+    v4_codegen_llvm_record_index(records)
+    pilot name_id = v4_intern_find(v4_codegen_llvm_record_index_names, name)
+    if name_id < 0 { give back "" }
+    give back array_get(v4_codegen_llvm_record_index_named, name_id)
 }
 
 -- Tab-separated part of a record: 0 is the name, then one per member.
@@ -4771,25 +4773,21 @@ task v4_codegen_llvm_llvm_type_layout(records: word, text: word, target_spec: wo
     if not text.starts_with("%") { give back v4_codegen_llvm_llvm_type_layout_uncached(records, text, target_spec, depth) }
     if not v4_codegen_llvm_layout_memo_ready or target_spec != v4_codegen_llvm_layout_memo_target or records != v4_codegen_llvm_layout_memo_records {
         if v4_codegen_llvm_layout_memo_ready {
-            array_release(v4_codegen_llvm_layout_memo_names)
+            v4_intern_table_release(v4_codegen_llvm_layout_memo_names)
             array_release(v4_codegen_llvm_layout_memo_layouts)
         }
-        v4_codegen_llvm_layout_memo_names = array_new()
+        v4_codegen_llvm_layout_memo_names = v4_intern_table_new()
         v4_codegen_llvm_layout_memo_layouts = array_new()
         v4_codegen_llvm_layout_memo_target = target_spec
         v4_codegen_llvm_layout_memo_records = records
         v4_codegen_llvm_layout_memo_ready = true
     }
-    pilot memo_id = 0
-    repeat until memo_id >= array_len(v4_codegen_llvm_layout_memo_names) {
-        pilot memo_name: word = array_get(v4_codegen_llvm_layout_memo_names, memo_id)
-        if memo_name == text { give back array_get(v4_codegen_llvm_layout_memo_layouts, memo_id) }
-        memo_id += 1
-    }
+    pilot memo_id = v4_intern_find(v4_codegen_llvm_layout_memo_names, text)
+    if memo_id >= 0 { give back array_get(v4_codegen_llvm_layout_memo_layouts, memo_id) }
     pilot layout = v4_codegen_llvm_llvm_type_layout_uncached(records, text, target_spec, depth)
     if layout != "" {
-        array_push(v4_codegen_llvm_layout_memo_names, text)
-        array_push(v4_codegen_llvm_layout_memo_layouts, layout)
+        memo_id = v4_intern(v4_codegen_llvm_layout_memo_names, text)
+        if memo_id == array_len(v4_codegen_llvm_layout_memo_layouts) { array_push(v4_codegen_llvm_layout_memo_layouts, layout) }
     }
     give back layout
 }
@@ -4966,8 +4964,8 @@ task v4_codegen_llvm_abi_resolve(text: word, records: word, target_spec: word) -
 task v4_codegen_llvm_shape_layout_error(records: word, target_spec: word) -> word {
     pilot line_id = 0
     v4_codegen_llvm_record_index(records)
-    repeat until line_id >= array_len(v4_codegen_llvm_record_index_names) {
-        pilot name: word = array_get(v4_codegen_llvm_record_index_names, line_id)
+    repeat until line_id >= v4_intern_count(v4_codegen_llvm_record_index_names) {
+        pilot name: word = v4_intern_get(v4_codegen_llvm_record_index_names, line_id)
         if v4_codegen_llvm_llvm_type_layout(records, name, target_spec, 0) == "" { give back "native shape layout is not available for this target: " + name }
         line_id += 1
     }
