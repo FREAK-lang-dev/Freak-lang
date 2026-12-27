@@ -36,8 +36,8 @@ def manifest_entries(repo: Path) -> list[tuple[str, str]]:
         source = source.replace("\\", "/")
         destination = destination.replace("\\", "/")
         for value, prefixes in (
-            (source, ("freakc/runtime/", "std/", "third_party/llhttp/", "templates/v35/", "src/compiler/v4/native-runtime.manifest")),
-            (destination, ("runtime/", "std/", "templates/v35/")),
+            (source, ("freakc/runtime/", "std/", "third_party/llhttp/", "templates/v35/", "templates/v4/", "src/compiler/v4/native-runtime.manifest")),
+            (destination, ("runtime/", "std/", "templates/v35/", "templates/v4/")),
         ):
             parts = value.split("/")
             assert not value.startswith("/"), value
@@ -80,7 +80,7 @@ def check_manifest(repo: Path, entries: list[tuple[str, str]]) -> None:
     expected_sources.update(path.relative_to(repo).as_posix() for path in (repo / "third_party" / "llhttp").rglob("*") if path.is_file())
     expected_sources.update({"freakc/runtime/freak_tls.c", "freakc/runtime/freak_tls_core.c", "freakc/runtime/freak_tls_extra.c"})
     expected_sources.update(path.relative_to(repo).as_posix() for path in (repo / "freakc/runtime/third_party/mbedtls").rglob("*") if path.is_file())
-    expected_sources.update(path.relative_to(repo).as_posix() for path in (repo / "templates/v35").rglob("*") if path.is_file())
+    expected_sources.update(path.relative_to(repo).as_posix() for path in (repo / "templates").rglob("*") if path.is_file())
     expected_sources.add("src/compiler/v4/native-runtime.manifest")
     for raw in (repo / "src/compiler/v4/native-runtime.manifest").read_text().splitlines():
         if raw and not raw.startswith("#"):
