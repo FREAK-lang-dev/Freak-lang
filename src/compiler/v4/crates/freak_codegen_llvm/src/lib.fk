@@ -66,8 +66,9 @@ pilot v4_codegen_llvm_record_index_text = ""
 pilot v4_codegen_llvm_record_index_ready: bool = false
 pilot v4_codegen_llvm_record_index_lines = 0 - 1
 pilot v4_codegen_llvm_record_index_names = 0 - 1
--- Per interned name, its record line.
-pilot v4_codegen_llvm_record_index_named = 0
+-- Interned in line order, so a name's id is its line, unless a malformed
+-- table names one record twice.
+pilot v4_codegen_llvm_record_index_repeats: bool = false
 pilot v4_codegen_llvm_numeric_runtime_used = false
 pilot v4_codegen_llvm_zero_fill_used = false
 -- Element types whose list drop helper this module emits ("\n"-framed).
@@ -4669,20 +4670,18 @@ task v4_codegen_llvm_record_index(records: word) -> int {
     if v4_codegen_llvm_record_index_ready {
         array_release(v4_codegen_llvm_record_index_lines)
         v4_intern_table_release(v4_codegen_llvm_record_index_names)
-        array_release(v4_codegen_llvm_record_index_named)
     }
     v4_codegen_llvm_record_index_lines = array_new()
     v4_codegen_llvm_record_index_names = v4_intern_table_new()
-    v4_codegen_llvm_record_index_named = array_new()
+    v4_codegen_llvm_record_index_repeats = false
     pilot start = 0
     repeat until start >= records.length() {
         pilot stop = v4_index_of_from(records, "\n", start)
         if stop < 0 { start = records.length() } else {
             pilot line = v4_slice(records, start, stop)
             array_push(v4_codegen_llvm_record_index_lines, line)
-            -- The first record of a name is the one the name finds.
             pilot name_id = v4_intern(v4_codegen_llvm_record_index_names, v4_codegen_llvm_record_part(line, 0))
-            if name_id == array_len(v4_codegen_llvm_record_index_named) { array_push(v4_codegen_llvm_record_index_named, line) }
+            if name_id + 1 != array_len(v4_codegen_llvm_record_index_lines) { v4_codegen_llvm_record_index_repeats = true }
             start = stop + 1
         }
     }
@@ -4693,10 +4692,17 @@ task v4_codegen_llvm_record_index(records: word) -> int {
 
 -- The record named name, or "".
 task v4_codegen_llvm_record_named(records: word, name: word) -> word {
-    v4_codegen_llvm_record_index(records)
+    pilot lines = v4_codegen_llvm_record_index(records)
     pilot name_id = v4_intern_find(v4_codegen_llvm_record_index_names, name)
     if name_id < 0 { give back "" }
-    give back array_get(v4_codegen_llvm_record_index_named, name_id)
+    if not v4_codegen_llvm_record_index_repeats { give back array_get(lines, name_id) }
+    pilot line_id = 0
+    repeat until line_id >= array_len(lines) {
+        pilot line: word = array_get(lines, line_id)
+        if v4_codegen_llvm_record_part(line, 0) == name { give back line }
+        line_id += 1
+    }
+    give back ""
 }
 
 -- Tab-separated part of a record: 0 is the name, then one per member.

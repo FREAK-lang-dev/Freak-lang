@@ -6,26 +6,25 @@
 -- comparison, however many words the table holds. Ids are valid for the
 -- current compiler session and for one table only.
 --
--- A table is two arrays. The index array is [values array, capacity, then
--- one bucket per slot holding id + 1 or 0]; the values array holds the words.
+-- A table is one array: its capacity, the number of words, one bucket per
+-- capacity holding id + 1 or 0, then the words in id order. A table therefore costs one array handle,
+-- which the resource-bounded builds count.
 
--- Cells in front of the buckets.
-pilot v4_intern_values_cell = 0
-pilot v4_intern_capacity_cell = 1
-pilot v4_intern_bucket_base = 2
+-- The cells in front of the buckets.
+pilot v4_intern_capacity_cell = 0
+pilot v4_intern_count_cell = 1
+pilot v4_intern_header = 2
 -- Buckets of a new table. The table doubles when it gets half full, so small
 -- tables stay small and a search always meets a free bucket.
 pilot v4_intern_first_capacity = 64
 
 -- The new table, or -1 when no memory is left.
 task v4_intern_table_new() -> int {
-    pilot values = array_new()
     pilot table = array_new()
-    if values < 0 or table < 0 { give back 0 - 1 }
-    array_push(table, word_from_int(values))
+    if table < 0 { give back 0 - 1 }
     array_push(table, "0")
-    if array_len(table) != v4_intern_bucket_base or not v4_intern_table_grow(table) {
-        array_release(values)
+    array_push(table, "0")
+    if array_len(table) != v4_intern_header or not v4_intern_table_grow(table) {
         array_release(table)
         give back 0 - 1
     }
@@ -33,51 +32,59 @@ task v4_intern_table_new() -> int {
 }
 
 task v4_intern_table_release(table: int) -> void {
-    if table < 0 { give back }
-    array_release(word_to_int(array_get(table, v4_intern_values_cell)))
-    array_release(table)
+    if table >= 0 { array_release(table) }
 }
 
 task v4_intern_count(table: int) -> int {
-    give back array_len(word_to_int(array_get(table, v4_intern_values_cell)))
+    give back word_to_int(array_get(table, v4_intern_count_cell))
 }
 
 -- The bucket cell that holds this word, or the free one where it belongs.
-task v4_intern_cell(table: int, values: int, capacity: int, value: word) -> int {
+task v4_intern_cell(table: int, capacity: int, value: word) -> int {
     pilot checksum: int = value.checksum()
     pilot bucket = checksum % capacity
+    pilot values = v4_intern_header + capacity
     repeat until false {
-        pilot id = word_to_int(array_get(table, v4_intern_bucket_base + bucket)) - 1
-        if id < 0 { give back v4_intern_bucket_base + bucket }
-        pilot stored: word = array_get(values, id)
-        if stored == value { give back v4_intern_bucket_base + bucket }
+        pilot id = word_to_int(array_get(table, v4_intern_header + bucket)) - 1
+        if id < 0 { give back v4_intern_header + bucket }
+        pilot stored: word = array_get(table, values + id)
+        if stored == value { give back v4_intern_header + bucket }
         bucket = (bucket + 1) % capacity
     }
     give back 0 - 1
 }
 
--- Double the buckets and place the known words again. False, with the table
--- unchanged and still correct, when memory ran out.
+-- Double the buckets: move the words up to make room, then place them again.
+-- False, with every word still found, when memory ran out.
 task v4_intern_table_grow(table: int) -> bool {
-    pilot capacity = word_to_int(array_get(table, v4_intern_capacity_cell)) * 2
+    pilot old_capacity = word_to_int(array_get(table, v4_intern_capacity_cell))
+    pilot count = v4_intern_count(table)
+    pilot capacity = old_capacity * 2
     if capacity == 0 { capacity = v4_intern_first_capacity }
-    repeat until array_len(table) >= v4_intern_bucket_base + capacity {
-        pilot before = array_len(table)
+    -- Cells a failed try left at the end are used by the next one.
+    pilot length = array_len(table)
+    repeat until length >= v4_intern_header + capacity + count {
         array_push(table, "0")
-        if array_len(table) == before { give back false }
+        if array_len(table) == length { give back false }
+        length += 1
     }
-    pilot cell = v4_intern_bucket_base
-    repeat until cell >= v4_intern_bucket_base + capacity {
-        array_set(table, cell, "0")
-        cell += 1
+    -- From the last word down, so no word is written over before it moved.
+    pilot id = count - 1
+    repeat until id < 0 {
+        pilot moved: word = array_get(table, v4_intern_header + old_capacity + id)
+        array_set(table, v4_intern_header + capacity + id, moved)
+        id -= 1
+    }
+    pilot bucket = 0
+    repeat until bucket >= capacity {
+        array_set(table, v4_intern_header + bucket, "0")
+        bucket += 1
     }
     array_set(table, v4_intern_capacity_cell, word_from_int(capacity))
-    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
-    pilot count = array_len(values)
-    pilot id = 0
+    id = 0
     repeat until id >= count {
-        pilot stored: word = array_get(values, id)
-        array_set(table, v4_intern_cell(table, values, capacity, stored), word_from_int(id + 1))
+        pilot stored: word = array_get(table, v4_intern_header + capacity + id)
+        array_set(table, v4_intern_cell(table, capacity, stored), word_from_int(id + 1))
         id += 1
     }
     give back true
@@ -85,34 +92,32 @@ task v4_intern_table_grow(table: int) -> bool {
 
 -- The id of a word that was added before, or -1.
 task v4_intern_find(table: int, value: word) -> int {
-    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
-    pilot capacity = word_to_int(array_get(table, v4_intern_capacity_cell))
-    give back word_to_int(array_get(table, v4_intern_cell(table, values, capacity, value))) - 1
+    give back word_to_int(array_get(table, v4_intern_cell(table, word_to_int(array_get(table, v4_intern_capacity_cell)), value))) - 1
 }
 
 -- The id of this word, adding it when it is new. -1 when memory ran out.
 task v4_intern(table: int, value: word) -> int {
-    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
     pilot capacity = word_to_int(array_get(table, v4_intern_capacity_cell))
-    pilot cell = v4_intern_cell(table, values, capacity, value)
+    pilot cell = v4_intern_cell(table, capacity, value)
     pilot id = word_to_int(array_get(table, cell)) - 1
     if id >= 0 { give back id }
-    id = array_len(values)
+    id = v4_intern_count(table)
     if 2 * (id + 1) > capacity {
         if not v4_intern_table_grow(table) { give back 0 - 1 }
-        cell = v4_intern_cell(table, values, word_to_int(array_get(table, v4_intern_capacity_cell)), value)
+        capacity = word_to_int(array_get(table, v4_intern_capacity_cell))
+        cell = v4_intern_cell(table, capacity, value)
     }
-    array_push(values, value)
-    if array_len(values) != id + 1 { give back 0 - 1 }
+    array_push(table, value)
+    if array_len(table) != v4_intern_header + capacity + id + 1 { give back 0 - 1 }
+    array_set(table, v4_intern_count_cell, word_from_int(id + 1))
     array_set(table, cell, word_from_int(id + 1))
     give back id
 }
 
 -- The word with this id, or "" for an id the table never gave out.
 task v4_intern_get(table: int, id: int) -> word {
-    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
-    if id < 0 or id >= array_len(values) { give back "" }
-    give back array_get(values, id)
+    if id < 0 or id >= v4_intern_count(table) { give back "" }
+    give back array_get(table, v4_intern_header + word_to_int(array_get(table, v4_intern_capacity_cell)) + id)
 }
 
 -- Add every word of a space-separated list.
