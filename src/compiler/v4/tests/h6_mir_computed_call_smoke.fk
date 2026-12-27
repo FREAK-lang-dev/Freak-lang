@@ -1,4 +1,6 @@
 -- Computed call results are targets, independent of their zero/one/many argument payloads.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
+
 task h6_computed_source() -> word {
     pilot src = ""
     src = src + "extern [C] "

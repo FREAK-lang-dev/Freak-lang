@@ -1,5 +1,6 @@
 -- V4 raw-pointer .offset(n) and .cast<T>() smoke fixture.
 -- Verification prepends the V4 crates before this file.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_raw_ptr_oc_good_source(include_generic: bool) -> word {
     pilot src = "extern [C] {\n"

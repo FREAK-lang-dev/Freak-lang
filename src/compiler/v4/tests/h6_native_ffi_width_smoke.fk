@@ -1,5 +1,7 @@
 -- Two pipelines prove authored cast rejection and portable recovery. Raw
 -- surface readers and fixture-owned rows cover the rest without new arenas.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
+
 task h6_width_assert(condition: bool, label: word) -> void {
     if not condition { panic("h6 native ffi width: " + label) }
 }

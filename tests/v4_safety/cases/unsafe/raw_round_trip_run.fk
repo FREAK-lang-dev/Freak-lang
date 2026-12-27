@@ -8,9 +8,9 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = malloc(8)
     pilot value = 2
     trust me "test a numeric pointer store" on my honor as .ace {
+        pilot p = malloc(8)
         p.write(value)
         pilot observed: int = p.read()
         free(p)
