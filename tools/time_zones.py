@@ -30,6 +30,11 @@ from pathlib import Path
 
 DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
 DAY = 86400
+# How names and hashes are packed; time_slot_name and time_slot_of in
+# std/time.fk read with the same numbers.
+NAME_WIDTH = 40
+NAMES_PER_PACK = 16
+HASH_PACKS = 64
 MODULE = Path(__file__).resolve().parents[1] / "std" / "time.fk"
 MARK = "-- ── the time zone table ────────────────────────────────────"
 
@@ -204,6 +209,12 @@ def main():
     for index, (text, _) in enumerate(slots):
         assert hashes.setdefault(name_hash(text), index) == index, text
 
+    padded = [text.ljust(NAME_WIDTH) for text, _ in slots]
+    assert max(map(len, padded)) == NAME_WIDTH
+    names_packed = ["".join(padded[i:i + NAMES_PER_PACK]) for i in range(0, len(padded), NAMES_PER_PACK)]
+    hash_packed = ["".join(b64(h, 6) + b64(i, 2) for h, i in sorted(hashes.items()) if h % HASH_PACKS == n)
+                   for n in range(HASH_PACKS)]
+    aliases = "".join(b64(zone, 2) for _, zone in slots[len(names):])
     out = [
         MARK, "-- Written by tools/time_zones.py. Don't edit it by hand.",
         f"-- IANA tz database {version} (public domain) and CLDR's Windows zone names",
@@ -211,18 +222,15 @@ def main():
         *[("-- " + line).rstrip() for line in UNICODE_LICENSE.splitlines()], "",
         f'task time_tz_version() -> word {{ give back "{version}" }}', "",
         f"task time_zone_count() -> int {{ give back {len(names)} }}", "",
-        "-- A zone's own name, then the names that only point at one.",
-        *table("time_slot_name(id: int) -> word", [(i, f'"{t}"') for i, (t, _) in enumerate(slots)], '""'),
-        "-- Hash of a lowercase name -> slot, or -1.",
-        *table("time_slot_of(id: int) -> int", [(h, i) for h, i in sorted(hashes.items())], "-1"),
-        "-- Slot -> zone. A zone's own slot is its number.",
-        "task time_slot_zone(id: int) -> int {",
-        f"    if id < {len(names)} {{ give back id }}",
-        "    when id {",
-        *[f"        {i} -> give back {z}" for i, (_, z) in enumerate(slots[len(names):], len(names))],
-        "        _ -> give back 0", "    }", "}", "",
-        "-- Zone -> row.",
-        *table("time_row_of(id: int) -> int", list(enumerate(row_of)), "0"),
+        "-- A zone's own name, then the names that only point at one:",
+        f"-- {NAMES_PER_PACK} to a pack, padded to {NAME_WIDTH}. Few long words build much faster than an arm each.",
+        *table("time_name_pack(id: int) -> word", [(i, f'"{t}"') for i, t in enumerate(names_packed)], '""'),
+        f"-- Hash of a lowercase name, modulo {HASH_PACKS} -> what is filed there: hash (6), slot (2).",
+        *table("time_hash_pack(id: int) -> word", [(i, f'"{t}"') for i, t in enumerate(hash_packed)], '""'),
+        "-- Slot -> zone (2 each), for the slots after the zones' own.",
+        f'task time_alias_pack() -> word {{ give back "{aliases}" }}', "",
+        "-- Zone -> row (2 each).",
+        f'task time_row_pack() -> word {{ give back "{"".join(b64(r, 2) for r in row_of)}" }}', "",
         *table("time_row(id: int) -> word", [(i, f'"{r}"') for i, r in enumerate(rows)], '""'),
     ]
     code = MODULE.read_text(encoding="utf-8")
