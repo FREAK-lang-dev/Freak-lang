@@ -362,7 +362,8 @@ function Get-ManifestEntries {
         if ($source.StartsWith('freakc/runtime/', [StringComparison]::Ordinal)) {
             $expected = 'runtime/' + $source.Substring('freakc/runtime/'.Length)
         } elseif ($source.StartsWith('std/', [StringComparison]::Ordinal) -or
-                  $source.StartsWith('templates/v35/', [StringComparison]::Ordinal)) {
+                  $source.StartsWith('templates/v35/', [StringComparison]::Ordinal) -or
+                  $source.StartsWith('templates/v4/', [StringComparison]::Ordinal)) {
             $expected = $source
         } elseif ($source.StartsWith('third_party/llhttp/', [StringComparison]::Ordinal)) {
             $expected = 'runtime/' + $source

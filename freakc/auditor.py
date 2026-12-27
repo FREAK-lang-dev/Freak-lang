@@ -2540,14 +2540,14 @@ def audit_conformance(paths: List[Path]) -> int:
                 or normalized_source.startswith("/")
                 or (len(normalized_source) >= 2 and normalized_source[0].isalpha() and normalized_source[1] == ":")
                 or any(part in ("", ".", "..") for part in source_parts)
-                or not normalized_source.startswith(("freakc/runtime/", "std/", "third_party/llhttp/", "templates/v35/", "src/compiler/v4/native-runtime.manifest"))
+                or not normalized_source.startswith(("freakc/runtime/", "std/", "third_party/llhttp/", "templates/v35/", "templates/v4/", "src/compiler/v4/native-runtime.manifest"))
             )
             destination_unsafe = (
                 destination != destination.strip()
                 or normalized_destination.startswith("/")
                 or (len(normalized_destination) >= 2 and normalized_destination[0].isalpha() and normalized_destination[1] == ":")
                 or any(part in ("", ".", "..") for part in destination_parts)
-                or not normalized_destination.startswith(("runtime/", "std/", "templates/v35/"))
+                or not normalized_destination.startswith(("runtime/", "std/", "templates/v35/", "templates/v4/"))
             )
             if source_unsafe or destination_unsafe:
                 distribution_missing.append(f"unsafe manifest entry: {line}")
@@ -2608,7 +2608,7 @@ def audit_conformance(paths: List[Path]) -> int:
         expected_sources.update(path.relative_to(repo).as_posix()
                                 for path in (repo / "freakc" / "runtime" / "third_party" / "mbedtls").rglob("*")
                                 if path.is_file())
-        expected_sources.update(path.relative_to(repo).as_posix() for path in (repo / "templates/v35").rglob("*") if path.is_file())
+        expected_sources.update(path.relative_to(repo).as_posix() for path in (repo / "templates").rglob("*") if path.is_file())
         expected_sources.add("src/compiler/v4/native-runtime.manifest")
         for raw in (repo / "src/compiler/v4/native-runtime.manifest").read_text().splitlines():
             if raw and not raw.startswith("#"):
