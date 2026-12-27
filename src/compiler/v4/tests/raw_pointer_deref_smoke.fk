@@ -3,6 +3,7 @@
 -- Bible section 16.4: *ptr reads the pointee. It requires *T or *mut T
 -- AND must appear inside a trust me block. Outside trust me is a hard
 -- error.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_raw_ptr_deref_good_source() -> word {
     pilot src = "extern [C] {\n"

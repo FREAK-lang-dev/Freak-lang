@@ -1,6 +1,7 @@
 -- V4 returned-loan forwarding boundary invocation fixture.
 -- Verification prepends the V4 crates before this file.
 -- Every supported source form has an explicit silent-acceptance sentinel.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_contract_region_forwarding_boundary_bool(value: bool) -> word {
     if value {

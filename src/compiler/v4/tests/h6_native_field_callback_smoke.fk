@@ -1,3 +1,5 @@
+v4_mir_build_leave_c_calls_unchecked()
+
 task h6_field_assert(condition: bool, label: word) -> void {
     if not condition { panic("h6 aggregate native: " + label) }
 }

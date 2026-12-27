@@ -1,0 +1,13 @@
+-- The trust me ends at its brace.
+-- bible: 16.1
+-- expect: reject mir
+-- error: call to C needs a trust me block: abs
+-- errors: 1
+
+extern [C] { task abs(value: std::ffi::c_int) -> std::ffi::c_int }
+
+task main() -> int {
+    trust me "abs reads no memory" { say abs(0 - 4) }
+    say abs(0 - 5)
+    give back 0
+}
