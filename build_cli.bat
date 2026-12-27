@@ -18,7 +18,9 @@ call :require_file packaging\cli-sources.manifest "CLI source inventory"
 if errorlevel 1 exit /b 1
 set "freak_cli_append_mode=new"
 for /f "usebackq delims=" %%F in ("packaging\cli-sources.manifest") do (
-    call :append_source "%%F" build\freakc_cli.fk !freak_cli_append_mode!
+    rem The manifest uses forward slashes, which "type" reads as switches.
+    set "freak_cli_source=%%F"
+    call :append_source "!freak_cli_source:/=\!" build\freakc_cli.fk !freak_cli_append_mode!
     if errorlevel 1 exit /b 1
     set "freak_cli_append_mode=append"
 )
