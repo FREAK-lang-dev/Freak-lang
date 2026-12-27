@@ -16,10 +16,12 @@ task main() -> int {
     pilot accented = "café!"
     pilot nul = "a\0b"
     pilot empty = ""
-    say word_from_int(strnlen(lend plain))
-    say word_from_int(strnlen(lend accented))
-    say word_from_int(strnlen(lend nul))
-    say word_from_int(strnlen(lend empty))
+    trust me "strnlen stops at the length" {
+        say word_from_int(strnlen(lend plain))
+        say word_from_int(strnlen(lend accented))
+        say word_from_int(strnlen(lend nul))
+        say word_from_int(strnlen(lend empty))
+    }
     say accented
     give back 0
 }

@@ -1,5 +1,6 @@
 -- V4 dyn doctrine MIR smoke fixture.
 -- Verification prepends the V4 crates before this file.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_dyn_mir_source() -> word {
     pilot src = "doctrine Widget {\n"

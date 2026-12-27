@@ -1,5 +1,7 @@
 -- The returned callback target must be evaluated once; zero payload must stay
 -- empty. Check the actual body instructions rather than only the call plan.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
+
 task h6_indirect_assert(condition: bool, label: word) -> void {
     if not condition { panic("h6 indirect: " + label) }
 }

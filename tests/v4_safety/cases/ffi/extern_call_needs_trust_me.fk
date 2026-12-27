@@ -1,0 +1,18 @@
+-- C runs outside Meiya's checks, so calling it takes a trust me, however the
+-- call is written: plain, piped, inside text, or through a C task value.
+-- bible: 16.1
+-- expect: reject mir
+-- error: call to C needs a trust me block: abs
+-- error: call to C needs a trust me block: twin
+-- errors: 4
+
+extern [C] { task abs(value: std::ffi::c_int) -> std::ffi::c_int }
+
+task main() -> int {
+    say abs(0 - 4)
+    say 5 |> abs
+    say "{abs(0 - 1)}"
+    pilot twin = abs
+    say twin(0 - 2)
+    give back 0
+}
