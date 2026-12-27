@@ -24,12 +24,12 @@ actively hardened, **not stable** (see `README.md` project status). Its
 architecture, reconstruction procedure, and preservation boundary are owned by
 `src/compiler/v3/README.md`.
 
-## Generation 2 — V4 Maverick / 00-Unit (in progress)
+## Generation 2 — V4 modular compiler (the default since 0.17.0)
 
 The modular, query-backed rewrite under `src/compiler/v4/`: resilient
 parsing, HIR/TY/MIR layers, the Meiya borrow checker, editor/snapshot/LSP
-protocols. The executable 00-Unit bootstrap slice is complete, but V4 is not
-yet a V3 replacement. Its architecture and sequencing are owned by
+protocols. V4 compiles itself, and `freak build` uses it for single files and
+for projects marked `edition = "alternative-4"`. Its architecture and sequencing are owned by
 `src/compiler/v4/README.md`; the self-host exit checklist (phases A–F) is
 summarized in `docs/bootstrap-map.md`.
 

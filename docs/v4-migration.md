@@ -1,7 +1,7 @@
 # Moving a V3 program to V4
 
-This guide is for programs that build today with the shipping compiler
-(V3.5, `freak build`, 0.16.x) and are moving to the V4 compiler. It lists
+This guide is for programs written for V3.5, the compiler `freak build` used
+up to 0.16.x, that are moving to V4, the default since 0.17.0. It lists
 every difference the "Replaces V3" line of the
 [release checklist](../src/compiler/v4/docs/release/RELEASE_CHECKLIST.md)
 has pinned, with a before/after snippet for each.
@@ -12,20 +12,9 @@ root statements (section 1), using a word, list or shape after giving it
 away (14), `use std::...` for standard library calls (15), `|>` precedence
 (2), word length and indexing (3) and number printing (4).
 
-## How to build with V4
+## Which compiler builds what
 
-| Where | Command |
-|---|---|
-| The `freak` CLI | `freak build app.fk --v4`, also `run`, `check` and `test`, with `-o`, `--opt=N`, `--target=TRIPLE`, `--emit-llvm`, `--bootstrap-root` and V3's LTO flags |
-| 0.16.0 release archives (preview bundle) | `freak v4 build /abs/app.fk --output=/abs/app` |
-| A source checkout | `python3 src/compiler/v4/tools/build_v4.py app.fk -o app [--bootstrap-root \| --script-root]` |
-
-`freak build` without `--v4` still runs V3.5. V3.5 stays the default until the
-parity rows of the checklist pass. `--v3.5` names V3.5 explicitly.
-
-### When V4 becomes the default
-
-A command that names no compiler will then use V4 for a single file, and for a
+`freak build`, `run`, `check` and `test` use V4 for a single file, and for a
 project when its `hangar.toml` and that of every package it uses say
 `edition = "alternative-4"`. Any other project keeps V3.5, and `freak` says why
 on stderr:
@@ -34,9 +23,17 @@ on stderr:
 note: using V3.5: the package ballast isn't ready for V4 yet. --v4 uses V4 anyway, --v3.5 hides this note.
 ```
 
-A V3.5 backend or option (`--c`, `--llvm-text`, `--strict-borrow`) also keeps
-V3.5. Set `FREAK_DEFAULT_COMPILER=v4` to try this today, and add the `edition`
-line to a project once it builds with `--v4`.
+| To get | Do |
+|---|---|
+| V3.5 for one command | pass `--v3.5`. A V3.5 backend or option (`--c`, `--llvm-text`, `--strict-borrow`) means V3.5 too |
+| V3.5 for a shell or a CI job | set `FREAK_DEFAULT_COMPILER=v3.5` |
+| V4 for one command | pass `--v4` |
+| V4 for a project | add `edition = "alternative-4"` to its `hangar.toml` once it builds with `--v4` |
+| A new project | `freak init` and `hangar init` write a V4 project; `freak init NAME --v3.5` writes a V3.5 one |
+| V4 from a source checkout | `python3 src/compiler/v4/tools/build_v4.py app.fk -o app [--bootstrap-root \| --script-root]` |
+
+A single file written for V3.5 that V4 refuses still builds with `--v3.5`, and
+the error says so.
 
 ## How this guide was checked
 
