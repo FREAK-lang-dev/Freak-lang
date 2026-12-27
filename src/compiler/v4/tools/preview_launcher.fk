@@ -863,10 +863,8 @@ task preview_publish_dsym_file(owned: int, stage_root: word, from: word, parent:
     give back true
 }
 
--- The most the runtime reads into memory at once (64 MiB), and rwxr-xr-x
--- (0755), what Clang gives a program under the usual umask.
+-- The most the runtime reads into memory at once (64 MiB).
 pilot PREVIEW_PROGRAM_MAX_BYTES = 67108864
-pilot PREVIEW_PROGRAM_MODE = 493
 
 -- Move a finished file out of the private staging directory to where the user
 -- asked for it. Any folder the user can write is fine, whoever owns it or can
@@ -890,15 +888,18 @@ task preview_place(owned: int, stage_root: word, staged: word, to: word) -> int 
         pilot read = fs::read_relative_bytes_limit_ticket(owned, staged, PREVIEW_PROGRAM_MAX_BYTES)
         if not fs::result_ok(read) { give back read }
         pilot bytes: ByteBuffer = fs::result_bytes(read)
+        -- What Clang gave it under the user's umask; 0 on Windows, which has
+        -- no such mode. 512 is one past the last permission bit (0777).
+        pilot mode = fs::result_mode(read) % 512
         fs::result_release(read)
         pilot written = fs::write_relative_bytes_checked(owned, secret, bytes)
         bytes.release()
         if not fs::result_ok(written) { give back written }
         fs::result_release(written)
-        if staged == preview_program_name() and not preview_target_windows() {
-            pilot executable = fs::set_mode_relative_checked(owned, secret, PREVIEW_PROGRAM_MODE)
-            if not fs::result_ok(executable) { give back executable }
-            fs::result_release(executable)
+        if mode > 0 {
+            pilot permitted = fs::set_mode_relative_checked(owned, secret, mode)
+            if not fs::result_ok(permitted) { give back permitted }
+            fs::result_release(permitted)
         }
     } else { fs::result_release(hidden) }
     pilot placed = fs::rename_new_checked(from, to)
