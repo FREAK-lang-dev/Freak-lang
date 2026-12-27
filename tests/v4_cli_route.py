@@ -28,7 +28,7 @@ import stat
 import subprocess
 import sys
 
-import v4_compiler_choice
+import compiler_choice
 import v4_package_route
 
 # The four native freak_target triples (src/compiler/v4/crates/freak_target).
@@ -344,7 +344,7 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     # Hangar packages: Git, registry and path dependencies, hangar.lock and
     # store verification, and the declared-source rule (v4_package_route.py).
     checks += v4_package_route.verify(cli, {**env, "FREAK_CLANG": clang}, work / "packages")
-    checks += v4_compiler_choice.verify(cli, {**env, "FREAK_CLANG": clang}, work / "choice")
+    checks += compiler_choice.verify(cli, {**env, "FREAK_CLANG": clang}, work / "choice")
 
     # Named refusals: nothing V3-only is silently ignored on the V4 route.
     refusals = (
