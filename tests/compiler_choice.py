@@ -5,7 +5,7 @@ that of every package they use, says edition = "alternative-4". Everything else
 keeps V3.5 and says why on stderr. FREAK_DEFAULT_COMPILER=v3.5 makes V3.5 the
 default again, and --v4 and --v3.5 always win.
 
-tests/v4_cli_route.py runs verify() against a real V4 bundle on Linux and
+The V4 CLI route test runs verify() against a real V4 bundle on Linux and
 macOS, tests/v3_v4_bootstrap_ci.py on Windows, and the release gate against
 every release archive.
 """
