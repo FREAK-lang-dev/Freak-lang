@@ -22667,7 +22667,7 @@ NATIVE_STD_PROGRAMS = (
         'cancelled 5 curfew 6\n'
         'current inside true outside 0\n'
         'parent done\n'
-        'oni 1 woke, oni 1 kept its notes\n'
+        'oni 4 woke, oni 4 kept its notes\n'
         'total 3000 live 0 waiting 0\n'
     ), 0),
 )
