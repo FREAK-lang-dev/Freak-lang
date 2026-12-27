@@ -1,9 +1,9 @@
 """Which compiler `freak build|run|check|test` uses when the command names none.
 
-V3.5 is the default today. FREAK_DEFAULT_COMPILER=v4 plays the day V4 is:
-then V4 takes single files and projects whose hangar.toml, and that of every
-package they use, says edition = "alternative-4". Everything else keeps V3.5
-and says why on stderr. --v4 and --v3.5 always win.
+V4 is the default. It takes single files and projects whose hangar.toml, and
+that of every package they use, says edition = "alternative-4". Everything else
+keeps V3.5 and says why on stderr. FREAK_DEFAULT_COMPILER=v3.5 makes V3.5 the
+default again, and --v4 and --v3.5 always win.
 
 tests/v4_cli_route.py runs verify() against a real V4 bundle.
 """
@@ -71,7 +71,7 @@ def flag_lists_agree(repo: Path) -> None:
         return set(re.findall(r'flag(?: == |\.starts_with\()"([-+][^"]+)"', body))
 
     takes = flags("cli_v4_takes_flag", "\n}\n")
-    reads = flags("cli_v4_route", "\n    -- With --graph-snapshot") - {"-", "--", "--v4"}
+    reads = flags("cli_v4_read_flags", "\n    -- With --graph-snapshot") - {"-", "--", "--v4"}
     assert takes - {"-"} == reads, (sorted(takes ^ reads),)
 
 
@@ -79,9 +79,9 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     flag_lists_agree(Path(__file__).resolve().parents[1])
     work.mkdir(parents=True)
     work = work.resolve()
-    today = {**env, "NO_COLOR": "1"}
-    today.pop("FREAK_DEFAULT_COMPILER", None)
-    switched = {**today, "FREAK_DEFAULT_COMPILER": "v4"}
+    default = {**env, "NO_COLOR": "1"}
+    default.pop("FREAK_DEFAULT_COMPILER", None)
+    pinned = {**default, "FREAK_DEFAULT_COMPILER": "v3.5"}
 
     def run(cwd: Path, environment: dict[str, str], *args: str, expect: int = 0) -> tuple[str, str]:
         done = subprocess.run([str(cli), *args], cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
@@ -106,50 +106,92 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     unmarked = 'this project\'s hangar.toml doesn\'t say edition = "alternative-4"'
     waiting = "the package ballast isn't ready for V4 yet"
 
-    # Today: V3.5 unless --v4 asks, whatever the edition, and no note.
+    # Pinned to V3.5: V3.5 unless --v4 asks, whatever the edition, and no note.
     for folder, args in ((single, ("check", "both.fk")), (ready, ("check",)), (old_package, ("check",))):
-        uses(folder, today, False, *args)
-        uses(folder, today, False, *args, "--v3.5")
-        uses(folder, today, True, *args, "--v4")
-    uses(single, today, False, "run", "script.fk")
+        uses(folder, pinned, False, *args)
+        uses(folder, pinned, False, *args, "--v3.5")
+        uses(folder, pinned, True, *args, "--v4")
+    uses(single, pinned, False, "run", "script.fk")
 
-    # The day V4 is the default.
-    uses(single, switched, True, "check", "both.fk")
-    out, _ = run(single, switched, "run", "lend.fk", "-o", "lend" + SUFFIX, "--opt=1")
+    # V4 is the default.
+    uses(single, default, True, "check", "both.fk")
+    out, _ = run(single, default, "run", "lend.fk", "-o", "lend" + SUFFIX, "--opt=1")
     assert out.split() == ["LEND_OK"], out
-    uses(ready, switched, True, "check")
-    uses(ready_package, switched, True, "check")
-    uses(plain, switched, False, "check", note=unmarked)
-    uses(old_package, switched, False, "check", note=waiting)
-    uses(bare_package, switched, False, "check", note=waiting)
-    uses(work, switched, False, "check", f"--manifest-path={old_package / 'hangar.toml'}", note=waiting)
+    uses(ready, default, True, "check")
+    uses(ready_package, default, True, "check")
+    uses(plain, default, False, "check", note=unmarked)
+    uses(old_package, default, False, "check", note=waiting)
+    uses(bare_package, default, False, "check", note=waiting)
+    uses(work, default, False, "check", f"--manifest-path={old_package / 'hangar.toml'}", note=waiting)
     # The program's own output stays clean, and V3.5 really built it.
-    out, err = run(old_package, switched, "run")
+    out, err = run(old_package, default, "run")
     assert "CHOICE_OK" in out and NOTE in err, (out, err)
     # Either flag settles it; so does asking for a V3.5 backend or option.
-    uses(plain, switched, True, "check", "--v4")
+    uses(plain, default, True, "check", "--v4")
     for args in (("--v3.5",), ("--c",), ("--llvm-text",), ("--strict-borrow",)):
-        uses(plain, switched, False, "check", *args)
-    uses(single, switched, False, "run", "script.fk", "--v3.5")
+        uses(plain, default, False, "check", *args)
+    uses(single, default, False, "run", "script.fk", "--v3.5")
     # A program's arguments are its own.
-    uses(single, today, False, "run", "both.fk", "--", "--v4")
+    uses(single, pinned, False, "run", "both.fk", "--", "--v4")
     for command in ("build", "run", "check"):
-        out, err = run(single, today, command, "both.fk", "--v4", "--v3.5", expect=1)
+        out, err = run(single, pinned, command, "both.fk", "--v4", "--v3.5", expect=1)
         assert "--v4 and --v3.5 name two compilers; pass one" in out + err, (out, err)
+
+    # A flag may stand before the file, and a command both compilers refuse
+    # stops before it writes a lock file.
+    out, _ = run(single, default, "run", "--O1", "lend.fk", "-o", "lend" + SUFFIX)
+    assert out.split() == ["LEND_OK"], out
+    fresh = project(work / "fresh", READY)
+    out, err = run(fresh, default, "build", "--opt=9", expect=1)
+    assert "--opt must be exactly 0, 1, 2, or 3" in out + err, (out, err)
+    assert sorted(path.name for path in fresh.iterdir()) == ["hangar.toml", "src", "tests"], list(fresh.iterdir())
+
+    # A single file V4 refuses may be V3.5 source, so the refusal says how to
+    # build it with V3.5. Whoever asked for V4 doesn't need telling.
+    hint = "--v3.5 builds this file with V3.5"
+    for flags, told in (((), True), (("--v4",), False)):
+        out, err = run(single, default, "check", "script.fk", *flags, expect=1)
+        assert (hint in err) == told and hint not in out, (flags, out, err)
+    # Without Clang, V4 gives the same install help as V3.5.
+    lost = {**default, "FREAK_CLANG": str(work / "no-clang")}
+    out, err = run(single, lost, "run", "both.fk", expect=1)
+    assert "FREAK_CLANG is set to" in out and "Install Clang:" in out and hint not in err, (out, err)
+
+    # New projects are written for the compiler that will build them.
+    for template in ("cli", "lib", "http"):
+        for name, environment, flags in (("new", default, ()), ("asked", pinned, ("--v4",)),
+                                         ("old", default, ("--v3.5",)), ("kept", pinned, ())):
+            made = f"{name}-{template}"
+            run(work, environment, "init", made, f"--template={template}", *flags)
+            manifest = (work / made / "hangar.toml").read_text(encoding="utf-8")
+            assert (READY in manifest) == (name in ("new", "asked")), (made, manifest)
+        run(work / f"new-{template}", default, "test")
+        run(work / f"old-{template}", default, "test")
+        built = work / f"new-{template}" / ("examples/consumer" if template == "lib" else ".")
+        uses(built, default, True, "check")
+    out, _ = run(work / "new-cli", default, "run", "--", "Ada")
+    assert out.strip() == "Hello, Ada!", out
+    out, _ = run(work / "new-lib" / "examples/consumer", default, "run")
+    assert out.strip() == "Hello, consumer!", out
+    for name, environment, ready_edition in (("hangar-new", default, True), ("hangar-old", pinned, False)):
+        run(work, environment, "hangar", "init", name)
+        assert ("alternative-4" in (work / name / "hangar.toml").read_text(encoding="utf-8")) == ready_edition
+        out, _ = run(work / name, environment, "run")
+        assert f"Hello from {name}!" in out, out
 
     # freak test: the same rule, once for the whole project. Each fixture's
     # test passes with one compiler and is refused by the other.
     for folder, environment, flags, passes, note in (
-            (ready, switched, (), True, ""), (ready, switched, ("--v3.5",), False, ""),
-            (ready, switched, ("--c",), False, ""), (ready, switched, ("--backend=llvm",), False, ""),
-            (ready, today, (), False, ""), (ready, today, ("--v4",), True, ""),
-            (old_package, switched, (), True, waiting), (old_package, switched, ("--v4",), False, "")):
+            (ready, default, (), True, ""), (ready, default, ("--v3.5",), False, ""),
+            (ready, default, ("--c",), False, ""), (ready, default, ("--backend=llvm",), False, ""),
+            (ready, pinned, (), False, ""), (ready, pinned, ("--v4",), True, ""),
+            (old_package, default, (), True, waiting), (old_package, default, ("--v4",), False, "")):
         out, err = run(folder, environment, "test", *flags, expect=0 if passes else 1)
         assert (f"{NOTE}{note}." in err) if note else NOTE not in out + err, (flags, out, err)
-    out, err = run(ready, switched, "test", "--v3.5", "--v4", expect=1)
+    out, err = run(ready, default, "test", "--v3.5", "--v4", expect=1)
     assert "--v4 and --v3.5 name two compilers; pass one" in out + err, (out, err)
-    return ["no compiler named: V3.5 today; with V4 as the default, single files and alternative-4 projects "
-            "build with V4, everything else keeps V3.5 and says why on stderr; --v4 and --v3.5 always win"]
+    return ["no compiler named: single files and alternative-4 projects build with V4, everything else keeps "
+            "V3.5 and says why on stderr; --v4, --v3.5 and FREAK_DEFAULT_COMPILER win; new projects are V4's"]
 
 
 if __name__ == "__main__":

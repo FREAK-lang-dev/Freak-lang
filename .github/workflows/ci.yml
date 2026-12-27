@@ -25,6 +25,9 @@ permissions:
 
 env:
   CLANG_FLAGS: "-w -O2 -D_CRT_SECURE_NO_WARNINGS"
+  # This workflow tests V3.5. V4 is the default compiler, so name V3.5 here;
+  # V4 CI and the release gate test the default itself.
+  FREAK_DEFAULT_COMPILER: "v3.5"
 
 jobs:
   # Pull requests and merge queue groups that only touch V4-only paths (see
