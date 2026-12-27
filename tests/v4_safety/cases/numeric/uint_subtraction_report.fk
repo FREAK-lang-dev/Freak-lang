@@ -1,7 +1,6 @@
 -- uint values print unsigned in the report.
 -- bible: 3.3
 -- expect: panic
--- exit: 1
 -- panic: V4: uint subtraction underflow
 -- panic: = Values: 3 - 18446744073709551615
 

@@ -1,6 +1,5 @@
 -- A checked-arithmetic trap is a panic (bible 17.1), so under the default
 -- unwind policy it should leave with the panic status like an index panic.
--- known: #250 numeric traps exit 1 instead of the panic status
 -- expect: panic
 -- panic: int addition overflow
 

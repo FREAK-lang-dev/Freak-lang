@@ -10,6 +10,10 @@ extern "C" {
 /* Called after a failure's one-line message and before the exit. NULL unless
  * the failing operation named its place (freak_v4_panic_at). */
 extern void (*freak_v4_numeric_fail_details)(void);
+/* Ends the process the way the program's panic policy says. NULL (a runtime
+   linked without a V4 program) exits with status 1. Also used by the 32-bit
+   runtime. */
+extern void (*freak_v4_numeric_fail_exit)(void);
 
 /* V4 operators are checked at every optimization level. A failed operation
  * writes one fixed diagnostic to stderr and exits with status 1. These entry
