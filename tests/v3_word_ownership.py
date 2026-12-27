@@ -907,6 +907,8 @@ def main() -> int:
     assert "--self-test-remove-intermediate" in windows_build_script
     assert "call :remove_intermediate" in windows_build_script
     assert "call :append_source" in windows_build_script
+    # `type std/x.fk` reads /x.fk as a switch, so manifest paths need backslashes.
+    assert "!freak_cli_source:/=\\!" in windows_build_script
     assert "call :copy_intermediate" in windows_build_script
     assert "fc /b \"%~1\" \"%~2\"" in windows_build_script
     assert windows_build_script.count("-lws2_32") >= 4
