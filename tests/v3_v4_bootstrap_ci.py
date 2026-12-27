@@ -16,6 +16,7 @@ import time
 import v3_word_foundation as foundation
 from v4_locked_source import materialize
 import v4_cli_route
+import v4_compiler_choice
 import launcher_places
 
 
@@ -114,11 +115,23 @@ task main() -> int {
 """
 
 
+def own(path: Path) -> None:
+    """Make a folder the user's own on Windows, as the release job does: the
+    bootstrap writes only there, and a CI token makes Administrators the owner."""
+    if os.name == "nt":
+        user = subprocess.check_output(["whoami"], text=True).strip()
+        launcher_places.icacls(path, "/setowner", user)
+        launcher_places.icacls(path, "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)F",
+                               "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
+
+
 def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_driver: Path | None = None,
                        build_driver_only: bool = False) -> dict:
     """Bootstrap the current V4 tree unlocked, as release.yml does, and run it."""
+    suffix = ".exe" if os.name == "nt" else ""
     root = output / "development-bundle"
     root.mkdir(mode=0o700)
+    own(root)
     # A checkout of its own, so the bundle must name this HEAD and not the pin
     # in bootstrap.toml. The changed file outside src/compiler/v4 stands for
     # the generated files a release build leaves elsewhere in its checkout.
@@ -147,18 +160,20 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_dr
     env = {**os.environ, "FREAK_HOME": str(payload)}
     print("Verifying unlocked development V4 bundle (release path)", flush=True)
     # Inside FREAK_HOME, where `freak build --v4` looks for the bundle.
+    own(payload)
     built = payload / "v4"
     result = subprocess.run([str(installed), "bootstrap-v4", f"--source={source}", f"--output={built}"],
                             cwd=root, env=env, timeout=900, capture_output=True, text=True)
     assert result.returncode == 0, ("unlocked bootstrap-v4 failed", result.stdout[-4000:], result.stderr[-4000:])
-    for name in ("freak-v4", "freak-v4-engine", "bootstrap-report.json", "runtime-sha256.manifest"):
+    for name in ("freak-v4" + suffix, "freak-v4-engine" + suffix, "bootstrap-report.json", "runtime-sha256.manifest"):
         assert (built / name).is_file(), f"bootstrap-v4 produced no {name}"
     named = json.loads((built / "bootstrap-report.json").read_text(encoding="utf-8"))["source_commit"]
     assert named == head, ("unlocked bootstrap-v4 names the wrong source commit", named, head)
     smoke = root / "v4_smoke.fk"
     smoke.write_text(DEVELOPMENT_SMOKE)
-    binary = root / "v4_smoke"
-    compiled = subprocess.run([str(built / "freak-v4"), "build", str(smoke), f"--output={binary}"],
+    binary = root / ("v4_smoke" + suffix)
+    launcher = built / ("freak-v4" + suffix)
+    compiled = subprocess.run([str(launcher), "build", str(smoke), f"--output={binary}"],
                               cwd=root, env=env, timeout=300, capture_output=True, text=True)
     assert compiled.returncode == 0, ("bundled V4 build failed", compiled.stdout[-4000:], compiled.stderr[-4000:])
     ran = subprocess.run([str(binary)], cwd=root, timeout=60, capture_output=True, text=True)
@@ -172,7 +187,14 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_dr
             print("ok  " + check, flush=True)
     if build_driver_only:
         return report
-    report["places"] = launcher_places.verify(built / "freak-v4", env, root / "places")
+    report["places"] = launcher_places.verify(launcher, env, root / "places")
+    if os.name == "nt":
+        # The TLS and CLI route checks are POSIX tests. This one covers what a
+        # Windows user types: files, projects, new projects and `freak test`.
+        print("Verifying the default compiler through the development bundle", flush=True)
+        report["compiler_choice"] = v4_compiler_choice.verify(
+            installed, {**env, "FREAK_CLANG": clang}, root / "choice")
+        return report
     report["tls"] = tls_through_bundle(built, repo, root, env)
     print("Verifying freak build/run/check --v4 through the development bundle", flush=True)
     report["cli_route"] = v4_cli_route.verify(installed, env, root / "cli-route", clang)["checks"]
@@ -243,14 +265,12 @@ def main() -> int:
             report["commands"].append({"argv": command, "cwd": str(output), "returncode": result.returncode})
             if result.returncode:
                 raise RuntimeError("installed public bootstrap contracts failed")
-        if platform.system() != "Windows":
-            # The release bundles today's V4 with an unlocked bootstrap-v4 run,
-            # so the development crate order must keep building end to end.
-            # (Windows bundle directories need the release job's ACL setup.)
-            report["development_bundle"] = development_bundle(
-                cli, repo, output, str(clang),
-                build_driver=args.build_driver.resolve(strict=True) if args.build_driver else None,
-                build_driver_only=args.build_driver_only)
+        # The release bundles today's V4 with an unlocked bootstrap-v4 run,
+        # so the development crate order must keep building end to end.
+        report["development_bundle"] = development_bundle(
+            cli, repo, output, str(clang),
+            build_driver=args.build_driver.resolve(strict=True) if args.build_driver else None,
+            build_driver_only=args.build_driver_only)
         report["status"] = "pass"
     except BaseException as error:
         report["status"] = "fail"
