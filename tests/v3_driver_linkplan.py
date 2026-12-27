@@ -780,6 +780,8 @@ def main() -> int:
         installed = copy_payload(freak, payload)
         has_irbuilder, doctor_clang = inspect_doctor(installed, work, env)
         clang = clang_override or env.get("FREAK_CLANG") or doctor_clang or shutil.which("clang") or ""
+        # freak runs a bare "clang" from PATH; the toolchain shim needs its file.
+        clang = shutil.which(clang) or clang
         test_cross_platform(installed, work, env, has_irbuilder)
         if os.name == "nt":
             assert clang, "Windows linkplan test requires Clang (pass --clang or set FREAK_CLANG/PATH)"
