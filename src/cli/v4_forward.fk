@@ -183,7 +183,7 @@ task cli_compiler_default() -> word {
 }
 
 -- Does the V4 route take this flag? The same names as cli_v4_route below;
--- tests/v4_compiler_choice.py keeps the two in step.
+-- tests/compiler_choice.py keeps the two in step.
 task cli_v4_takes_flag(flag: word) -> bool {
     if not flag.starts_with("-") and flag != "+03" { give back true }
     if flag == "-o" or flag == "-g" or flag == "+03" or flag == "--output" or flag == "--emit-llvm" { give back true }
