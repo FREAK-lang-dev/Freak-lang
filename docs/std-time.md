@@ -77,9 +77,10 @@ On V4, a value you pass to a method moves. Pass `a.clone()` to keep `a`.
   so there is no `Kind` to get wrong. Two that show different clocks can still
   be `same_moment`.
 - **Cursed dates.** An impossible date, an unknown zone or unreadable text gives
-  a cursed `DateTime`. `cursed()` tells, `curse()` says why, and whatever you
-  make from it is cursed too, so one check at the end is enough. Printed, it
-  says so instead of showing a wrong date.
+  a cursed `DateTime`. `cursed()` tells and `curse()` says why. A date or zone
+  made from it is cursed too, so one check after a chain of steps is enough, and
+  printed it says so instead of showing a wrong date. Plain numbers and
+  `Duration`s can't carry a curse: check before `year()`, `to_ms()` or `since()`.
 - **Days are not 24 hours.** `add_days(1)` keeps the time of day when the clocks
   change overnight. `add_hours(24)` is exactly 24 hours.
 - **Clocks going back** show an hour twice. You get the first one, and `twin()`
