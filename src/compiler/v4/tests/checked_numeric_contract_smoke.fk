@@ -4,6 +4,10 @@ task v4_checked_numeric_assert(condition: bool, label: word) -> void {
 }
 
 task v4_checked_numeric_mir(source: word) -> int {
+    give back v4_checked_numeric_mir_with(source, 0)
+}
+
+task v4_checked_numeric_mir_with(source: word, expected: int) -> int {
     pilot stream = v4_lex_text(0, source)
     pilot tree = v4_parse_stream(0, stream)
     pilot hir = v4_hir_lower_tree(0, tree)
@@ -11,7 +15,7 @@ task v4_checked_numeric_mir(source: word) -> int {
     pilot ty = v4_ty_lower_resolve(0, resolve)
     pilot mir = v4_mir_lower_ty(0, ty)
     pilot diagnostics = v4_lex_diag_count(stream) + v4_parse_diag_count(tree) + v4_hir_diag_count(hir) + v4_resolve_diag_count(resolve) + v4_ty_diag_count(ty) + v4_mir_diag_count(mir)
-    v4_checked_numeric_assert(diagnostics == 0, "clean frontend")
+    v4_checked_numeric_assert(diagnostics == expected, "frontend diagnostics")
     give back mir
 }
 
@@ -37,8 +41,11 @@ task v4_checked_numeric_contract_run(selected_case: int) -> void {
         pilot repaired = v4_codegen_llvm_lower_owned_mir(0, mir)
         v4_checked_numeric_assert(v4_codegen_llvm_module_text(repaired, target) == before, "literal recovery")
     } else if selected_case == 1 {
+        -- The front end names an authored literal that doesn't fit; codegen
+        -- still refuses it on its own.
         pilot source = "task main() -> int " + "{" + " pilot value: " + process::arg(2) + " = " + process::arg(3) + "; give back 0 " + "}"
-        pilot mir = v4_checked_numeric_mir(source)
+        pilot mir = v4_checked_numeric_mir_with(source, 1)
+        v4_checked_numeric_assert(v4_diag_message(v4_mir_diag(mir, 0)) == "integer literal out of range", "authored out-of-range literal is named")
         pilot failed = v4_codegen_llvm_lower_owned_mir(0, mir)
         v4_checked_numeric_assert(v4_codegen_llvm_module_text(failed, target) == "" and v4_codegen_llvm_native_module_error(failed).contains("literal"), "authored out-of-range literal cannot seal")
         say "checked-numeric-rejected=" + v4_codegen_llvm_native_module_error(failed)
