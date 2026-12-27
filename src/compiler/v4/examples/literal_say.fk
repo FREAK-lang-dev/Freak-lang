@@ -24,7 +24,9 @@ task greeting() -> void {
 
 task main() -> void {
     greeting()
-    if freak_llvm_process_args_count() != 1 { say "argc setup failed" }
+    trust me "reads one number" {
+        if freak_llvm_process_args_count() != 1 { say "argc setup failed" }
+    }
 }
 
 -- Calls from source use the FREAK entry task, including a void return.

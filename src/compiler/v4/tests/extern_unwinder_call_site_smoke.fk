@@ -3,6 +3,7 @@
 -- Asserts that invoking a known unwinder import fires a second warning
 -- at the call site (in addition to the declaration warning from PR #17),
 -- and that @allow_unwinder on the extern silences both.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_unwinder_call_site_bad_source() -> word {
     -- Declares longjmp + setjmp (decl warnings) and calls each from FREAK.
