@@ -2737,6 +2737,37 @@ task v4_mir_closure_rvalue_body(mir_id: int, body_id: int, rvalue_id: int) -> in
 task v4_mir_closure_capture_local(mir_id: int, body_id: int, rvalue_id: int, capture_id: int) -> int {
     pilot capture = v4_mir_closure_capture(mir_id, body_id, rvalue_id, capture_id)
     if capture < 0 { give back 0 - 1 }
+    pilot name = v4_mir_rvalue_text(mir_id, body_id, capture)
+    pilot offset = v4_span_start(v4_mir_rvalue_span(mir_id, body_id, rvalue_id))
+    pilot locals = v4_mir_body_local_count(mir_id, body_id)
+    pilot first = v4_mir_runtime_capture_index(mir_id, body_id)
+    pilot bound = 0 - 1
+    pilot local_id = locals - 1
+    pilot links = 0 - 1
+    if first >= 0 {
+        bound = v4_mir_runtime_capture_cell(first + rvalue_id)
+        pilot heads = first + v4_mir_body_rvalue_count(mir_id, body_id)
+        links = heads + locals
+        local_id = v4_mir_runtime_capture_cell(heads + name.checksum() % locals)
+    } else {
+        bound = v4_mir_closure_initializer_bound(mir_id, body_id, rvalue_id)
+        if bound >= 0 { local_id = bound - 1 }
+    }
+    -- Each lowering of an eventually body has the same names and spans.
+    -- Only a binding before this copy's initializer can be its source.
+    repeat until local_id < 0 {
+        if (bound < 0 or local_id < bound) and v4_mir_local_name(mir_id, body_id, local_id) == name and v4_mir_local_visible_at(mir_id, body_id, local_id, offset) {
+            if v4_mir_local_ty(mir_id, body_id, local_id) != v4_mir_rvalue_ty(mir_id, body_id, capture) { give back 0 - 1 }
+            give back local_id
+        }
+        if links >= 0 {
+            local_id = v4_mir_runtime_capture_cell(links + local_id)
+        } else { local_id -= 1 }
+    }
+    give back 0 - 1
+}
+
+task v4_mir_closure_initializer_bound(mir_id: int, body_id: int, rvalue_id: int) -> int {
     -- The local this closure initializes is declared after its initializer
     -- was lowered, so it was not visible to the capture: skip it.
     pilot bound = 0 - 1
@@ -2748,22 +2779,7 @@ task v4_mir_closure_capture_local(mir_id: int, body_id: int, rvalue_id: int, cap
         }
         stmt += 1
     }
-    pilot name = v4_mir_rvalue_text(mir_id, body_id, capture)
-    pilot offset = v4_span_start(v4_mir_rvalue_span(mir_id, body_id, rvalue_id))
-    pilot local_id = v4_mir_body_local_count(mir_id, body_id)
-    -- An eventually body is lowered once per exit path, so its locals exist
-    -- once per copy under the same name and span. The captured binding was
-    -- declared before the local this closure initializes: search below it,
-    -- which picks this copy's binding rather than the last copy's.
-    if bound >= 0 { local_id = bound }
-    repeat until local_id <= 0 {
-        local_id -= 1
-        if local_id != bound and v4_mir_local_name(mir_id, body_id, local_id) == name and v4_mir_local_visible_at(mir_id, body_id, local_id, offset) {
-            if v4_mir_local_ty(mir_id, body_id, local_id) != v4_mir_rvalue_ty(mir_id, body_id, capture) { give back 0 - 1 }
-            give back local_id
-        }
-    }
-    give back 0 - 1
+    give back bound
 }
 
 -- The callee of a call through a closure value: the call's target child,
@@ -9457,6 +9473,7 @@ pilot v4_mir_drop_plan_local_at = 0
 pilot v4_mir_drop_plan_rvalue_at = 0
 pilot v4_mir_drop_plan_site_at = 0
 pilot v4_mir_drop_plan_global_at = 0
+pilot v4_mir_drop_plan_globals_end = 0
 
 task v4_mir_drop_plan_release() -> void {
     if v4_mir_drop_plan_table >= 0 { array_release(v4_mir_drop_plan_table) }
@@ -9468,6 +9485,7 @@ task v4_mir_drop_plan_release() -> void {
     v4_mir_drop_plan_rvalue_at = 0
     v4_mir_drop_plan_site_at = 0
     v4_mir_drop_plan_global_at = 0
+    v4_mir_drop_plan_globals_end = 0
     v4_mir_drop_plan_mir = 0 - 1
     v4_mir_drop_plan_sealed = false
     v4_mir_runtime_cleanup_edges_sealed = false
@@ -9534,6 +9552,9 @@ task v4_mir_drop_plan_begin(mir_id: int) -> bool {
         v4_mir_drop_plan_release()
         give back false
     }
+    -- TY may be restored independently. Freeze the end of the global
+    -- flags before any optional capture rows are appended.
+    v4_mir_drop_plan_globals_end = array_len(v4_mir_drop_plan_table)
     v4_mir_drop_plan_mir = mir_id
     give back true
 }
@@ -9631,7 +9652,7 @@ task v4_mir_drop_plan_add_rest(mir_id: int, body_id: int, rvalue_id: int) -> boo
 -- normal return from main. Word globals keep their own plan-free facts.
 task v4_mir_drop_plan_add_global(mir_id: int, global_id: int) -> bool {
     if v4_mir_drop_plan_mir != mir_id or mir_id < 0 or v4_mir_drop_plan_sealed { give back v4_mir_drop_plan_fail("drop plan is not open for this MIR") }
-    if global_id < 0 or global_id >= v4_mir_global_count(mir_id) or v4_mir_global_ty(mir_id, global_id) == v4_ty_word { give back v4_mir_drop_plan_fail("drop plan global is not an aggregate global") }
+    if global_id < 0 or global_id >= v4_mir_drop_plan_globals_end - v4_mir_drop_plan_global_at or global_id >= v4_mir_global_count(mir_id) or v4_mir_global_ty(mir_id, global_id) == v4_ty_word { give back v4_mir_drop_plan_fail("drop plan global is not an aggregate global") }
     array_set(v4_mir_drop_plan_table, v4_mir_drop_plan_global_at + global_id, "1")
     give back true
 }
@@ -9757,6 +9778,48 @@ task v4_mir_runtime_cleanup_edge_first(mir_id: int, body_id: int, block_id: int,
     give back word_to_int(array_get(v4_mir_drop_plan_table, cell))
 }
 
+-- Append an optional capture index to the plan's table so it adds no
+-- handles and dies on the same edits and restores. After the global flags
+-- come one offset per body and, for each indexed body, one initializer
+-- bound per rvalue and two cells per local (heads and predecessor links).
+task v4_mir_runtime_index_captures(mir_id: int, body_id: int) -> int {
+    if not v4_mir_runtime_cleanup_edges_ready(mir_id) or v4_mir_runtime_sites_sealed or not v4_mir_drop_plan_body_valid(mir_id, body_id) { give back 0 - 1 }
+    pilot table = v4_mir_drop_plan_table
+    pilot locals = v4_mir_body_local_count(mir_id, body_id)
+    if locals <= 0 { give back 0 - 1 }
+    pilot offsets = v4_mir_drop_plan_globals_end
+    if array_len(table) == offsets {
+        if not v4_mir_drop_plan_fill(table, v4_mir_drop_plan_body_total, "-1") { give back 0 - 1 }
+    }
+    pilot first = array_len(table)
+    if first < offsets + v4_mir_drop_plan_body_total { give back 0 - 1 }
+    pilot values = v4_mir_body_rvalue_count(mir_id, body_id)
+    if not v4_mir_drop_plan_fill(table, values + 2 * locals, "-1") { give back 0 - 1 }
+    pilot heads = first + values
+    pilot local_id = 0
+    repeat until local_id >= locals {
+        pilot name = v4_mir_local_name(mir_id, body_id, local_id)
+        pilot bucket = heads + name.checksum() % locals
+        array_set(table, heads + locals + local_id, array_get(table, bucket))
+        array_set(table, bucket, word_from_int(local_id))
+        local_id += 1
+    }
+    array_set(table, offsets + body_id, word_from_int(first))
+    give back first
+}
+
+task v4_mir_runtime_capture_cell(cell: int) -> int {
+    give back word_to_int(array_get(v4_mir_drop_plan_table, cell))
+}
+
+-- Even a completed bucket chain stays private until all sites validate.
+task v4_mir_runtime_capture_index(mir_id: int, body_id: int) -> int {
+    if not v4_mir_runtime_ready(mir_id) or not v4_mir_drop_plan_body_valid(mir_id, body_id) { give back 0 - 1 }
+    pilot offsets = v4_mir_drop_plan_globals_end
+    if array_len(v4_mir_drop_plan_table) < offsets + v4_mir_drop_plan_body_total { give back 0 - 1 }
+    give back v4_mir_runtime_capture_cell(offsets + body_id)
+}
+
 -- Statement and exit cleanup lists. After the edges, the transform checks
 -- where every other site sits and seals it as a Runtime MIR cleanup list:
 -- drops before a statement (a scope exit between two statements of one
@@ -9767,6 +9830,8 @@ task v4_mir_runtime_cleanup_edge_first(mir_id: int, body_id: int, block_id: int,
 -- The plan already keeps DropSlot rows at stores. Returns "" or why a site
 -- cannot run where it sits.
 task v4_mir_runtime_sites_body_error(mir_id: int, body_id: int) -> word {
+    pilot capture_base = 0 - 1
+    pilot tried_captures: bool = false
     pilot stmt = 0
     pilot stmts = v4_mir_body_stmt_count(mir_id, body_id)
     repeat until stmt >= stmts {
@@ -9778,6 +9843,22 @@ task v4_mir_runtime_sites_body_error(mir_id: int, body_id: int) -> word {
         }
         if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_return, stmt) >= 0 and kind != v4_mir_stmt_return { give back "native Runtime MIR return cleanup is not on a return" }
         if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_replace, stmt) >= 0 and kind != v4_mir_stmt_local and kind != v4_mir_stmt_assign { give back "native Runtime MIR replacement cleanup is not on a store" }
+        if kind == v4_mir_stmt_local {
+            pilot value = v4_mir_stmt_rvalue(mir_id, body_id, stmt)
+            if value >= 0 and v4_mir_rvalue_kind(mir_id, body_id, value) == v4_mir_rvalue_closure and v4_mir_rvalue_args_payload(mir_id, body_id, value) != "" {
+                if not tried_captures {
+                    capture_base = v4_mir_runtime_index_captures(mir_id, body_id)
+                    tried_captures = true
+                }
+                -- Keep the first nonnegative Local bound, just like the scan.
+                if capture_base >= 0 and v4_mir_runtime_capture_cell(capture_base + value) < 0 {
+                    pilot place = v4_mir_stmt_place(mir_id, body_id, stmt)
+                    if place >= 0 and v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local {
+                        array_set(v4_mir_drop_plan_table, capture_base + value, word_from_int(v4_mir_place_base(mir_id, body_id, place)))
+                    }
+                }
+            }
+        }
         stmt += 1
     }
     pilot block = 0
@@ -10000,6 +10081,7 @@ task v4_mir_runtime_exit_releases_global(mir_id: int, global_id: int) -> bool {
 -- after main returns normally. Codegen reads it while the plan is sealed.
 task v4_mir_runtime_global_releases_leaves(mir_id: int, global_id: int) -> bool {
     if not v4_mir_drop_plan_ready(mir_id) or global_id < 0 or global_id >= v4_mir_global_count(mir_id) { give back false }
+    if global_id >= v4_mir_drop_plan_globals_end - v4_mir_drop_plan_global_at { give back false }
     pilot flag: word = array_get(v4_mir_drop_plan_table, v4_mir_drop_plan_global_at + global_id)
     give back flag == "1"
 }

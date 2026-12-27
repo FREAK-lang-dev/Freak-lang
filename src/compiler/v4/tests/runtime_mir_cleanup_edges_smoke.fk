@@ -163,3 +163,55 @@ say "cleanup-default-site=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site
 say "cleanup-default-value-return=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_default, 1, "native Runtime MIR default return cleanup is on a block that returns a value")
 say "shape-unknown-terminator=" + v4_runtime_cleanup_test_shape_bad("Bogus", -1, "native Runtime MIR block has no known terminator")
 say "shape-goto-out=" + v4_runtime_cleanup_test_shape_bad(v4_mir_term_goto, 9, "native Runtime MIR block jumps out of its body")
+
+-- Model two copies of one cleanup with the same spans and shadowed names.
+task v4_runtime_test_capture_value(mir: int, capture: int, span: word) -> int {
+    pilot value = v4_mir_add_rvalue(mir, 0, v4_mir_rvalue_closure, "", "", -1, -1, span, "")
+    v4_mir_set_rvalue_args_payload(mir, 0, value, word_from_int(capture))
+    give back value
+}
+
+task v4_runtime_test_capture_index() -> void {
+    pilot ty = v4_ty_file_new(42, -1)
+    pilot sig = v4_ty_add_signature(ty, "global", v4_ty_global_sig, "g", "int", -1)
+    pilot mir = v4_mir_file_new(42, ty)
+    v4_mir_add_body(mir, "outer", "outer", "task outer() -> void")
+    v4_mir_add_body(mir, "other", "other", "task other() -> void")
+    pilot active = v4_span_new("42", 1, 50)
+    pilot expired = v4_span_new("42", 1, 9)
+    pilot closure = v4_span_new("42", 10, 20)
+    v4_mir_add_local_at_scope(mir, 0, "x", v4_ty_int, active, active)
+    v4_mir_add_local_at_scope(mir, 0, "x", v4_ty_word, expired, expired)
+    v4_mir_add_local_at_scope(mir, 0, "x", v4_ty_word, active, active)
+    v4_mir_add_local_at_scope(mir, 0, "x", v4_ty_int, active, active)
+    v4_mir_add_local_at_scope(mir, 0, "f", v4_ty_word, active, active)
+    pilot first = v4_mir_add_place(mir, 0, v4_mir_place_local, "x", 2, "", -1, closure, v4_ty_word)
+    pilot last = v4_mir_add_place(mir, 0, v4_mir_place_local, "f", 4, "", -1, closure, v4_ty_word)
+    pilot capture = v4_mir_add_rvalue(mir, 0, v4_mir_rvalue_capture_copy, "x", "", -1, -1, closure, v4_ty_int)
+    pilot a = v4_runtime_test_capture_value(mir, capture, closure)
+    pilot b = v4_runtime_test_capture_value(mir, capture, closure)
+    pilot standalone = v4_runtime_test_capture_value(mir, capture, closure)
+    v4_mir_add_stmt(mir, 0, 0, v4_mir_stmt_local, "x", "", closure, first, a)
+    v4_mir_add_stmt(mir, 0, 0, v4_mir_stmt_local, "f", "", closure, last, a)
+    v4_mir_add_stmt(mir, 0, 0, v4_mir_stmt_local, "f", "", closure, last, b)
+    if v4_mir_closure_capture_local(mir, 0, a, 0) != 0 or v4_mir_closure_capture_local(mir, 0, b, 0) != 3 { panic("cold capture binding") }
+    if not v4_mir_drop_plan_begin(mir) or v4_mir_drop_plan_seal(mir) != "" { panic("capture plan") }
+    if v4_mir_runtime_capture_index(mir, 0) >= 0 { panic("premature capture index") }
+    if v4_mir_runtime_seal(mir) != "" or v4_mir_runtime_capture_index(mir, 0) < 0 or v4_mir_runtime_capture_index(mir, 1) >= 0 { panic("capture index publication") }
+    if v4_mir_closure_capture_local(mir, 0, a, 0) != 0 or v4_mir_closure_capture_local(mir, 0, b, 0) != 3 { panic("indexed capture binding") }
+    if v4_mir_closure_capture_local(mir, 0, standalone, 0) != 3 or v4_mir_closure_capture_local(mir, 0, b, 1) >= 0 { panic("capture without an initializer or child") }
+    -- A TY-only restore changes the live global count. It must not move
+    -- the capture directory back into the plan's original global flags.
+    pilot base = v4_mir_runtime_capture_index(mir, 0)
+    if v4_mir_global_count(mir) != 1 { panic("capture global setup") }
+    v4_ty_restore_signature_slot(ty, sig, "global", v4_ty_task_sig, "g", "task g() -> int", -1)
+    if v4_mir_global_count(mir) != 0 or v4_mir_runtime_capture_index(mir, 0) != base { panic("capture directory moved after TY restore") }
+    if v4_mir_closure_capture_local(mir, 0, b, 0) != 3 { panic("capture lost after TY restore") }
+    v4_mir_set_rvalue_ty(mir, 0, capture, v4_ty_word)
+    if v4_mir_runtime_capture_index(mir, 0) >= 0 or v4_mir_closure_capture_local(mir, 0, b, 0) >= 0 { panic("stale capture index or skipped type mismatch") }
+    if not v4_mir_drop_plan_begin(mir) or v4_mir_drop_plan_seal(mir) != "" or v4_mir_runtime_seal(mir) != "" { panic("capture reseal") }
+    if v4_mir_closure_capture_local(mir, 0, b, 0) >= 0 { panic("indexed capture skipped a type mismatch") }
+    v4_mir_drop_plan_release()
+}
+
+v4_runtime_test_capture_index()
