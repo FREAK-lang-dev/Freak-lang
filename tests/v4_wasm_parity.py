@@ -113,13 +113,17 @@ WASM_FENCE_SOURCES = {
 }
 
 task main() -> int {
-    pilot counter = ps_get_counter()
-    give back counter()
+    trust me "never linked" {
+        pilot counter = ps_get_counter()
+        give back counter()
+    }
+    give back 0
 }
 """, "pointer-sized C integers in a C function pointer type are not yet supported on wasm32-unknown-wasip1"),
     # The same pointer as a parameter of an ordinary FREAK task.
     "ptrsize_fn_pointer_param": ("""task call_it(cb: extern [C] task(n: std::ffi::c_size) -> int) -> int {
-    give back cb(3)
+    trust me "never linked" { give back cb(3) }
+    give back 0
 }
 
 task main() -> int {
@@ -135,7 +139,7 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = ps_alloc(8)
+    trust me "never linked" { pilot p = ps_alloc(8) }
     give back 0
 }
 """, "pointer-sized C integers behind a pointer, alias or aggregate are not yet supported on wasm32-unknown-wasip1: std::ffi::c_size"),
@@ -145,7 +149,7 @@ task main() -> int {
 }
 
 task main() -> int {
-    pilot p = ps_sizes()
+    trust me "never linked" { pilot p = ps_sizes() }
     give back 0
 }
 """, "pointer-sized C integers behind a pointer, alias or aggregate are not yet supported on wasm32-unknown-wasip1: std::ffi::c_size"),
@@ -172,8 +176,10 @@ task main() -> int {
 }
 
 task main() -> int {
-    pilot a = ps_count_signed()
-    pilot b = ps_count_size()
+    trust me "never linked" {
+        pilot a = ps_count_signed()
+        pilot b = ps_count_size()
+    }
     give back 0
 }
 """, "native declaration symbol has incompatible signatures on wasm32-unknown-wasip1: @ps_count"),

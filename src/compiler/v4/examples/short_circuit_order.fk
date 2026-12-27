@@ -11,7 +11,7 @@ task mark(c: int) -> bool {
 }
 
 task fail() -> bool {
-    abort()
+    trust me "abort never comes back" { abort() }
     give back true
 }
 

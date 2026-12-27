@@ -27,24 +27,26 @@ task show_bool(label: word, value: bool) -> void {
 }
 
 task main() -> int {
-    say "add_int=" + word_from_int(cw_add_int(0 - 5, 3))
-    say "add_int_min=" + word_from_int(cw_add_int(0 - 2147483647, 0 - 1))
-    say "shift_uint=" + word_from_int(cw_shift_uint(268435455))
-    say "negate_long=" + word_from_int(cw_negate_long(0 - 7))
-    say "echo_ulong=" + word_from_int(cw_echo_ulong(4294967295))
-    say "negate_short=" + word_from_int(cw_negate_short(1234))
-    say "ushort_max=" + word_from_int(cw_ushort_max())
-    pilot high: tiny = 200
-    say "echo_char=" + word_from_int(cw_echo_char(high))
-    show_bool("char_is_negative", cw_char_is_negative(high))
-    say "add_uchar=" + word_from_int(cw_add_uchar(200, 100))
-    show_bool("is_even_10", cw_is_even(10))
-    show_bool("is_even_7", cw_is_even(7))
-    show_bool("not_yes", cw_not(true))
-    say "mix=" + word_from_int(cw_mix(0 - 300, 70000, 0 - 9, 250, 0.5))
-    pilot count = process::args_count()
-    pilot wide = 3000000000
-    if count > 1 { cw_record(wide) } else { cw_record(0 - 2147483648) }
-    say "recorded=" + word_from_int(cw_recorded())
+    trust me "the helpers match these declarations" {
+        say "add_int=" + word_from_int(cw_add_int(0 - 5, 3))
+        say "add_int_min=" + word_from_int(cw_add_int(0 - 2147483647, 0 - 1))
+        say "shift_uint=" + word_from_int(cw_shift_uint(268435455))
+        say "negate_long=" + word_from_int(cw_negate_long(0 - 7))
+        say "echo_ulong=" + word_from_int(cw_echo_ulong(4294967295))
+        say "negate_short=" + word_from_int(cw_negate_short(1234))
+        say "ushort_max=" + word_from_int(cw_ushort_max())
+        pilot high: tiny = 200
+        say "echo_char=" + word_from_int(cw_echo_char(high))
+        show_bool("char_is_negative", cw_char_is_negative(high))
+        say "add_uchar=" + word_from_int(cw_add_uchar(200, 100))
+        show_bool("is_even_10", cw_is_even(10))
+        show_bool("is_even_7", cw_is_even(7))
+        show_bool("not_yes", cw_not(true))
+        say "mix=" + word_from_int(cw_mix(0 - 300, 70000, 0 - 9, 250, 0.5))
+        pilot count = process::args_count()
+        pilot wide = 3000000000
+        if count > 1 { cw_record(wide) } else { cw_record(0 - 2147483648) }
+        say "recorded=" + word_from_int(cw_recorded())
+    }
     give back 0
 }
