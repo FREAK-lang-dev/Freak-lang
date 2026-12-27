@@ -1,0 +1,5 @@
+use self::greet::{greet}
+
+task main() {
+    say greet(process::arg(1) or else "@@NAME@@")
+}
