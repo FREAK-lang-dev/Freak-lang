@@ -21,6 +21,7 @@ import zipfile
 from pathlib import Path
 
 from v3_v35_acceptance import run_command
+import v4_compiler_choice
 
 _CHILD_PRINT_LOCK = threading.Lock()
 # Longest-running child gates scheduled first so 4-core execution avoids
@@ -870,10 +871,10 @@ def assert_installed_v4_preview(
     """
     Verify ``freak v4`` against the installed payload.
 
-    With a bundle, the installed launcher must report the installed builder,
-    check a program, and (on POSIX, where a private owned output directory is
-    available here) build and run it. Without one, ``freak v4`` must fail with
-    the bootstrap hint instead of launching anything.
+    With a bundle, the installed launcher must report the installed builder and
+    check, build and run a program, and the installed CLI must pick the right
+    compiler for files, projects and new projects. Without one, ``freak v4``
+    must fail with the bootstrap hint instead of launching anything.
     """
     extension = ".exe" if sys.platform == "win32" else ""
     work = root / "v4-preview"
@@ -897,29 +898,30 @@ def assert_installed_v4_preview(
     assert "FREAK V4: checked" in checked.stdout, checked.stdout
     rejected = run([str(freak), "v4", "check", str(work / "missing.fk")], work, env, timeout=300)
     assert rejected.returncode == 1, show_output(rejected)
-    if sys.platform != "win32":
-        binary = work / f"v4_smoke{extension}"
-        built = run(
-            [str(freak), "v4", "build", str(source), f"--output={binary}"], work, env, timeout=300
-        )
-        require_ok(built, "installed freak v4 build")
-        executed = run([str(binary)], work, env)
-        require_ok(executed, "installed freak v4 program")
-        assert executed.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], executed.stdout
-        # The installed CLI routes its own build/run/check through the
-        # installed V4 bundle (default profile: packaged runtime objects).
-        routed = work / f"v4_routed{extension}"
-        built = run([str(freak), "build", str(source), "--v4", "-o", str(routed)], work, env, timeout=300)
-        require_ok(built, "installed freak build --v4")
-        executed = run([str(routed)], work, env)
-        require_ok(executed, "installed freak build --v4 program")
-        assert executed.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], executed.stdout
-        ran = run([str(freak), "run", str(source), "--v4"], work, env, timeout=300)
-        require_ok(ran, "installed freak run --v4")
-        assert ran.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], ran.stdout
-        checked = run([str(freak), "check", str(source), "--v4"], work, env, timeout=300)
-        require_ok(checked, "installed freak check --v4")
-    print("PASS installed bundled V4 preview through freak v4 and freak build/run/check --v4")
+    binary = work / f"v4_smoke{extension}"
+    built = run(
+        [str(freak), "v4", "build", str(source), f"--output={binary}"], work, env, timeout=300
+    )
+    require_ok(built, "installed freak v4 build")
+    executed = run([str(binary)], work, env)
+    require_ok(executed, "installed freak v4 program")
+    assert executed.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], executed.stdout
+    # The installed CLI routes its own build/run/check through the
+    # installed V4 bundle (default profile: packaged runtime objects).
+    routed = work / f"v4_routed{extension}"
+    built = run([str(freak), "build", str(source), "--v4", "-o", str(routed)], work, env, timeout=300)
+    require_ok(built, "installed freak build --v4")
+    executed = run([str(routed)], work, env)
+    require_ok(executed, "installed freak build --v4 program")
+    assert executed.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], executed.stdout
+    ran = run([str(freak), "run", str(source), "--v4"], work, env, timeout=300)
+    require_ok(ran, "installed freak run --v4")
+    assert ran.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], ran.stdout
+    checked = run([str(freak), "check", str(source), "--v4"], work, env, timeout=300)
+    require_ok(checked, "installed freak check --v4")
+    for check in v4_compiler_choice.verify(freak, env, work / "choice"):
+        print("PASS " + check)
+    print("PASS installed bundled V4 through freak v4 and freak build/run/check --v4")
 
 
 def assert_installed_abi_mismatch(
