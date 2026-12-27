@@ -10090,6 +10090,15 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
     give back found_exits
 }
 
+-- 1 when a returning path leaves the local as wanted, 0 when none does.
+task v4_borrowck_word_local_exit_state(mir_id: int, body_id: int, local_id: int, wanted_initialized: bool) -> int {
+    pilot wanted = v4_borrowck_exit_moved
+    if wanted_initialized { wanted = v4_borrowck_exit_alive }
+    pilot exits = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, wanted, false)
+    if exits > 0 { give back 1 }
+    give back exits
+}
+
 task v4_borrowck_word_local_drop_kind(borrow_id: int, result_id: int, mir_id: int, body_id: int, local_id: int) -> word {
     if v4_borrowck_mir_id(borrow_id) != mir_id or v4_borrowck_result_def(borrow_id, result_id) != v4_mir_body_def(mir_id, body_id) { give back "invalid" }
     if not v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id)) or v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value { give back "" }
