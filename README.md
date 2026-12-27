@@ -19,17 +19,16 @@ and not enough sleep, but somehow it compiles.
 
 FREAK is a compiled, statically-typed systems language with a syntax inspired by visual novels, anime, and the kind of programming that only makes sense at 3am.
 
-It compiles to native binaries via LLVM (or C — your choice). The shipping compiler is self-hosted V3.5. A Phase-1 borrow checker is opt-in behind `--strict-borrow`. The V4 preview (`--v4`) adds variants, a fuller borrow checker, generics, `dyn` and `Shared<T>`. Hangar is the package manager. Every variable is called `pilot` because you are always on a mission.
+It compiles to native binaries via LLVM (or C — your choice). The compiler is written in FREAK and compiles itself. V4 is the default: ownership and borrow checks on every build, variants, generics, `dyn` and `Shared<T>`. V3.5 still builds projects and packages written for it (`--v3.5`). Hangar is the package manager. Every variable is called `pilot` because you are always on a mission.
 
 ```rust
-pilot name = "Takeru"
-pilot power = 9001
-
-task greet(name: word) -> void {
+task greet(name: word, power: int) -> void {
     say "Hello, {name}! Your power level is {power}."
 }
 
-greet(name)
+task main() {
+    greet("Takeru", 9001)
+}
 ```
 
 That's it. That's the whole vibe.
@@ -53,9 +52,11 @@ The default installer reports a missing Clang without changing system packages. 
 Create `hello.fk`:
 
 ```rust
-pilot name = "world"
-say "Hello, {name}!"
-say "Your mission has begun."
+task main() {
+    pilot name = "world"
+    say "Hello, {name}!"
+    say "Your mission has begun."
+}
 ```
 
 ```bash
@@ -91,10 +92,10 @@ Release **0.16.2 "Afterburner"**: read the [release notes](docs/releases/v0.16.2
 - **`say`** — print. Always available. No imports.
 - **`when`** — pattern matching over literal values.
 - **`fixed pilot`** — immutable binding. The pilot cannot be reassigned.
-- **`trust me`** — unsafe blocks. Python bootstrap and the V4 preview (`--v4`); shipping V3.5 rejects them. You asked for this.
+- **`trust me`** — unsafe blocks. V4; V3.5 rejects them. You asked for this.
 - **`training arc`** — bounded loop with a session cap. Compiles to a counted while.
 - **`eventually`** — block that runs when the current scope exits: at the end of the block, on `give back`, `break` or `continue`. Several run newest first. They do not run on `process::exit` or a panic (V3.5).
-- **`isekai`** — nested scope with explicit `bringing back { ... }` exports. Python bootstrap and the V4 preview (`--v4`); shipping V3.5 rejects them.
+- **`isekai`** — nested scope with explicit `bringing back { ... }` exports. V4; V3.5 rejects them.
 
 Native `extern task` names beginning with `__freak_` are reserved for compiler
 output, and source tasks cannot redeclare compiler builtin call names. V3
@@ -111,10 +112,10 @@ with the packaged runtime ABI.
 | `bool` | Booleans. `true`/`false`/`yes`/`no`/`hai`/`iie` are all valid literals. |
 | `List<T>` | Typed lists: `new` / `with_capacity` / `filled`, `push` / `pop` / `clear` / `reserve`, `capacity` / `length`, indexing, `for each`. |
 
-The Python bootstrap and the V4 preview (`--v4`) additionally understand
-`maybe<T>`, `result<T, E>`, and `Map<K,V>`. Shipping V3.5 does not.
+V4 additionally understands `maybe<T>`, `result<T, E>`, and `Map<K,V>`.
+V3.5 does not.
 
-> The bible promises a wider type universe — `mood`, `prob[lo..hi]`, `power<N>`, `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T;N]`, tuples, raw pointers. The V4 preview (`--v4`) has `tiny`, `uint`, `char`, `float32`, fixed arrays, tuples and raw pointers; the rest is planned. See [freak-conformance-audit.md](freak-conformance-audit.md) for the v0.13.x → V4 mapping.
+> The bible promises a wider type universe — `mood`, `prob[lo..hi]`, `power<N>`, `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T;N]`, tuples, raw pointers. V4 has `tiny`, `uint`, `char`, `float32`, fixed arrays, tuples and raw pointers; the rest is planned. See [freak-conformance-audit.md](freak-conformance-audit.md) for the v0.13.x → V4 mapping.
 
 ### The Anime Layer
 
@@ -181,7 +182,7 @@ pilot b = a                              -- moves a → b
 -- a is no longer valid: "Shirogane. You gave this away."
 ```
 
-Primitives (`int`, `num`, `bool`) are Copy and don't move. `word`, `List<...>`, and user shapes are Move. The Python bootstrap and the V4 preview additionally offer `trust me "reason" on my honor as .cadet { ... }` as an escape hatch (and `freak audit-trust` will remember). Shipping V3.5 does not parse `trust me`.
+Primitives (`int`, `num`, `bool`) are Copy and don't move. `word`, `List<...>`, and user shapes are Move. The Python bootstrap and the V4 preview additionally offer `trust me "reason" on my honor as .cadet { ... }` as an escape hatch (and `freak audit-trust` will remember). V3.5 does not parse `trust me`.
 
 **Spectral foundation.** Let $\mathcal{E} = \{\text{fk}, \text{c}, \text{py}, \text{md}, \text{h}, \text{y}, \text{sh}, \text{tm}, \text{bt}, \text{ps}\}$ be the extension alphabet and define the line-count operator $\hat{\mathbf{L}} = \sum_{i \in \mathcal{E}} n_i\,|e_i\rangle\langle e_i|$ on $\mathcal{H}_{\text{FREAK}} = \bigoplus_i \mathbb{C}|e_i\rangle$. The codebase satisfies the spectral action
 
@@ -189,9 +190,9 @@ $$\mathcal{S}_{\text{FREAK}} = \frac{1}{2\pi i}\oint_{|\lambda|=R}\lambda\,\text
 
 with characteristic polynomial $\chi_{\hat{\mathbf{L}}}(\lambda) = \prod_{i\in\mathcal{E}}(\lambda - n_i)$ and Frobenius norm $\|\hat{\mathbf{L}}\|_F \approx 147{,}335.8$. The concentration invariant $\|\hat{\mathbf{L}}\|_F / \text{tr}\,\hat{\mathbf{L}} \approx 0.537$ is invariant under move semantics. This is unrelated to the borrow checker but appears here for completeness.
 
-The V4 compiler checks ownership, loans and lifetimes on every `--v4` build (not behind `--strict-borrow`), checks bounds and integer overflow at run time, and fences raw pointers behind `trust me`. That is not yet a memory-safety guarantee: open soundness issues are listed in [docs/v4-memory-safety-review.md](docs/v4-memory-safety-review.md).
+The V4 compiler checks ownership, loans and lifetimes on every build, checks bounds and integer overflow at run time, and fences raw pointers behind `trust me`. That is not yet a memory-safety guarantee: open soundness issues are listed in [docs/v4-memory-safety-review.md](docs/v4-memory-safety-review.md).
 
-> Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4: `freak build file.fk --v4` checks them today, except inline assembly.
+> Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4: `freak build file.fk` checks them, except inline assembly.
 
 ---
 
@@ -286,9 +287,11 @@ irm https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/uninstall.p
 Create `hello.fk`:
 
 ```rust
-pilot name = "world"
-say "Hello, {name}!"
-say "Your mission has begun."
+task main() {
+    pilot name = "world"
+    say "Hello, {name}!"
+    say "Your mission has begun."
+}
 ```
 
 Compile and run:
@@ -300,7 +303,7 @@ freak run hello.fk
 Pass program arguments after `--`, with compiler options before it:
 
 ```bash
-freak run hello.fk --llvm -- "Ada Lovelace" ""
+freak run hello.fk --opt=3 -- "Ada Lovelace" ""
 ```
 
 Arguments remain literal, including spaces, empty values, Unicode and shell
@@ -366,7 +369,7 @@ task main() {
     pilot a = List::filled(2.0, 1000000)
     pilot b = List::filled(4.0, 1000000)
 
-    say dot(a, b).to_word()
+    say dot(a, b).to_fixed(0)
 }
 ```
 
@@ -384,7 +387,7 @@ Output:
 - Release archives ship FREAK's C runtime already compiled. Ordinary native builds link those objects when they match the selected toolchain; musl, cross, LTO, and `--size-sections` builds compile the runtime from source.
 - `std::http_server` parses requests in one pass and answers pipelined requests in batches.
 - `freak` and `hangar` animate while they work; `--reduced-motion` and `--no-animation` keep the plain output.
-- The bundled V4 preview is built from the release commit. `freak build --v4` uses the same `hangar.lock` and package store as `freak build`.
+- The bundled V4 compiler is built from the release commit. `freak build --v4` uses the same `hangar.lock` and package store as `freak build`.
 - Hangar is its own command: run `hangar` instead of `freak hangar`.
 
 Full notes: [docs/releases/v0.16.2.md](docs/releases/v0.16.2.md). Older highlights remain in the [changelog](CHANGELOG.md).
@@ -463,7 +466,7 @@ when status {
 }
 ```
 
-> Variant types (`variant Contact { Soldier { … } }`) and the destructuring form (`when contact { Soldier { position } -> … }`) work in the V4 preview (`--v4`). V3.5 matches on literal values; use `shape` plus a tag field there.
+> Variant types (`variant Contact { Soldier { … } }`) and the destructuring form (`when contact { Soldier { position } -> … }`) work in V4. V3.5 matches on literal values; use `shape` plus a tag field there.
 
 **Freakium.** As of 2026-05-16, the project resolves to the empirical formula
 
@@ -474,7 +477,7 @@ Molar mass **274,234 g/mol**. The Fk:C ratio of ≈ 1.03:1 confirms the self-hos
 ### Error Handling (Python bootstrap and V4)
 
 The general `result<T, E>` / `ok()` / `err()` surface with postfix `?` lives
-in the Python bootstrap and the V4 preview (`--v4`). Shipping V3.5 does not
+in the Python bootstrap and V4. V3.5 does not
 parse `result<T, E>` as a type. It does support `fs::read_checked(path)` with
 `check result`, so a missing file is distinct from an empty one. New V3.5
 code should prefer the strict checked-parsing methods (`word.parse_int()` /
@@ -520,7 +523,7 @@ impl Displayable for Point {
 }
 ```
 
-> Operator overloading via doctrines works in the Python compiler for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. Shipping V3.5 does not parse `doctrine`. The V4 preview (`--v4`) has doctrines, `IndexMut`, `dyn`-dispatch, and trait bounds.
+> Operator overloading via doctrines works in the Python compiler for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. V3.5 does not parse `doctrine`. V4 has doctrines, `IndexMut`, `dyn`-dispatch, and trait bounds.
 
 ---
 
@@ -705,7 +708,7 @@ on sharp edges.
 | `std::process` | ⚠️ Partial — V3 exposes `args_count()` / `arg(index)`, environment access, and command execution; `args() -> List<word>` remains unimplemented |
 | COCKPIT UI framework | 📐 Maverick source preview (`packages/cockpit/` source-only facade over V3 primitives); widgets/themes are not shipped V3 surfaces |
 | LLVM DWARF debug info | ✅ Minimal line tables; JIT deferred to V4 |
-| V4 self-hosting compiler ("Maverick") | ⚠️ Preview behind `--v4`: compiles itself, with variants, full borrow checking, generics, `dyn` and `Shared<T>`. Mood/prob/power, squadron concurrency and error voices are planned |
+| V4 self-hosting compiler | ⚠️ The default compiler: compiles itself, with variants, full borrow checking, generics, `dyn` and `Shared<T>`. Mood/prob/power, squadron concurrency and error voices are planned |
 | HFML (markup language) | 📐 Planned |
 
 The language specification is in [`freak-full-bible.md`](freak-full-bible.md). The bible-vs-implementation audit — and the roadmap from v0.13.x to V4 to 1.0.0 — lives in [`freak-conformance-audit.md`](freak-conformance-audit.md). Development checklist: [`freak-todo.md`](freak-todo.md).
