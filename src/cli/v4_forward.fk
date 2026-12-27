@@ -217,12 +217,27 @@ task cli_graph_needs_v35() -> word {
 -- V3.5 and says why on stderr, so a program's own output stays as it was.
 task cli_v4_by_default(src_file: word, start_idx: int, args_cnt: int, subcmd: word) -> bool {
     if cli_compiler_default() != "v4" { give back false }
+    -- What selects the package graph is read here, not by cli_v4_read_flags,
+    -- which stops at the first flag V4 refuses. V3.5 may take that flag and
+    -- reuse the graph prepared below, so it must obey every one of these.
+    pilot mut source = src_file
+    pilot mut manifest = ""
+    pilot mut snapshot = ""
+    pilot mut locked = false
+    pilot mut offline = false
+    pilot mut frozen = false
     pilot mut index = start_idx
     repeat until index >= args_cnt {
         pilot flag = cli_arg(index)
         if subcmd == "run" and flag == "--" { break }
         -- Asking for a V3.5 backend or option is asking for V3.5.
         if not cli_v4_takes_flag(flag) { give back false }
+        if flag.starts_with("--manifest-path=") { manifest = cli_flag_value(flag, 16) }
+        if flag.starts_with("--graph-snapshot=") { snapshot = cli_flag_value(flag, 17) }
+        if flag == "--frozen" { frozen = true }
+        if flag == "--locked" or frozen { locked = true }
+        if flag == "--offline" or frozen { offline = true }
+        if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") { source = flag }
         if flag == "-o" or flag == "--output" { index += 1 }
         index += 1
     }
@@ -235,11 +250,10 @@ task cli_v4_by_default(src_file: word, start_idx: int, args_cnt: int, subcmd: wo
     -- the project may be V3.5's to build.
     pilot accepted = cli_v4_read_flags(subcmd, src_file, start_idx, args_cnt)
     if not accepted and cli_extract_flag(cli_parse_flags(start_idx, args_cnt, subcmd), 0) == "error" { give back false }
-    pilot mut source = cli_v4_source
-    if source == "" { source = cli_project_entry(cli_v4_manifest) }
+    if source == "" { source = cli_project_entry(manifest) }
     -- V3.5's route repeats these two refusals in its own words.
     if source == "" { give back false }
-    package_configure_source_options(cli_v4_manifest, cli_v4_graph_snapshot_flag, cli_v4_locked, cli_v4_offline, cli_v4_frozen)
+    package_configure_source_options(manifest, snapshot, locked, offline, frozen)
     if not package_prepare_project_sources(source) { give back false }
     pilot reason = cli_graph_needs_v35()
     if reason != "" {
@@ -567,7 +581,8 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     if view_live {
         if code == 0 { cli_view_step_end(lap, "V4 compiler") } else { cli_view_step_fail(lap, "V4 compiler") }
         pilot printed = process::command_stdout(command)
-        if printed != "" and (code != 0 or subcmd != "check") { say printed.trim() }
+        -- The card says what a clean check's one line says; warnings stay.
+        if printed != "" and (code != 0 or subcmd != "check" or not printed.starts_with("FREAK V4: checked ")) { say printed.trim() }
         pilot problems = process::command_stderr(command)
         if problems != "" { say_err(problems.trim()) }
     } else { sw_end(lap) }

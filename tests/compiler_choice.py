@@ -99,7 +99,8 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
         else:
             assert NOTE not in out + err, (args, out, err)
 
-    single = write(work / "single", {"both.fk": BOTH, "script.fk": V35_ONLY, "lend.fk": V4_ONLY})
+    single = write(work / "single", {"both.fk": BOTH, "script.fk": V35_ONLY, "lend.fk": V4_ONLY,
+                                     "sort.fk": BOTH})
     ready = project(work / "ready", READY)
     plain = project(work / "plain", "")
     ready_package = project(work / "ready-package", READY, READY)
@@ -143,10 +144,20 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     # stops before it writes a lock file.
     out, _ = run(single, default, "run", "--O1", "lend.fk", "-o", "lend" + SUFFIX)
     assert out.split() == ["LEND_OK"], out
+    # Windows has a sort.exe of its own on PATH.
+    for flags in (("--v4",), ("--v3.5",)):
+        out, _ = run(single, default, "run", "sort.fk", *flags)
+        assert "CHOICE_OK" in out, (flags, out)
     fresh = project(work / "fresh", READY)
     out, err = run(fresh, default, "build", "--opt=9", expect=1)
     assert "--opt must be exactly 0, 1, 2, or 3" in out + err, (out, err)
     assert sorted(path.name for path in fresh.iterdir()) == ["hangar.toml", "src", "tests"], list(fresh.iterdir())
+    # V4 refuses --graph-snapshot on a check and V3.5 takes it: the project
+    # must still be read as the flags say, frozen and against that snapshot.
+    for folder in (plain, fresh):
+        before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+        run(folder, default, "check", "src/main.fk", "--graph-snapshot=" + str(work / "missing.lock"), "--frozen", expect=1)
+        assert before == {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}, folder
 
     # A single file V4 refuses may be V3.5 source, so the refusal says how to
     # build it with V3.5. Whoever asked for V4 doesn't need telling.
@@ -180,6 +191,11 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
         assert ("alternative-4" in (work / name / "hangar.toml").read_text(encoding="utf-8")) == ready_edition
         out, _ = run(work / name, environment, "run")
         assert f"Hello from {name}!" in out, out
+    # Source that was there first keeps the compiler it was written for.
+    kept = write(work / "hangar-kept", {"src/main.fk": V35_ONLY})
+    run(kept, default, "hangar", "init")
+    out, err = run(kept, default, "run")
+    assert "SCRIPT_OK" in out and NOTE + unmarked in err, (out, err)
 
     # freak test: the same rule, once for the whole project. Each fixture's
     # test passes with one compiler and is refused by the other.
