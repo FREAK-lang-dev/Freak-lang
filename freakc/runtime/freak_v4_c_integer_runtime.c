@@ -1,4 +1,5 @@
 #include "freak_v4_c_integer_runtime.h"
+#include "freak_v4_numeric_runtime.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@ static FREAK_V4_C_INTEGER_NORETURN void freak_v4_c_integer_fail(const char *mess
     fputs("FREAK V4: ", stderr);
     fputs(message, stderr);
     fputc('\n', stderr);
+    if (freak_v4_numeric_fail_exit) freak_v4_numeric_fail_exit();
     exit(1);
 }
 
