@@ -64,6 +64,14 @@ class JobParts(unittest.TestCase):
                     used.update(named)
             self.assertEqual(used, set(parts), f"{job} has a part that runs nothing")
 
+    def test_macos_differential_is_the_same_lane_run_later(self) -> None:
+        mac = job_text("ci.yml", "irbuilder-differential-macos")
+        self.assertIn("        part: [differential, release-gate]\n", mac)
+        self.assertIn("    steps: *irbuilder-steps\n", mac)
+        self.assertIn("    needs: [scope, build-and-test]\n", mac)
+        self.assertIn("    steps: &irbuilder-steps\n", job_text("ci.yml", "irbuilder-differential"))
+        self.assertIn("      - irbuilder-differential-macos\n", job_text("ci.yml", "build-and-test-gate"))
+
     def test_an_unassigned_test_step_is_noticed(self) -> None:
         step = "name: New suite\n        run: python -u tests/new_suite.py\n"
         self.assertTrue(ASSIGNED_STEP.search(step))
