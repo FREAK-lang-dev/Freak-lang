@@ -163,7 +163,7 @@ task mg_out(b: int) -> void {
     pilot k = rg_iget(mg_lpos, b)
     pilot w = 0
     repeat until w >= mg_words {
-        rg_iset(mg_tmp, w, mg_k_out(k, w).to_int())
+        trust me "the kernel holds every set that mg_k_begin accepted" { rg_iset(mg_tmp, w, mg_k_out(k, w).to_int()) }
         w += 1
     }
 }
@@ -202,7 +202,7 @@ task mg_use_one(v: int, b: int, from: int, i: int, mode: int) -> void {
     pilot c = mg_cand(v)
     if c < 0 { give back }
     if mode == 0 {
-        mg_k_use(mg_kb, c)
+        trust me "the kernel holds every set that mg_k_begin accepted" { mg_k_use(mg_kb, c) }
     } else {
         mg_add_range(v, from, rg_iget(mg_ipos, i) + 1)
         rg_iset(mg_weight, v, rg_iget(mg_weight, v) + mg_wt)
@@ -656,7 +656,9 @@ task mg_allocate() -> void {
     }
     -- Liveness: each block's use/def sets (walked backward), its
     -- successor edges, then the kernel's fixed point.
-    if mg_k_begin(nl, mg_words) != 0 {
+    pilot refused = 0
+    trust me "mg_k_begin checks the sizes and answers 1 when they are past its capacity" { refused = mg_k_begin(nl, mg_words) }
+    if refused != 0 {
         rg_irelease(mg_calls)
         rg_irelease(mg_call_i)
         rg_irelease(mg_call_cold)
@@ -679,25 +681,25 @@ task mg_allocate() -> void {
         pilot i = rg_iget(ri_b_last, b)
         repeat until i < 0 {
             pilot c = mg_cand(rg_iget(ri_i_res, i))
-            if c >= 0 { mg_k_def(k, c) }
+            if c >= 0 { trust me "the kernel holds every set that mg_k_begin accepted" { mg_k_def(k, c) } }
             mg_uses(i, b, 0, 0)
             i = rg_iget(ri_i_prev, i)
         }
         pilot p = 0
         repeat until p >= rg_iget(ri_b_plen, b) {
             pilot c = mg_cand(rg_iget(ri_vpool, rg_iget(ri_b_pstart, b) + p))
-            if c >= 0 { mg_k_def(k, c) }
+            if c >= 0 { trust me "the kernel holds every set that mg_k_begin accepted" { mg_k_def(k, c) } }
             p += 1
         }
         pilot e = 0
         repeat until e >= ri_edge_count(b) {
             pilot s = rg_iget(mg_lpos, rg_iget(ri_br_target, ri_edge_at(b, e)))
-            if s >= 0 { mg_k_edge(k, s) }
+            if s >= 0 { trust me "the kernel holds every set that mg_k_begin accepted" { mg_k_edge(k, s) } }
             e += 1
         }
         k += 1
     }
-    mg_k_solve()
+    trust me "the kernel holds every set that mg_k_begin accepted" { mg_k_solve() }
     -- Ranges and weights, blocks backward.
     cd_find_loops()
     mg_r_start = rg_inew()
