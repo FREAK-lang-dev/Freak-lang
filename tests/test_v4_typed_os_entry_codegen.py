@@ -749,7 +749,9 @@ class PureGateTests(unittest.TestCase):
             }, {"v4_ty_never": -1, "v4_ty_void": -2, "v4_mir_module_init_name": "freak.module.init",
                 # main's exit release lines, precomputed before the Runtime
                 # MIR is released; empty without globals.
-                "v4_codegen_llvm_global_fini": ""})
+                "v4_codegen_llvm_global_fini": "",
+                # A program, not a library: a library has no main to emit.
+                "v4_codegen_llvm_shared_mode": False})
             self.assertEqual(calls, [""])
             self.assertIn("%rc = call ccc i64 @freak.user.main()\n", emitted)
             self.assertIn("%rc32 = trunc i64 %rc to i32\n  ret i32 %rc32\n", emitted)
