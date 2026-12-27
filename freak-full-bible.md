@@ -2451,8 +2451,8 @@ C# phrasebook are in [docs/std-time.md](docs/std-time.md). Its contract:
   1 to 9999. `add_days`, `add_months` and `add_years` move the calendar and keep
   the time of day; `add_hours` and shorter, `plus` and `minus` move real time.
 - A date that can't exist (30 February, an unknown zone, unreadable text) is
-  *cursed*: `cursed()` is true, `curse()` says why, and every step from it stays
-  cursed. Nothing panics and nothing turns into 1970 silently.
+  *cursed*: `cursed()` is true, `curse()` says why, and every date made from it
+  stays cursed (numbers and `Duration`s taken from it can't say so). Nothing panics and nothing turns into 1970 silently.
 - A time the clocks show twice is the first one; `twin()` gives the other. A
   time the clocks skip lands as far past the jump as it was into the gap.
 - `Duration` arithmetic that leaves the `int` range fails like any other `int`
