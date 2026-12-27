@@ -27,9 +27,12 @@ Division truncates toward zero; remainder satisfies lhs = quotient * rhs +
 remainder. Zero divisors always fail. Signed MIN32/-1 fails for both division
 and remainder, even though a widened mathematical remainder would be zero.
 Failures do not unwind across C. A private static failure routine matches the
-existing numeric runtime's stderr/exit1 policy without changing its ABI.
+existing numeric runtime's stderr/exit1 policy without changing its ABI. It
+ends through that runtime's `freak_v4_numeric_fail_exit` hook when a program
+has set one: a compiled program sets it on entry, so the failure exits 101 (or
+aborts under `--panic abort`) like every other V4 panic.
 
-Every failure has exit status 1, empty stdout, and exactly one diagnostic below
+With no hook set, every failure has exit status 1, empty stdout, and exactly one diagnostic below
 followed by LF. Windows CRT text-mode CRLF is normalized only for comparison;
 the guarded driver retains the observed channels. No whitespace stripping,
 substring matching, extra output, alternate status or sanitizer diagnostic can
