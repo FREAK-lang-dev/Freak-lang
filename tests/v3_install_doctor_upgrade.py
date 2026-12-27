@@ -355,7 +355,7 @@ def check_static_contracts(repo: Path) -> None:
     assert "unresolved WinGet placeholder" in release_text
     assert "dist/freak/runtime/freak_runtime.o" not in release_text
     assert "packaging/distribution-files.manifest text eol=lf" in attributes_text
-    assert 'doc["checks"]["stdlib"]["modules_expected"] == 18' in ci_text
+    assert 'doc["checks"]["stdlib"]["modules_expected"] == 19' in ci_text
     for needle in (
         "task hangar_install_freak() -> int",
         "FREAK_UPGRADE_SCRIPT",
@@ -364,7 +364,7 @@ def check_static_contracts(repo: Path) -> None:
     ):
         assert needle in hangar_text, f"upgrade path missing {needle}"
     for needle in (
-        "modules_expected\\\": 18",
+        "modules_expected\\\": 19",
         "ui/window.fk",
         "scoop install mingw-mstorsjo-llvm-ucrt",
         "FREAK_DOCTOR_INSTALL_COMMAND",
@@ -1917,8 +1917,8 @@ def check_doctor(
         ),
         "missing": "",
     }
-    assert report["checks"]["stdlib"]["modules_found"] == 18
-    assert report["checks"]["stdlib"]["modules_expected"] == 18
+    assert report["checks"]["stdlib"]["modules_found"] == 19
+    assert report["checks"]["stdlib"]["modules_expected"] == 19
     assert report["checks"]["abi"] == {
         "ok": True,
         "expected": "freak-v3-abi-1",

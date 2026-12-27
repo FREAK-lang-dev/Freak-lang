@@ -237,7 +237,7 @@ jobs:
           with open("doctor.json", "r", encoding="utf-8") as handle:
               doc = json.load(handle)
           assert doc["schema"] == "freak.doctor.v1"
-          assert doc["checks"]["stdlib"]["modules_expected"] == 18
+          assert doc["checks"]["stdlib"]["modules_expected"] == 19
           assert "clang" in doc["checks"]
           PY
           ./build/freak$EXT build tests/hello.fk
@@ -939,7 +939,7 @@ jobs:
           with open("doctor.json", "r", encoding="utf-8") as handle:
               doc = json.load(handle)
           assert doc["schema"] == "freak.doctor.v1"
-          assert doc["checks"]["stdlib"]["modules_expected"] == 18
+          assert doc["checks"]["stdlib"]["modules_expected"] == 19
           assert "clang" in doc["checks"]
           PY
           ./build/freak$EXT build tests/hello.fk
