@@ -103,8 +103,8 @@ crates/
   freak_span/      source ids, spans, line/column helpers
   freak_diag/      diagnostic encoding and severity helpers
   freak_macro_api/ versioned, capability-limited read views, diagnostics, and non-executing builders
-  freak_arena/     append-only word arenas for early compiler storage
-  freak_intern/    string interning table
+  freak_arena/     append-only row arenas: fixed-width rows side by side in one array
+  freak_intern/    intern tables: a distinct word gets a small number, found by hash
   freak_session/   source database and revision tracking
   freak_target/    canonical release-target identity and policy metadata
   freak_lex/       lossless token streams with trivia and diagnostics

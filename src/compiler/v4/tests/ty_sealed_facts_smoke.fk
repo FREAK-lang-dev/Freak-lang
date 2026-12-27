@@ -9,6 +9,11 @@ task v4_ty_sealed_source() -> word {
     src = src + "shape Dock {\n"
     src = src + "    slip: int\n"
     src = src + "}\n"
+    src = src + "route Signal {\n"
+    src = src + "    Red\n"
+    src = src + "    Green(int)\n"
+    src = src + "}\n"
+    src = src + "alias Flag = Signal\n"
     src = src + "alias Vessel = Ship<int>\n"
     src = src + "alias Berth = Dock\n"
     src = src + "alias Perhaps = maybe<int>\n"
@@ -40,9 +45,10 @@ task v4_ty_sealed_answers(ty_id: int) -> word {
         }
         index += 1
     }
+    out = out + word_from_int(v4_ty_route_signature_id_for_name(ty_id, "Dock")) + word_from_int(v4_ty_route_signature_id_for_name(ty_id, "Signal")) + word_from_int(v4_ty_route_signature_id_for_name(ty_id, "Flag")) + ";"
     pilot sig_id = 0 - 1
     repeat until sig_id > v4_ty_signature_count(ty_id) {
-        out = out + word_from_int(sig_id) + ":" + word_from_int(v4_ty_signature_generic_count(ty_id, sig_id)) + word_from_bool(v4_ty_signature_is_ordinary_hir_task(ty_id, sig_id)) + word_from_int(v4_ty_signature_variadic_param_id(ty_id, sig_id))
+        out = out + word_from_int(sig_id) + ":" + word_from_int(v4_ty_signature_generic_count(ty_id, sig_id)) + word_from_bool(v4_ty_signature_is_ordinary_hir_task(ty_id, sig_id)) + word_from_int(v4_ty_signature_variadic_param_id(ty_id, sig_id)) + word_from_int(v4_ty_signature_fixed_param_count(ty_id, sig_id))
         pilot param_id = 0 - 1
         repeat until param_id > 10 {
             out = out + "," + v4_ty_signature_param_type(ty_id, sig_id, param_id)
@@ -69,10 +75,10 @@ task v4_ty_sealed_run() -> void {
 
     v4_ty_facts_seal(ty_id)
     pilot cold = v4_ty_sealed_answers(ty_id)
-    pilot known_types = array_len(v4_ty_facts_types)
+    pilot known_types = v4_intern_count(v4_ty_facts_types)
     pilot warm = v4_ty_sealed_answers(ty_id)
     say "ty-sealed-cold-same=" + word_from_bool(v4_ty_facts_are_sealed(ty_id) and cold == plain)
-    say "ty-sealed-warm-same=" + word_from_bool(warm == plain and known_types > 0 and array_len(v4_ty_facts_types) == known_types)
+    say "ty-sealed-warm-same=" + word_from_bool(warm == plain and known_types > 0 and v4_intern_count(v4_ty_facts_types) == known_types)
 
     -- Enough distinct types to double the table twice keep their numbers.
     pilot row = 0
@@ -86,7 +92,7 @@ task v4_ty_sealed_run() -> void {
         if v4_ty_facts_type_id(ty_id, "Unlisted" + word_from_int(row)) != known_types + row { stable = false }
         row += 1
     }
-    say "ty-sealed-table-growth=" + word_from_bool(stable and v4_ty_facts_type_capacity >= 2400 and v4_ty_sealed_answers(ty_id) == plain)
+    say "ty-sealed-table-growth=" + word_from_bool(stable and v4_intern_count(v4_ty_facts_types) == known_types + 1200 and v4_ty_sealed_answers(ty_id) == plain)
 
     -- A type that did not resolve while sealed must resolve once it is added.
     pilot missing = v4_ty_canonical_type(ty_id, "Missing")

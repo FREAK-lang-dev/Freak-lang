@@ -1,0 +1,56 @@
+-- Intern tables number distinct words in order and keep the numbers while they
+-- grow. Row arenas keep every row at its number while rows are added.
+-- Verification prepends the V4 crates before this file.
+
+task v4_intern_smoke_run() -> void {
+    pilot table = v4_intern_table_new()
+    pilot empty: bool = v4_intern_count(table) == 0 and v4_intern_find(table, "alpha") == 0 - 1
+    say "intern-empty=" + word_from_bool(empty)
+    pilot ordered: bool = v4_intern(table, "alpha") == 0 and v4_intern(table, "") == 1 and v4_intern(table, "beta") == 2
+    say "intern-ordered-ids=" + word_from_bool(ordered)
+    pilot repeated: bool = v4_intern(table, "al" + "pha") == 0 and v4_intern(table, "") == 1 and v4_intern_count(table) == 3
+    say "intern-same-word-same-id=" + word_from_bool(repeated)
+    say "intern-find-does-not-add=" + word_from_bool(v4_intern_find(table, "gamma") == 0 - 1 and v4_intern_count(table) == 3)
+
+    -- Far past the first capacity, so the buckets double several times.
+    pilot stable: bool = true
+    pilot row = 0
+    repeat until row >= 5000 {
+        if v4_intern(table, "name" + word_from_int(row)) != row + 3 { stable = false }
+        row += 1
+    }
+    row = 0
+    repeat until row >= 5000 {
+        if v4_intern_find(table, "name" + word_from_int(row)) != row + 3 { stable = false }
+        if v4_intern_get(table, row + 3) != "name" + word_from_int(row) { stable = false }
+        row += 1
+    }
+    say "intern-growth-keeps-ids=" + word_from_bool(stable and v4_intern_count(table) == 5003 and v4_intern_find(table, "beta") == 2)
+    say "intern-unknown-id=" + word_from_bool(v4_intern_get(table, 0 - 1) == "" and v4_intern_get(table, 5003) == "")
+
+    pilot listed = v4_intern_table_new()
+    v4_intern_add_list(listed, "  one two  three one ")
+    pilot split: bool = v4_intern_count(listed) == 3 and v4_intern_find(listed, "one") == 0 and v4_intern_find(listed, "three") == 2 and v4_intern_find(listed, "") == 0 - 1
+    say "intern-list=" + word_from_bool(split)
+    say "intern-tables-are-separate=" + word_from_bool(v4_intern_find(listed, "alpha") == 0 - 1 and v4_intern_find(table, "one") == 0 - 1)
+    v4_intern_table_release(listed)
+    v4_intern_table_release(table)
+}
+
+task v4_arena_smoke_run() -> void {
+    pilot width = 3
+    pilot arena = v4_arena_new()
+    pilot fresh: bool = v4_arena_rows(arena, width) == 0 and v4_arena_reserve(arena, width, 2, "-") and v4_arena_rows(arena, width) == 2
+    say "arena-reserve=" + word_from_bool(fresh and v4_arena_get(arena, width, 1, 2) == "-")
+    v4_arena_put(arena, width, 0, 1, "zero")
+    v4_arena_put_int(arena, width, 1, 0, 41)
+    pilot placed: bool = v4_arena_get(arena, width, 0, 1) == "zero" and v4_arena_get_int(arena, width, 1, 0) == 41 and v4_arena_get(arena, width, 0, 2) == "-"
+    say "arena-cells=" + word_from_bool(placed)
+    pilot grown: bool = v4_arena_reserve(arena, width, 1000, "+") and v4_arena_rows(arena, width) == 1000
+    say "arena-growth-keeps-rows=" + word_from_bool(grown and v4_arena_get(arena, width, 0, 1) == "zero" and v4_arena_get_int(arena, width, 1, 0) == 41 and v4_arena_get(arena, width, 999, 2) == "+")
+    say "arena-reserve-never-shrinks=" + word_from_bool(v4_arena_reserve(arena, width, 5, "+") and v4_arena_rows(arena, width) == 1000)
+    v4_arena_release(arena)
+}
+
+v4_intern_smoke_run()
+v4_arena_smoke_run()

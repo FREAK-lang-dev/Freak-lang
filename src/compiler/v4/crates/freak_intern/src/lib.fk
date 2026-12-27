@@ -1,57 +1,132 @@
 -- ===================================================================
--- freak_intern - V4 string interning table
+-- freak_intern - V4 string interning tables
 -- ===================================================================
--- Stores unique words and returns stable integer ids for the current
--- compiler session. Persistent ids will be layered over this later.
+-- An intern table numbers distinct words 0, 1, 2 and so on, in the order they
+-- were added. Finding a word costs one checksum and, almost always, one
+-- comparison, however many words the table holds. Ids are valid for the
+-- current compiler session and for one table only.
+--
+-- A table is two arrays. The index array is [values array, capacity, then
+-- one bucket per slot holding id + 1 or 0]; the values array holds the words.
 
-pilot v4_intern_values = 0
-pilot v4_intern_ready = 0
+-- Cells in front of the buckets.
+pilot v4_intern_values_cell = 0
+pilot v4_intern_capacity_cell = 1
+pilot v4_intern_bucket_base = 2
+-- Buckets of a new table. The table doubles when it gets half full, so small
+-- tables stay small and a search always meets a free bucket.
+pilot v4_intern_first_capacity = 64
 
-task v4_intern_init() -> void {
-    if v4_intern_ready == 0 {
-        v4_intern_values = array_new()
-        array_push(v4_intern_values, "")
-        v4_intern_ready = 1
+-- The new table, or -1 when no memory is left.
+task v4_intern_table_new() -> int {
+    pilot values = array_new()
+    pilot table = array_new()
+    if values < 0 or table < 0 { give back 0 - 1 }
+    array_push(table, word_from_int(values))
+    array_push(table, "0")
+    if array_len(table) != v4_intern_bucket_base or not v4_intern_table_grow(table) {
+        array_release(values)
+        array_release(table)
+        give back 0 - 1
     }
+    give back table
 }
 
-task v4_intern_count() -> int {
-    v4_intern_init()
-    give back array_len(v4_intern_values)
+task v4_intern_table_release(table: int) -> void {
+    if table < 0 { give back }
+    array_release(word_to_int(array_get(table, v4_intern_values_cell)))
+    array_release(table)
 }
 
-task v4_intern_lookup(value: word) -> int {
-    v4_intern_init()
-    pilot i = 0
-    pilot count = array_len(v4_intern_values)
-    repeat until i >= count {
-        pilot interned: word = array_get(v4_intern_values, i)
-        if interned == value {
-            give back i
-        }
-        i += 1
+task v4_intern_count(table: int) -> int {
+    give back array_len(word_to_int(array_get(table, v4_intern_values_cell)))
+}
+
+-- The bucket cell that holds this word, or the free one where it belongs.
+task v4_intern_cell(table: int, values: int, capacity: int, value: word) -> int {
+    pilot checksum: int = value.checksum()
+    pilot bucket = checksum % capacity
+    repeat until false {
+        pilot id = word_to_int(array_get(table, v4_intern_bucket_base + bucket)) - 1
+        if id < 0 { give back v4_intern_bucket_base + bucket }
+        pilot stored: word = array_get(values, id)
+        if stored == value { give back v4_intern_bucket_base + bucket }
+        bucket = (bucket + 1) % capacity
     }
     give back 0 - 1
 }
 
-task v4_intern(value: word) -> int {
-    v4_intern_init()
-    pilot existing = v4_intern_lookup(value)
-    if existing >= 0 {
-        give back existing
+-- Double the buckets and place the known words again. False, with the table
+-- unchanged and still correct, when memory ran out.
+task v4_intern_table_grow(table: int) -> bool {
+    pilot capacity = word_to_int(array_get(table, v4_intern_capacity_cell)) * 2
+    if capacity == 0 { capacity = v4_intern_first_capacity }
+    repeat until array_len(table) >= v4_intern_bucket_base + capacity {
+        pilot before = array_len(table)
+        array_push(table, "0")
+        if array_len(table) == before { give back false }
     }
-    pilot id = array_len(v4_intern_values)
-    array_push(v4_intern_values, value)
+    pilot cell = v4_intern_bucket_base
+    repeat until cell >= v4_intern_bucket_base + capacity {
+        array_set(table, cell, "0")
+        cell += 1
+    }
+    array_set(table, v4_intern_capacity_cell, word_from_int(capacity))
+    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
+    pilot count = array_len(values)
+    pilot id = 0
+    repeat until id >= count {
+        pilot stored: word = array_get(values, id)
+        array_set(table, v4_intern_cell(table, values, capacity, stored), word_from_int(id + 1))
+        id += 1
+    }
+    give back true
+}
+
+-- The id of a word that was added before, or -1.
+task v4_intern_find(table: int, value: word) -> int {
+    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
+    pilot capacity = word_to_int(array_get(table, v4_intern_capacity_cell))
+    give back word_to_int(array_get(table, v4_intern_cell(table, values, capacity, value))) - 1
+}
+
+-- The id of this word, adding it when it is new. -1 when memory ran out.
+task v4_intern(table: int, value: word) -> int {
+    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
+    pilot capacity = word_to_int(array_get(table, v4_intern_capacity_cell))
+    pilot cell = v4_intern_cell(table, values, capacity, value)
+    pilot id = word_to_int(array_get(table, cell)) - 1
+    if id >= 0 { give back id }
+    id = array_len(values)
+    if 2 * (id + 1) > capacity {
+        if not v4_intern_table_grow(table) { give back 0 - 1 }
+        cell = v4_intern_cell(table, values, word_to_int(array_get(table, v4_intern_capacity_cell)), value)
+    }
+    array_push(values, value)
+    if array_len(values) != id + 1 { give back 0 - 1 }
+    array_set(table, cell, word_from_int(id + 1))
     give back id
 }
 
-task v4_intern_get(id: int) -> word {
-    v4_intern_init()
-    if id < 0 {
-        give back ""
+-- The word with this id, or "" for an id the table never gave out.
+task v4_intern_get(table: int, id: int) -> word {
+    pilot values = word_to_int(array_get(table, v4_intern_values_cell))
+    if id < 0 or id >= array_len(values) { give back "" }
+    give back array_get(values, id)
+}
+
+-- Add every word of a space-separated list.
+task v4_intern_add_list(table: int, list: word) -> void {
+    pilot start = 0
+    pilot i = 0
+    pilot length = list.length()
+    repeat until i > length {
+        -- Past the last byte the answer is -1, which also ends a word.
+        pilot byte = list.byte_at(i)
+        if byte == 32 or byte < 0 {
+            if i > start { v4_intern(table, v4_slice(list, start, i)) }
+            start = i + 1
+        }
+        i += 1
     }
-    if id >= array_len(v4_intern_values) {
-        give back ""
-    }
-    give back array_get(v4_intern_values, id)
 }
