@@ -1081,8 +1081,7 @@ task main() {
 What changes is where oni keep what they share. V3.5 programs often use root
 `pilot`s for that, and strict V4 files have none (section 1): give results back
 from an `-> int` task and read them with `oni::returned(h)`, or build with
-`--bootstrap-root`. A local named `me` also needs a new name, since `me` is the
-receiver on V4.
+`--bootstrap-root`.
 
 ## 19. A call into C needs `trust me`
 
