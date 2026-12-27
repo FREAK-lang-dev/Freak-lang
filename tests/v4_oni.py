@@ -24,12 +24,8 @@ import v3_oni  # noqa: E402
 BUILD = ROOT / "src" / "compiler" / "v4" / "tools" / "build_v4.py"
 EXE = ".exe" if os.name == "nt" else ""
 
-# `me` is a reserved word in V4 (the receiver), so one local is renamed.
-SCHEDULER = v3_oni.SCHEDULER.replace("pilot me = oni::current()", "pilot self_id = oni::current()").replace(
-    "if me != 0", "if self_id != 0")
-
 PROGRAMS = [
-    ("scheduler", SCHEDULER, v3_oni.SCHEDULER_EXPECTED),
+    ("scheduler", v3_oni.SCHEDULER, v3_oni.SCHEDULER_EXPECTED),
     ("waits", v3_oni.WAITS, v3_oni.WAITS_EXPECTED),
     *v3_oni.SOCKETS,
     ("review", v3_oni.REVIEW, v3_oni.REVIEW_EXPECTED),
