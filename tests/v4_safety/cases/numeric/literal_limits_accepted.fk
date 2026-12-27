@@ -1,0 +1,16 @@
+-- The limits themselves are ordinary values, and an unsigned zero may
+-- carry a sign.
+-- expect: run
+-- stdout: -9223372036854775808
+-- stdout: 9223372036854775807
+-- stdout: limits
+
+task main() -> int {
+    say -9223372036854775808
+    say 9223372036854775807
+    pilot byte: tiny = 255
+    pilot wide: uint = 18446744073709551615
+    pilot zero: uint = -0
+    if byte == 255 and wide > 9223372036854775807 and zero == 0 { say "limits" }
+    give back 0
+}
