@@ -599,7 +599,7 @@ task preview_cleanup(owned: int) -> bool {
     pilot error = fs::result_error(removed)
     fs::result_release(removed)
     fs::result_release(owned)
-    if not valid { give back preview_fail("owned preview work directory could not be removed: " + error) }
+    if not valid { give back preview_fail("private work directory could not be removed: " + error) }
     give back true
 }
 
@@ -695,7 +695,7 @@ task preview_clang() -> word {
     process::command_arg(command, "--version")
     pilot version = preview_capture(command, "selected Clang version probe", 10000, 65536)
     if preview_error != "" { give back "" }
-    if not preview_version_supported(version) { preview_fail("native preview requires upstream or Apple Clang major 15 or newer; unknown vendors are unsupported")
+    if not preview_version_supported(version) { preview_fail("V4 needs upstream or Apple Clang 15 or newer; unknown vendors are unsupported")
         give back "" }
     give back executable
 }
@@ -888,10 +888,10 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
         fs::result_release(stale)
     }
     if not valid { fs::result_release(parent)
-        give back preview_fail("cannot invalidate stale preview output") }
+        give back preview_fail("cannot remove the stale output") }
     pilot owned = fs::temp_dir(preview_parent(destination), ".freak-v4-work")
     if not fs::result_ok(owned) { fs::result_release(owned); fs::result_release(parent)
-        give back preview_fail("cannot create owned preview work directory") }
+        give back preview_fail("cannot create private work directory") }
     pilot stage_root = fs::result_word(owned)
     pilot module = preview_module(source)
     if preview_error == "" { valid = preview_write(owned, "module.ll", module) } else { valid = false }
@@ -909,12 +909,12 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
         pilot completed = fs::result_completed(published)
         pilot error = fs::result_error(published)
         fs::result_release(published)
-        if not valid { preview_fail("preview publication failed: " + error)
-            if completed { say "Preview output was published but its directory durability check failed: " + destination } }
+        if not valid { preview_fail("cannot publish the output: " + error)
+            if completed { say "The output was published but its directory durability check failed: " + destination } }
     }
     if valid and build and preview_debug_lines and preview_selected_target.contains("-apple-") {
         valid = preview_publish_dsym(owned, stage_root, parent, preview_parent(destination), leaf)
-        if not valid { say "Preview output was published but its .dSYM was not: " + destination }
+        if not valid { say "The output was published but its .dSYM was not: " + destination }
     }
     fs::result_release(parent)
     pilot cleaned = preview_cleanup(owned)
@@ -972,7 +972,7 @@ task preview_options(command: word, first: int) -> bool {
 task preview_main() -> void {
     pilot argc = process::args_count()
     if argc < 2 or process::arg(1) == "--help" {
-        say "FREAK V4 native preview (task main, panic abort)"
+        say "FREAK V4 native compiler (task main, panic abort)"
         say "  freak-v4 --version [--verbose]"
         say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [-g] [--target=TRIPLE] [--bootstrap-root]"
@@ -992,26 +992,26 @@ task preview_main() -> void {
         output = process::arg(3).substring(9, process::arg(3).length() - 9)
     }
     if source != "" and not source.to_lower().ends_with(".fk") { valid = false }
-    if not valid { say "FREAK V4 preview: invalid arguments; use --help"; process::exit(1) }
+    if not valid { say "FREAK V4: invalid arguments; use --help"; process::exit(1) }
     -- A byte-verified bundle runs the engine frozen at the bootstrap.lock
     -- commit, which predates root modes and would ignore the extra argument.
     if preview_root_mode != "" and preview_locked_source == "byte-verified" {
-        say "FREAK V4 preview: --bootstrap-root needs an unlocked-development V4 bundle; the byte-verified engine predates root modes"
+        say "FREAK V4: --bootstrap-root needs an unlocked-development V4 bundle; the byte-verified engine predates root modes"
         process::exit(1)
     }
     -- The same for line tables: that engine would read debug=lines as a
     -- positional root mode.
     if preview_debug_lines and preview_locked_source == "byte-verified" {
-        say "FREAK V4 preview: -g needs an unlocked-development V4 bundle; the byte-verified engine predates line tables"
+        say "FREAK V4: -g needs an unlocked-development V4 bundle; the byte-verified engine predates line tables"
         process::exit(1)
     }
     if preview_graph != "" and preview_locked_source == "byte-verified" {
-        say "FREAK V4 preview: a Hangar project needs an unlocked-development V4 bundle; the byte-verified engine predates packages"
+        say "FREAK V4: a Hangar project needs an unlocked-development V4 bundle; the byte-verified engine predates packages"
         process::exit(1)
     }
     if preview_admit() {
         if command == "--version" {
-            say "FREAK V4 native preview"
+            say "FREAK V4 native compiler"
             say "Declared source commit: " + preview_source_commit
             say "Source input SHA256: " + preview_source_input_sha256 + " (" + preview_locked_source + ")"
             say "Native V3.5 builder: " + preview_builder_sha256 + " (" + preview_builder_id + ")"
@@ -1031,11 +1031,11 @@ task preview_main() -> void {
             }
         } else if command == "check" {
             preview_module(source)
-            if preview_error == "" { say "FREAK V4 preview: checked " + source }
+            if preview_error == "" { say "FREAK V4: checked " + source }
         } else { preview_publish(source, output, command == "build") }
     }
     if preview_directory != 0 { fs::result_release(preview_directory) }
-    if preview_error != "" { say "FREAK V4 preview: " + preview_error; process::exit(1) }
+    if preview_error != "" { say "FREAK V4: " + preview_error; process::exit(1) }
 }
 
 task main() -> void {
