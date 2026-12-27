@@ -12,10 +12,17 @@
 /* Existing ownership registry release; deliberately keep V3 code unchanged. */
 extern void freak_llvm_word_release_replaced(int64_t previous, int64_t replacement);
 
+void (*freak_v4_word_fail_exit)(void) = NULL;
+
+_Noreturn void freak_v4_word_fail_end(void) {
+    fflush(stderr);
+    if (freak_v4_word_fail_exit) freak_v4_word_fail_exit();
+    abort();
+}
+
 static _Noreturn void freak_v4_word_panic(const char* reason) {
     fprintf(stderr, "FREAK: V4 word panic: %s\n", reason);
-    fflush(stderr);
-    abort();
+    freak_v4_word_fail_end();
 }
 
 void (*freak_v4_word_fail_details)(freak_v4_word_request, int64_t, int64_t, int64_t) = NULL;
@@ -25,8 +32,7 @@ static _Noreturn void freak_v4_word_request_panic(const char* reason, freak_v4_w
     if (!freak_v4_word_fail_details) freak_v4_word_panic(reason);
     fprintf(stderr, "FREAK: V4 word panic: %s\n", reason);
     freak_v4_word_fail_details(request, first, second, length);
-    fflush(stderr);
-    abort();
+    freak_v4_word_fail_end();
 }
 
 /* Read one complete Unicode scalar, including scalar zero. No byte past the
