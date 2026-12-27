@@ -191,6 +191,7 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
         run(work / f"new-{template}", default, "test")
         run(work / f"old-{template}", default, "test")
         built = work / f"new-{template}" / ("examples/consumer" if template == "lib" else ".")
+        own(built)  # the template's folders below the project are Administrators' too
         uses(built, default, True, "check")
     out, _ = run(work / "new-cli", default, "run", "--", "Ada")
     assert out.strip() == "Hello, Ada!", out
