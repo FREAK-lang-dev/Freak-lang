@@ -1,0 +1,27 @@
+-- Every place that wants a narrower integer refuses a literal that cannot
+-- fit it: a field, an argument, an assignment, a list element, a pattern.
+-- expect: reject frontend
+-- error: out of range
+-- errors: 6
+
+shape Slot {
+    id: tiny,
+    size: uint
+}
+
+task takes(size: uint) -> bool {
+    give back size > 1
+}
+
+task main() -> int {
+    pilot slot = Slot { id: 256, size: 1 }
+    pilot ok = takes(-1)
+    pilot small: tiny = 1
+    small = 300
+    pilot bytes: List<tiny> = [1, 256]
+    pilot other = Slot { id: 1, size: -3 }
+    when slot.size.to_int() {
+        9223372036854775808 -> { give back 1 }
+        _ -> { give back 0 }
+    }
+}
