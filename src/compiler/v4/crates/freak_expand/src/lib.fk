@@ -218,6 +218,10 @@ task v4_expand_closure_node(expansion_id: int, owner_node: int, closure_id: int)
     give back v4_parse_closure_node(v4_expand_parse_tree_id(expansion_id), owner_node, closure_id)
 }
 
+task v4_expand_closure_at_offset(expansion_id: int, owner_node: int, offset: int) -> int {
+    give back v4_parse_closure_at_offset(v4_expand_parse_tree_id(expansion_id), owner_node, offset)
+}
+
 task v4_expand_closure_mode(expansion_id: int, closure_node: int) -> word {
     give back v4_parse_closure_mode(v4_expand_parse_tree_id(expansion_id), closure_node)
 }

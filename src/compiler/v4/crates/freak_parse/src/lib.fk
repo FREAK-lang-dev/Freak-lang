@@ -59,10 +59,13 @@ pilot v4_parse_revision_clock = 0
 -- Header: ready, owner revision, node count, indexed child count. Nonempty
 -- tables then hold (base, count) for each parent and three closure kinds,
 -- followed by child IDs in original physical order within each parent/kind.
+-- Bases start after the header, so a negative ClosureExpr base can flag a
+-- row that needs a linear span search without allocating another cell.
 pilot v4_parse_closure_child_indexes = 0 - 1
 pilot v4_parse_closure_child_index_builds = 0
 pilot v4_parse_node_kind_reads = 0
 pilot v4_parse_node_parent_reads = 0
+pilot v4_parse_node_span_reads = 0
 pilot v4_parse_ready = 0
 
 task v4_parse_init() -> void {
@@ -190,6 +193,7 @@ task v4_parse_node_value(tree_id: int, node_id: int) -> word {
 }
 
 task v4_parse_node_span(tree_id: int, node_id: int) -> word {
+    v4_parse_node_span_reads += 1
     give back array_get(v4_parse_spans_handle(tree_id), node_id)
 }
 
@@ -220,6 +224,22 @@ task v4_parse_closure_child_ensure_slot(handle: int, slot: int, empty: word) -> 
         if array_len(handle) != before + 1 { give back false }
     }
     give back true
+}
+
+-- A binary search is sound only for nonempty disjoint spans in source
+-- order. Validate the numeric fields strictly here because v4_span_start
+-- also returns zero for a malformed field. The scan keeps that behavior.
+task v4_parse_closure_span_ordered(tree_id: int, node: int, packed: int, base: int, count: int) -> bool {
+    pilot span = v4_parse_node_span(tree_id, node)
+    pilot at_pos = v4_index_of_from(span, "@", 0)
+    if at_pos <= 0 { give back false }
+    pilot colon_pos = v4_index_of_from(span, ":", at_pos + 1)
+    if colon_pos < 0 { give back false }
+    pilot start = v4_nonnegative_int_range(span, at_pos + 1, colon_pos)
+    if start < 0 or v4_nonnegative_int_range(span, colon_pos + 1, span.length()) <= start { give back false }
+    if count == 0 { give back true }
+    pilot previous = word_to_int(array_get(packed, base + count - 1))
+    give back v4_span_end(v4_parse_node_span(tree_id, previous)) <= start
 }
 
 -- Called only by the Parse owner after construction or complete restoration.
@@ -290,14 +310,20 @@ task v4_parse_closure_child_index_finalize(tree_id: int) -> bool {
         }
         node = 0
         repeat until node >= nodes {
-            pilot kind = v4_parse_closure_child_kind(v4_parse_node_kind(tree_id, node))
+            pilot node_kind = v4_parse_node_kind(tree_id, node)
+            pilot kind = v4_parse_closure_child_kind(node_kind)
             if kind >= 0 {
                 pilot parent = v4_parse_node_parent(tree_id, node)
                 if parent >= 0 and parent < nodes {
                     row = 4 + 6 * parent + 2 * kind
                     pilot count = word_to_int(array_get(packed, row + 1))
-                    pilot destination = word_to_int(array_get(packed, row)) + count
-                    array_set(packed, destination, word_from_int(node))
+                    pilot base = word_to_int(array_get(packed, row))
+                    if base < 0 {
+                        base = 0 - base
+                    } else if node_kind == v4_node_closure and not v4_parse_closure_span_ordered(tree_id, node, packed, base, count) {
+                        array_set(packed, row, word_from_int(0 - base))
+                    }
+                    array_set(packed, base + count, word_from_int(node))
                     array_set(packed, row + 1, word_from_int(count + 1))
                 }
             }
@@ -381,7 +407,9 @@ task v4_parse_child_by_kind(tree_id: int, parent_id: int, wanted_kind: word, wan
     if row >= 0 {
         pilot packed = v4_parse_closure_child_index_handle(tree_id)
         if wanted >= word_to_int(array_get(packed, row + 1)) { give back 0 - 1 }
-        give back word_to_int(array_get(packed, word_to_int(array_get(packed, row)) + wanted))
+        pilot base = word_to_int(array_get(packed, row))
+        if base < 0 { base = 0 - base }
+        give back word_to_int(array_get(packed, base + wanted))
     }
     give back v4_parse_child_by_kind_linear(tree_id, parent_id, wanted_kind, wanted)
 }
@@ -392,6 +420,61 @@ task v4_parse_closure_count(tree_id: int, owner_node: int) -> int {
 
 task v4_parse_closure_node(tree_id: int, owner_node: int, closure_id: int) -> int {
     give back v4_parse_child_by_kind(tree_id, owner_node, v4_node_closure, closure_id)
+}
+
+-- Visit the owner's physical ordinals once, even on a cold tree where
+-- asking for each ordinal separately would repeatedly scan all nodes.
+-- Innermost means greatest containing start, with the first ordinal on ties.
+task v4_parse_closure_at_offset_linear(tree_id: int, owner_node: int, offset: int, packed: int, base: int, count: int) -> int {
+    pilot found = 0 - 1
+    pilot found_start = 0 - 1
+    pilot ordinal = 0
+    pilot i = 0
+    repeat until i >= count {
+        pilot node = i
+        if packed >= 0 { node = word_to_int(array_get(packed, base + i)) }
+        if packed >= 0 or (v4_parse_node_parent(tree_id, node) == owner_node and v4_parse_node_kind(tree_id, node) == v4_node_closure) {
+            pilot span = v4_parse_node_span(tree_id, node)
+            pilot start = v4_span_start(span)
+            if start > found_start and start <= offset and offset < v4_span_end(span) {
+                found = ordinal
+                found_start = start
+            }
+            ordinal += 1
+        }
+        i += 1
+    }
+    give back found
+}
+
+task v4_parse_closure_at_offset(tree_id: int, owner_node: int, offset: int) -> int {
+    if v4_parse_ready == 0 or tree_id < 0 or tree_id >= array_len(v4_parse_tree_files) { give back 0 - 1 }
+    pilot row = v4_parse_closure_child_index_row(tree_id, owner_node, v4_node_closure)
+    if row == 0 - 2 { give back 0 - 1 }
+    if row < 0 {
+        give back v4_parse_closure_at_offset_linear(tree_id, owner_node, offset, 0 - 1, 0, v4_parse_node_count(tree_id))
+    }
+    pilot packed = v4_parse_closure_child_index_handle(tree_id)
+    pilot base = word_to_int(array_get(packed, row))
+    pilot count = word_to_int(array_get(packed, row + 1))
+    if base < 0 {
+        give back v4_parse_closure_at_offset_linear(tree_id, owner_node, offset, packed, 0 - base, count)
+    }
+    pilot low = 0
+    pilot high = count
+    repeat until low >= high {
+        pilot mid = low + (high - low) / 2
+        pilot node = word_to_int(array_get(packed, base + mid))
+        pilot span = v4_parse_node_span(tree_id, node)
+        if offset < v4_span_start(span) {
+            high = mid
+        } else if offset >= v4_span_end(span) {
+            low = mid + 1
+        } else {
+            give back mid
+        }
+    }
+    give back 0 - 1
 }
 
 task v4_parse_closure_mode(tree_id: int, closure_node: int) -> word {
