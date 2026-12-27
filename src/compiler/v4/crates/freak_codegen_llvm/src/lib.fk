@@ -1871,11 +1871,15 @@ task v4_codegen_llvm_c_library_names() -> word {
     give back names
 }
 
-pilot v4_codegen_llvm_c_names: word = ""
+-- The names above in an intern table, built at the first question.
+pilot v4_codegen_llvm_c_names = 0 - 1
 
 task v4_codegen_llvm_is_c_library_name(name: word) -> bool {
-    if v4_codegen_llvm_c_names == "" { v4_codegen_llvm_c_names = v4_codegen_llvm_c_library_names() }
-    give back v4_codegen_llvm_c_names.contains(" " + name + " ")
+    if v4_codegen_llvm_c_names < 0 {
+        v4_codegen_llvm_c_names = v4_intern_table_new()
+        v4_intern_add_list(v4_codegen_llvm_c_names, v4_codegen_llvm_c_library_names())
+    }
+    give back v4_intern_find(v4_codegen_llvm_c_names, name) >= 0
 }
 
 -- The source entry remains a normal FREAK task. Only the generated C entry
@@ -3561,6 +3565,20 @@ task v4_codegen_llvm_sum_part_address(mir_id: int, type_text: word, address: wor
 
 -- Owned word leaves of an aggregate type, or -1 past 32 nesting levels.
 task v4_codegen_llvm_word_leaf_count(mir_id: int, type_text: word, depth: int) -> int {
+    -- A whole type is counted once per sealed file. A nested count depends on
+    -- its depth, and without the owned lowering lists and boxes do not count.
+    if depth == 0 and v4_codegen_llvm_active_owned_mir == mir_id {
+        pilot fact = v4_ty_facts_type_id(v4_mir_ty_id(mir_id), type_text)
+        pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_word_leaves)
+        if known != v4_ty_facts_unset { give back word_to_int(known) }
+        pilot leaves = v4_codegen_llvm_word_leaf_count_uncached(mir_id, type_text, 0)
+        v4_ty_facts_type_put(fact, v4_ty_facts_type_word_leaves, word_from_int(leaves))
+        give back leaves
+    }
+    give back v4_codegen_llvm_word_leaf_count_uncached(mir_id, type_text, depth)
+}
+
+task v4_codegen_llvm_word_leaf_count_uncached(mir_id: int, type_text: word, depth: int) -> int {
     if depth > 32 { give back 0 - 1 }
     if v4_ty_canonical_type(v4_mir_ty_id(mir_id), type_text) == v4_ty_word { give back 1 }
     if v4_ty_is_lend_type(type_text) { give back 0 }
@@ -7462,11 +7480,13 @@ task v4_codegen_llvm_place_referent_ty(mir_id: int, body_id: int, place_id: int)
 -- caller. Word `lend` parameters keep their handle; `lend mut` words and C
 -- boundaries stay fenced (v4_codegen_llvm_lend_param_error).
 task v4_codegen_llvm_local_is_lent_param(mir_id: int, body_id: int, local_id: int) -> bool {
-    if v4_codegen_llvm_active_owned_mir != mir_id or local_id < 0 or local_id >= v4_mir_body_callable_param_count(mir_id, body_id) { give back false }
-    if v4_mir_body_callable_abi(mir_id, body_id) != "" { give back false }
-    pilot mode = v4_mir_body_callable_param_mode(mir_id, body_id, local_id)
+    if v4_codegen_llvm_active_owned_mir != mir_id or local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) { give back false }
+    -- The local's own mode first: every argument is asked about, and only
+    -- borrowed ones need the signature.
+    pilot mode = v4_mir_local_mode(mir_id, body_id, local_id)
     if mode != v4_ty_param_mode_lend and mode != v4_ty_param_mode_lend_mut { give back false }
-    if v4_mir_local_mode(mir_id, body_id, local_id) != mode { give back false }
+    if local_id >= v4_mir_body_callable_param_count(mir_id, body_id) or v4_mir_body_callable_abi(mir_id, body_id) != "" { give back false }
+    if v4_mir_body_callable_param_mode(mir_id, body_id, local_id) != mode { give back false }
     pilot local_ty = v4_mir_local_ty(mir_id, body_id, local_id)
     give back v4_codegen_llvm_is_lendable_storage(mir_id, local_ty) or (local_ty == v4_ty_word and mode == v4_ty_param_mode_lend_mut)
 }
