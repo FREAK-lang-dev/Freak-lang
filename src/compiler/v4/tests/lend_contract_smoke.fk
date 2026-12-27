@@ -125,7 +125,7 @@ say "lend-move-diag-members=" + word_from_int(v4_lend_contract_diag_at_span_coun
 say "lend-unavailable-word-diag-members=" + word_from_int(v4_lend_contract_diag_at_span_count(v4_lend_contract_borrow, v4_lend_contract_move_param_span, "Meiya refuses a use of an unavailable word binding", "value"))
 
 v4_borrowck_word_plan_resource_failed = false
-say "lend-word-owning-plan-state=" + word_from_int(v4_borrowck_word_local_state_walk(v4_lend_contract_mir, v4_lend_contract_move_body, v4_lend_contract_move_local, false, true))
+say "lend-word-owning-plan-state=" + word_from_int(v4_borrowck_word_local_state_walk(v4_lend_contract_mir, v4_lend_contract_move_body, v4_lend_contract_move_local, v4_borrowck_exit_moved, true))
 v4_borrowck_word_plan_visit_budget = 8192
 say "lend-word-owning-use-state=" + word_from_int(v4_borrowck_word_rvalue_use_state(v4_lend_contract_mir, v4_lend_contract_move_body, v4_lend_contract_move_value, v4_lend_contract_move_local, true, false, 0))
 v4_borrowck_word_plan_visit_budget = 8192

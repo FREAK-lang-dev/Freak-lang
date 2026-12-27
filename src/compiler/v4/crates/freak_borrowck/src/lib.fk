@@ -9954,7 +9954,14 @@ pilot v4_borrowck_walk_uses_keep: bool = false
 -- ",id,id," of the locals this body's unset check already refused.
 pilot v4_borrowck_unset_refused = ","
 
-task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int, wanted_initialized: bool, check_reads: bool) -> int {
+-- What a returning path can leave in a local. A walk is asked for one of them
+-- or for their sum, and answers with those it found.
+pilot v4_borrowck_exit_moved = 1
+pilot v4_borrowck_exit_alive = 2
+
+-- Follow every path of the body. Answers the wanted exits found, -1 when a
+-- resource ran out and -2 for a use of an unavailable value.
+task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int, wanted_exits: int, check_reads: bool) -> int {
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
     -- The mention window's tables serve walks of its own body; any other walk,
     -- or a nested one, builds its own seen table.
@@ -9993,9 +10000,11 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
     if not queue_failed { queue_failed = not v4_borrowck_walk_push(seen, ids, queue, block_count, 0, initially_initialized) }
     pilot needle = "," + word_from_int(local_id) + ","
     pilot cursor = 0
-    pilot found = false
+    pilot found_moved: bool = false
+    pilot found_alive: bool = false
+    pilot found_exits = 0
     pilot invalid_use: bool = false
-    repeat until cursor >= array_len(queue) or (found and not check_reads) or queue_failed or invalid_use {
+    repeat until cursor >= array_len(queue) or (found_exits == wanted_exits and not check_reads) or queue_failed or invalid_use {
         pilot state_index = word_to_int(array_get(queue, cursor))
         pilot block = state_index / 2
         pilot initialized: bool = state_index - block * 2 == 1
@@ -10057,7 +10066,16 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
                 }
                 if not v4_borrowck_walk_push(seen, ids, queue, block_count, else_target, target_initialized) { queue_failed = true }
             }
-        } else if term != v4_mir_term_unreachable and initialized == wanted_initialized { found = true }
+        } else if term != v4_mir_term_unreachable {
+            if initialized and not found_alive and wanted_exits >= v4_borrowck_exit_alive {
+                found_alive = true
+                found_exits += v4_borrowck_exit_alive
+            }
+            if not initialized and not found_moved and wanted_exits != v4_borrowck_exit_alive {
+                found_moved = true
+                found_exits += v4_borrowck_exit_moved
+            }
+        }
         cursor += 1
     }
     if shared_seen {
@@ -10069,21 +10087,18 @@ task v4_borrowck_word_local_state_walk(mir_id: int, body_id: int, local_id: int,
     array_release(queue)
     if invalid_use { give back 0 - 2 }
     if queue_failed or v4_borrowck_word_plan_resource_failed { give back 0 - 1 }
-    if found { give back 1 }
-    give back 0
+    give back found_exits
 }
 
 task v4_borrowck_word_local_drop_kind(borrow_id: int, result_id: int, mir_id: int, body_id: int, local_id: int) -> word {
     if v4_borrowck_mir_id(borrow_id) != mir_id or v4_borrowck_result_def(borrow_id, result_id) != v4_mir_body_def(mir_id, body_id) { give back "invalid" }
     if not v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id)) or v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value { give back "" }
     v4_borrowck_word_plan_resource_failed = false
-    pilot alive = v4_borrowck_word_local_exit_state(mir_id, body_id, local_id, true)
-    if alive < 0 { give back "invalid" }
-    if alive == 0 { give back "" }
-    pilot moved = v4_borrowck_word_local_exit_state(mir_id, body_id, local_id, false)
-    if moved < 0 { give back "invalid" }
-    if moved == 1 { give back v4_borrowck_path_drop_if }
-    give back v4_borrowck_path_drop
+    pilot exits = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, v4_borrowck_exit_moved + v4_borrowck_exit_alive, false)
+    if exits < 0 { give back "invalid" }
+    if exits < v4_borrowck_exit_alive { give back "" }
+    if exits == v4_borrowck_exit_alive { give back v4_borrowck_path_drop }
+    give back v4_borrowck_path_drop_if
 }
 
 
@@ -10176,10 +10191,6 @@ task v4_borrowck_word_rvalue_use_state(mir_id: int, body_id: int, value: int, lo
     give back v4_borrowck_word_rvalue_use_state(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, value), local_id, state == 1, read_only, depth + 1)
 }
 
-task v4_borrowck_word_local_exit_state(mir_id: int, body_id: int, local_id: int, wanted_initialized: bool) -> int {
-    give back v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, wanted_initialized, false)
-}
-
 task v4_borrowck_check_word_binding_uses(borrow_id: int, result_id: int, mir_id: int, body_id: int) -> void {
     -- Opaque returned-source facts are conservative, but cannot certify a
     -- malformed owning call whose missing arguments erased every loan path.
@@ -10225,7 +10236,7 @@ task v4_borrowck_check_word_binding_uses(borrow_id: int, result_id: int, mir_id:
         pilot owned: bool = list_local or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id))
         if owned and not v4_borrowck_unset_refused.contains("," + word_from_int(local_id) + ",") {
             v4_borrowck_word_plan_resource_failed = false
-            pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, false, true)
+            pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, v4_borrowck_exit_moved, true)
             if state < 0 {
                 pilot message = "Meiya cannot prove the owned word plan within available resources"
                 if state == 0 - 2 { message = "Meiya refuses a use of an unavailable word binding" }
@@ -10262,7 +10273,7 @@ task v4_borrowck_check_unset_locals(borrow_id: int, result_id: int, mir_id: int,
     repeat until local_id >= locals {
         if not v4_borrowck_local_entry_initialized(mir_id, body_id, local_id) and not declared.contains("," + word_from_int(local_id) + ",") {
             v4_borrowck_word_plan_resource_failed = false
-            pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, false, true)
+            pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, v4_borrowck_exit_moved, true)
             pilot name = v4_mir_local_name(mir_id, body_id, local_id)
             if state < 0 { v4_borrowck_unset_refused = v4_borrowck_unset_refused + word_from_int(local_id) + "," }
             if state == 0 - 2 {
