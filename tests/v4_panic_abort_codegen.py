@@ -63,8 +63,8 @@ def cases() -> tuple[Case, ...]:
                'task borrowed_address(lend value: word, pointer: *mut int) -> *mut int { say "address"; say value.length(); give back pointer }\n'
                'task rhs_observe(lend value: word) -> int { say "rhs"; give back value.length() }\n'
                'task consume(value: word) -> int { say "consume"; say value.length(); give back 7 }\n')
-    allocated = ('pilot text = "abc"\npilot raw = malloc(8)\n'
-                 'trust me "assignment order" on my honor as .ace {\npilot pointer = raw.cast<int>()\n')
+    allocated = ('pilot text = "abc"\n'
+                 'trust me "assignment order" on my honor as .ace {\npilot raw = malloc(8)\npilot pointer = raw.cast<int>()\n')
     released = '\nsay *pointer\nfree(raw)\ngive back 0\n}'
     return (
         Case('unicode-nul', main_source('pilot message = "AbOrT\\0ΟΣ İ 𐐀"\npanic(msg: message.to_lower())', result='never'), '', 'abort\0ος i\u0307 𐐨'),

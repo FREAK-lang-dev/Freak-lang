@@ -1,5 +1,6 @@
 -- V4 extern variadic promotion smoke fixture.
 -- Verification prepends the V4 crates before this file.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_extern_variadic_promotion_flag(value: bool) -> word {
     if value { give back "yes" }

@@ -1,5 +1,7 @@
 -- One real qualified collision plus one safe library pipeline. Reuse the
 -- library's owned sealed rows for exact-symbol, scratch-pressure and recovery.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
+
 task h6_body_assert(condition: bool, label: word) -> void {
     if not condition { panic("h6 native body symbol: " + label) }
 }

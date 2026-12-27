@@ -12,7 +12,9 @@ task many(a: std::ffi::c_isize, b: std::ffi::c_isize, c: std::ffi::c_isize) -> s
 }
 
 task invoke(cb_zero: extern [C] task() -> std::ffi::c_isize, cb_one: extern [C] task(value: std::ffi::c_isize) -> std::ffi::c_isize, cb_many: extern [C] task(a: std::ffi::c_isize, b: std::ffi::c_isize, c: std::ffi::c_isize) -> std::ffi::c_isize) -> std::ffi::c_isize {
-    give back cb_zero() + cb_one(4) + cb_many(1, 2, 3)
+    pilot sum: std::ffi::c_isize
+    trust me "the callbacks only add" { sum = cb_zero() + cb_one(4) + cb_many(1, 2, 3) }
+    give back sum
 }
 
 task current() -> extern [C] task() -> std::ffi::c_isize {
@@ -24,7 +26,9 @@ task main() -> int {
     pilot local = zero
     pilot returned = current()
     pilot answer = invoke(local, one, many)
-    answer += returned()
-    answer += current()()
+    trust me "the callbacks only add" {
+        answer += returned()
+        answer += current()()
+    }
     give back answer + 10
 }
