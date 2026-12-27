@@ -545,7 +545,7 @@ def main():
                     scratch=root/f'cases-{backend}-O{opt}';scratch.mkdir();corpus=creator_corpus(binary,canonical,scratch,env,progress)
                     evidence['creator_matrices'].append({'backend':backend,'optimization':opt,'corpus':corpus});progress.matrix_finished();print(f'PASS native template creator {backend} O{opt}: fixed canonical bytes,owned staging,no-clobber,race,links,bounded failures',flush=True)
             if args.cli:
-                cli=args.cli.resolve(strict=True);cli_env=env.copy()
+                cli=args.cli.resolve(strict=True);cli_env=env.copy();cli_env['FREAK_DEFAULT_COMPILER']='v3.5' # these are V3.5's templates
                 if args.payload_home:cli_env['FREAK_HOME']=str(args.payload_home.resolve(strict=True))
                 projects=root/'installed-projects';projects.mkdir();evidence['installed_cli_matrices']=installed_corpus(cli,canonical,projects,cli_env,backends,progress);evidence['installed_cli_verified']=True;evidence['cli_sha256']=hashlib.sha256(cli.read_bytes()).hexdigest()
         progress.stage('input-verification')

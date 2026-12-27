@@ -864,7 +864,7 @@ task cli_doctor(fix_mode: bool) -> int {
 
     -- ── 5. Compile pipeline test ──────────────────────────
     if templates_missing == "" {
-        say "        " + C_BGREEN + SYM_CHECK + C_RESET + " 20 template payload files available"
+        say "        " + C_BGREEN + SYM_CHECK + C_RESET + " 40 template payload files available"
     } else {
         say "        " + C_BRED + SYM_CROSS + C_RESET + " templates incomplete: " + templates_missing
         all_ok = false
