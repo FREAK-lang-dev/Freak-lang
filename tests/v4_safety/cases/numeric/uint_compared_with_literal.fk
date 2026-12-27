@@ -1,0 +1,14 @@
+-- A literal beside a uint is a uint: a value above int's range compares
+-- instead of failing a conversion.
+-- expect: run
+-- stdout: above
+-- stdout: also above
+-- stdout: not zero
+
+task main() -> int {
+    pilot wide: uint = 18446744073709551615
+    if wide > 5 { say "above" }
+    if 5 < wide { say "also above" }
+    if wide != 0 { say "not zero" }
+    give back 0
+}
