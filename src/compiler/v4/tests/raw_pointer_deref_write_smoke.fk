@@ -2,6 +2,7 @@
 -- Verification prepends the V4 crates before this file.
 -- Bible section 16.4: *ptr = value writes the pointee. It requires
 -- *mut T (not *const T or *T), AND must appear inside a trust me block.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
 
 task v4_raw_ptr_write_good_source() -> word {
     pilot src = "extern [C] {\n"

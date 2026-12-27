@@ -7,8 +7,8 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = malloc(8)
     trust me "everything" on my honor as .humanity {
+        pilot p = malloc(8)
         pilot q = p.offset(1)
         q.write(1t)
         pilot v: int = q.read()

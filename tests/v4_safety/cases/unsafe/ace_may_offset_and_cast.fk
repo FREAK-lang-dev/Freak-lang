@@ -7,8 +7,8 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = malloc(8)
     trust me "layout" on my honor as .ace {
+        pilot p = malloc(8)
         pilot q = p.offset(1)
         pilot r = p.cast<int>()
     }

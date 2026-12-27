@@ -9,8 +9,8 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = malloc(8)
     trust me "c heap" on my honor as .pilot {
+        pilot p = malloc(8)
         p.write(42t)
         pilot v: int = p.read()
         free(p)

@@ -3,7 +3,7 @@ extern [C] {
 }
 
 task fail() -> bool {
-    abort()
+    trust me "abort never comes back" { abort() }
     give back true
 }
 

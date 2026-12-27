@@ -10,5 +10,6 @@ task eat(w: word) -> int { give back 0 }
 task main() -> int {
     pilot w = "hi"
     eat(w)
-    give back strnlen(lend w)
+    trust me "strnlen stops at the length" { give back strnlen(lend w) }
+    give back 0
 }

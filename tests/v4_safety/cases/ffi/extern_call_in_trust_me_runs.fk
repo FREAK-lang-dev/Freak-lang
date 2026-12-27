@@ -1,0 +1,24 @@
+-- Any honor will do for the call itself, a closure written in the block is
+-- inside it, and naming a C task without calling it is safe.
+-- bible: 16.1
+-- expect: run
+-- stdout: 4
+-- stdout: 5
+-- stdout: 6
+-- stdout: 7
+
+extern [C] { task abs(value: std::ffi::c_int) -> std::ffi::c_int }
+
+task main() -> int {
+    pilot twin = abs
+    pilot four: int
+    trust me "abs reads no memory" { four = abs(0 - 4) }
+    say four
+    trust me "abs reads no memory" on my honor as .cadet {
+        say 0 - 5 |> abs
+        say twin(0 - 6)
+        pilot size = |n: int| => abs(n)
+        say size(0 - 7)
+    }
+    give back 0
+}

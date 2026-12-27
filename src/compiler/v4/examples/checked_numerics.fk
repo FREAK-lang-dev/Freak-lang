@@ -90,8 +90,8 @@ task numeric_conversion_sites() -> int {
     mutable_value = fraction.to_int()
     if mutable_value != 2 or numeric_int(fraction.to_int()) != 2 or numeric_uint(fraction.to_uint()) != 2u or numeric_tiny(fraction.to_tiny()) != 2t or numeric_return(fraction) != 2 or numeric_indirect(numeric_int, fraction) != 2 { give back 11 }
     if positive + unsigned != 84 or narrowed + positive != 84 or fraction + positive <= 44.0 or fraction + positive >= 45.0 { give back 12 }
-    pilot pointer = malloc(8)
     trust me "check numerical conversion before raw pointer stores" on my honor as .ace {
+        pilot pointer = malloc(8)
         pointer.write(just_byte.to_tiny())
         pilot read_byte: tiny = pointer.read()
         if read_byte != 255t { give back 13 }
