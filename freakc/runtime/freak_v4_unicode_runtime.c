@@ -11,8 +11,7 @@
 
 static _Noreturn void freak_v4_unicode_panic(const char *reason) {
     fprintf(stderr, "FREAK: V4 Unicode panic: %s\n", reason);
-    fflush(stderr);
-    abort();
+    freak_v4_word_fail_end();
 }
 
 static int freak_v4_unicode_has_property(uint32_t scalar,

@@ -18,6 +18,11 @@ _Noreturn void freak_v4_panic_abort(int64_t message);
 #define FREAK_V4_PANIC_EXIT_STATUS 101
 _Noreturn void freak_v4_panic_unwind(int64_t message);
 
+/* A program names its panic policy once, before any FREAK code runs: status
+   101 for unwind, 0 for abort. Arithmetic, conversion and word failures are
+   found inside the runtime and then end the process like any other panic. */
+void freak_v4_panic_policy(int32_t status);
+
 /* Panic sites. The build tool turns them on; codegen then hands every failure
    the place in the source that caused it, and the report shows that line. Both
    values come from one call on the failure path, so a passing check pays for
