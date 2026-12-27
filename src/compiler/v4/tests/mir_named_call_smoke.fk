@@ -1,6 +1,35 @@
 -- V4 MIR named call argument smoke fixture.
 -- Verification prepends the V4 crates before this file.
 
+task v4_mir_named_assert(condition: bool, label: word) -> void {
+    if not condition { panic("MIR call plan failed " + label) }
+}
+
+-- Exercise the indexed and exhausted-handle paths with the same hole.
+task v4_mir_named_check_slots(slots: int) -> void {
+    pilot fallback = v4_mir_call_arg_slot_fallback(slots, 3)
+    fallback = v4_mir_call_arg_slot_set(slots, fallback, 2, 101, 109)
+    fallback = v4_mir_call_arg_slot_set(slots, fallback, 0, 0, 1)
+    v4_mir_named_assert(v4_mir_call_arg_slot_assigned(slots, fallback, 2), "duplicate detection")
+    v4_mir_named_assert(not v4_mir_call_arg_slot_assigned(slots, fallback, 1), "missing argument")
+    pilot plan = v4_mir_call_arg_slots_finish(slots, fallback)
+    v4_mir_named_assert(plan == "0|1\n\n101|109\n", "sparse formal order")
+    v4_mir_named_assert(slots < 0 or array_len(slots) == 0, "scratch release")
+}
+
+task v4_mir_named_check_nested(mir: int, body: int, call: int) -> void {
+    pilot host = v4_mir_rvalue_call_arg(mir, body, call, 0)
+    pilot port = v4_mir_rvalue_call_arg(mir, body, call, 1)
+    pilot timeout = v4_mir_rvalue_call_arg(mir, body, call, 2)
+    pilot left = v4_mir_rvalue_call_arg(mir, body, port, 0)
+    pilot right = v4_mir_rvalue_call_arg(mir, body, port, 1)
+    v4_mir_named_assert(v4_mir_rvalue_text(mir, body, host) == "relay", "pipe receiver")
+    v4_mir_named_assert(v4_mir_rvalue_op(mir, body, port) == "pick", "nested call")
+    v4_mir_named_assert(v4_mir_rvalue_text(mir, body, left) == "3" and v4_mir_rvalue_text(mir, body, right) == "5", "nested parameters")
+    v4_mir_named_assert(v4_mir_rvalue_text(mir, body, timeout) == "45", "outer continuation")
+    v4_mir_named_assert(host < left and left < right and right < port and port < timeout, "formal lowering order")
+}
+
 task v4_mir_named_call_good_source() -> word {
     pilot src = "task compose(host: word, port: int, timeout: int) -> int {\n"
     src = src + "    give back port + timeout\n"
@@ -26,7 +55,8 @@ task v4_mir_named_call_good_source() -> word {
     src = src + "    pilot picked = pick(right: 9, left: 7)\n"
     src = src + "    pilot boosted = ship.boost(bonus: 2)\n"
     src = src + "    pilot ace = Pilot::ace(callsign: \"Valkyrie-1\")\n"
-    src = src + "    give back routed + picked + boosted + ace.hp\n"
+    src = src + "    pilot nested = \"relay\" |> compose(timeout: 45, port: pick(right: 5, left: 3))\n"
+    src = src + "    give back routed + picked + boosted + ace.hp + nested\n"
     src = src + "}\n"
     give back src
 }
@@ -67,6 +97,11 @@ task v4_mir_named_call_positional_after_named_source() -> word {
     give back src
 }
 
+pilot v4_mir_named_slots = v4_mir_call_arg_slots_new(3)
+v4_mir_named_assert(v4_mir_named_slots >= 0 and array_len(v4_mir_named_slots) == 3, "indexed fixed slots")
+v4_mir_named_check_slots(v4_mir_named_slots)
+v4_mir_named_check_slots(0 - 1)
+
 pilot v4_mir_named_good_stream = v4_lex_text(0, v4_mir_named_call_good_source())
 pilot v4_mir_named_good_tree = v4_parse_stream(0, v4_mir_named_good_stream)
 pilot v4_mir_named_good_hir = v4_hir_lower_tree(0, v4_mir_named_good_tree)
@@ -79,6 +114,8 @@ pilot v4_mir_named_compose_call = v4_mir_stmt_rvalue(v4_mir_named_good_mir, v4_m
 pilot v4_mir_named_pick_call = v4_mir_stmt_rvalue(v4_mir_named_good_mir, v4_mir_named_good_main_body, 2)
 pilot v4_mir_named_boost_call = v4_mir_stmt_rvalue(v4_mir_named_good_mir, v4_mir_named_good_main_body, 3)
 pilot v4_mir_named_ace_call = v4_mir_stmt_rvalue(v4_mir_named_good_mir, v4_mir_named_good_main_body, 4)
+
+v4_mir_named_check_nested(v4_mir_named_good_mir, v4_mir_named_good_main_body, v4_mir_stmt_rvalue(v4_mir_named_good_mir, v4_mir_named_good_main_body, 5))
 
 pilot v4_mir_named_compose_arg0 = v4_mir_rvalue_call_arg(v4_mir_named_good_mir, v4_mir_named_good_main_body, v4_mir_named_compose_call, 0)
 pilot v4_mir_named_compose_arg1 = v4_mir_rvalue_call_arg(v4_mir_named_good_mir, v4_mir_named_good_main_body, v4_mir_named_compose_call, 1)
