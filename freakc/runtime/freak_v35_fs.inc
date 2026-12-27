@@ -759,7 +759,9 @@ static FARPROC freak_fs_windows_security_proc(HMODULE security,const char *name,
 }
 /* Private parents (Hangar-owned state) must be owned by the caller and grant
    write access to nobody but the owner, SYSTEM and Administrators. Workspace
-   parents (the user's own project folder) need only be owned by the caller:
+   parents (the user's own project folder) need only be owned by the caller or
+   by Administrators, which Windows makes the owner of whatever an elevated
+   terminal creates and which private parents trust as a writer anyway:
    folders on non-system NTFS volumes inherit "Authenticated Users: Modify"
    from the drive root, and anyone who can write the project can already edit
    its sources, so refusing to publish hangar.toml/hangar.lock there protects
@@ -819,7 +821,8 @@ static bool freak_fs_windows_parent_policy(freak_fs_anchor directory,freak_fs_wi
     if (!well_known(WinBuiltinAdministratorsSid,NULL,administrators.bytes,&administrators_size)) {
         freak_fs_windows_parent_note(diagnostic,"administrators-sid",diagnostic ? GetLastError() : 0); goto cleanup;
     }
-    if (workspace) private=owner && user->User.Sid && sid_valid(owner) && sid_valid(user->User.Sid) && sid_equal(owner,user->User.Sid);
+    if (workspace) private=owner && user->User.Sid && sid_valid(owner) && sid_valid(user->User.Sid) &&
+        (sid_equal(owner,user->User.Sid) || sid_equal(owner,administrators.bytes));
     else private=freak_fs_windows_acl_private(acl,owner,user->User.Sid,system.bytes,administrators.bytes,acl_valid,get_ace,sid_valid,sid_equal);
     if (diagnostic) {
         freak_fs_windows_parent_note(diagnostic,private ? "passed" : workspace ? "owner-policy" : "acl-policy",0);
