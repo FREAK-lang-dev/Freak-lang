@@ -810,6 +810,11 @@ pilot v4_module_graph_input = ""
 pilot v4_module_graph_read_text = ""
 pilot v4_module_graph_std_names = 0
 pilot v4_module_graph_std_files = 0
+-- Per std row, the text and task names the prelude read, or "" before the
+-- first script or module asks. Every std module asks, so each file is read
+-- and scanned once however many ask.
+pilot v4_module_graph_std_texts = 0
+pilot v4_module_graph_std_tasks = 0
 -- std.toml modules whose mode is `always` (V3.5 pastes them into every
 -- build), in manifest order, one per line between newlines.
 pilot v4_module_graph_std_always = "\n"
@@ -1896,6 +1901,8 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
         array_release(v4_module_graph_diags)
         array_release(v4_module_graph_std_names)
         array_release(v4_module_graph_std_files)
+        array_release(v4_module_graph_std_texts)
+        array_release(v4_module_graph_std_tasks)
         array_release(v4_module_graph_item_names)
         array_release(v4_module_graph_public_names)
     }
@@ -1904,6 +1911,8 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
     v4_module_graph_std_names = array_new()
     v4_module_graph_std_files = array_new()
     v4_module_graph_std_always = "\n"
+    v4_module_graph_std_texts = array_new()
+    v4_module_graph_std_tasks = array_new()
     v4_module_graph_item_names = array_new()
     v4_module_graph_public_names = array_new()
     v4_module_graph_ready = 1
@@ -2128,9 +2137,13 @@ task v4_module_graph_prelude_tasks(text: word) -> word {
     pilot names = "\n"
     pilot line_start = 0
     pilot idx = 0
-    repeat until idx > text.length() {
-        if idx == text.length() or text.char_at(idx) == "\n" {
-            pilot line = v4_slice(text, line_start, idx)
+    pilot length = text.length()
+    repeat until idx > length {
+        if idx == length or text.byte_at(idx) == 10 { -- line end
+            pilot line = ""
+            -- Only a line that starts with l or t can declare a task.
+            pilot initial = text.byte_at(line_start)
+            if initial == 108 or initial == 116 { line = v4_slice(text, line_start, idx) }
             if line.starts_with("launch ") { line = v4_slice(line, 7, line.length()) }
             if line.starts_with("task ") {
                 pilot end = 5
@@ -2158,9 +2171,18 @@ task v4_module_graph_prelude(importer: int, calls: word, std_root: word) -> void
         if v4_module_graph_std_always.contains("\n" + std_name + "\n") {
             pilot file: word = array_get(v4_module_graph_std_files, idx)
             pilot path = std_root + "/" + file
-            if v4_module_graph_read(path) {
-                pilot text = v4_module_graph_read_text
-                pilot tasks = v4_module_graph_prelude_tasks(text)
+            repeat until array_len(v4_module_graph_std_tasks) > idx {
+                array_push(v4_module_graph_std_texts, "")
+                array_push(v4_module_graph_std_tasks, "")
+            }
+            pilot tasks: word = array_get(v4_module_graph_std_tasks, idx)
+            if tasks == "" and v4_module_graph_read(path) {
+                tasks = v4_module_graph_prelude_tasks(v4_module_graph_read_text)
+                array_set(v4_module_graph_std_texts, idx, v4_module_graph_read_text)
+                array_set(v4_module_graph_std_tasks, idx, tasks)
+            }
+            if tasks != "" {
+                pilot text: word = array_get(v4_module_graph_std_texts, idx)
                 pilot wanted = false
                 pilot line_start = 1
                 pilot at = 1
