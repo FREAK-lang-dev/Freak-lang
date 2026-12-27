@@ -379,26 +379,26 @@ task cli_doctor_templates_missing() -> word {
     pilot root = cli_template_payload_root()
     if root == "" { give back "templates payload root" }
     pilot missing = ""
-    if not fs::exists(root + "/templates/v35/cli/LICENSE") { missing = cli_doctor_append_missing(missing, "templates/v35/cli/LICENSE") }
-    if not fs::exists(root + "/templates/v35/cli/README.md") { missing = cli_doctor_append_missing(missing, "templates/v35/cli/README.md") }
-    if not fs::exists(root + "/templates/v35/cli/hangar.toml") { missing = cli_doctor_append_missing(missing, "templates/v35/cli/hangar.toml") }
-    if not fs::exists(root + "/templates/v35/cli/src/greet.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/cli/src/greet.fk") }
-    if not fs::exists(root + "/templates/v35/cli/src/main.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/cli/src/main.fk") }
-    if not fs::exists(root + "/templates/v35/cli/tests/greeting_test.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/cli/tests/greeting_test.fk") }
-    if not fs::exists(root + "/templates/v35/http/LICENSE") { missing = cli_doctor_append_missing(missing, "templates/v35/http/LICENSE") }
-    if not fs::exists(root + "/templates/v35/http/README.md") { missing = cli_doctor_append_missing(missing, "templates/v35/http/README.md") }
-    if not fs::exists(root + "/templates/v35/http/hangar.toml") { missing = cli_doctor_append_missing(missing, "templates/v35/http/hangar.toml") }
-    if not fs::exists(root + "/templates/v35/http/src/main.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/http/src/main.fk") }
-    if not fs::exists(root + "/templates/v35/http/src/routes.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/http/src/routes.fk") }
-    if not fs::exists(root + "/templates/v35/http/tests/routes_test.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/http/tests/routes_test.fk") }
-    if not fs::exists(root + "/templates/v35/lib/LICENSE") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/LICENSE") }
-    if not fs::exists(root + "/templates/v35/lib/README.md") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/README.md") }
-    if not fs::exists(root + "/templates/v35/lib/examples/consumer/hangar.toml") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/examples/consumer/hangar.toml") }
-    if not fs::exists(root + "/templates/v35/lib/examples/consumer/src/main.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/examples/consumer/src/main.fk") }
-    if not fs::exists(root + "/templates/v35/lib/examples/consumer/tests/consumer_test.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/examples/consumer/tests/consumer_test.fk") }
-    if not fs::exists(root + "/templates/v35/lib/hangar.toml") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/hangar.toml") }
-    if not fs::exists(root + "/templates/v35/lib/src/greet.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/src/greet.fk") }
-    if not fs::exists(root + "/templates/v35/lib/tests/greeting_test.fk") { missing = cli_doctor_append_missing(missing, "templates/v35/lib/tests/greeting_test.fk") }
+    pilot mut position = 0
+    repeat until position >= 6 {
+        pilot mut kind = "cli"
+        if position % 3 == 1 { kind = "http" }
+        if position % 3 == 2 { kind = "lib" }
+        pilot mut directory = "templates/v35/" + kind + "/"
+        if position >= 3 { directory = "templates/v4/" + kind + "/" }
+        pilot files = cli_template_files(kind)
+        pilot mut path = ""
+        pilot mut index = 0
+        repeat until index >= files.length() {
+            pilot ch = files.char_at(index)
+            if ch == "\n" {
+                if not fs::exists(root + "/" + directory + path) { missing = cli_doctor_append_missing(missing, directory + path) }
+                path = ""
+            } else { path = path + ch }
+            index += 1
+        }
+        position += 1
+    }
     give back missing
 }
 
@@ -519,7 +519,7 @@ task cli_doctor_json() -> int {
     say "      \"active_error\": \"" + cli_doctor_json_escape(cli_std_error) + "\","
     say "      \"active_notice\": \"" + cli_doctor_json_escape(cli_std_notice) + "\""
     say "    },"
-    say "    \"templates\": {\"ok\":" + cli_doctor_json_bool(templates_ok) + ",\"files_expected\":20,\"missing\":\"" + cli_doctor_json_escape(templates_missing) + "\"},"
+    say "    \"templates\": {\"ok\":" + cli_doctor_json_bool(templates_ok) + ",\"files_expected\":40,\"missing\":\"" + cli_doctor_json_escape(templates_missing) + "\"},"
     say "    \"abi\": {"
     say "      \"ok\": " + cli_doctor_json_bool(abi_ok) + ","
     say "      \"expected\": \"" + cli_doctor_json_escape(FREAK_V3_ABI) + "\","

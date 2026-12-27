@@ -315,7 +315,7 @@ task cli_payload_is_resolution_error(value: word) -> bool { give back value.star
 '''
 MAIN=r'''
 task main() {
-    pilot success = cli_create_template(process::arg(1), process::arg(2))
+    pilot success = cli_create_template("v35", process::arg(1), process::arg(2))
     if success { say "OK" } else { say "ERROR " + cli_template_error }
     cli_template_error = ""
 }
