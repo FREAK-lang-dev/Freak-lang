@@ -21,12 +21,16 @@ from v3_std_library import build  # noqa: E402
 CONTRACT = Path(__file__).resolve().parent / "v35_std_time.fk"
 # "ok" lines the contract prints. Bump it with every check added there; it
 # catches a program that stops early.
-CHECKS = 119
+CHECKS = 130
 # On Windows time_tzutil() must read what tzutil prints; elsewhere it's unused.
-LOCAL_ZONE = """use std::time::{timezone_local, time_tzutil}
+LOCAL_ZONE = """use std::time::{datetime_now, timezone_find, timezone_local, time_tzutil}
 task main() -> void {
     say timezone_local().name()
-    if process::platform_is_windows() { say time_tzutil() }
+    say datetime_now().offset().total_seconds().to_int()
+    if process::platform_is_windows() {
+        say time_tzutil()
+        say timezone_find(time_tzutil()).name()
+    }
 }
 """
 
@@ -60,10 +64,17 @@ def run_local_zone(binary: Path) -> None:
     system = output_of(binary)
     if not system[0]:
         raise AssertionError("the system's own zone has no name")
+    ask = [sys.executable, "-c", "import time; print(time.localtime().tm_gmtoff)"]
+    env = {k: v for k, v in os.environ.items() if k != "TZ"}
+    offset = subprocess.run(ask, env=env, capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+    if system[1] != offset:
+        raise AssertionError(f"local zone {system[0]!r} is {system[1]} s from UTC, Python says {offset}")
     if os.name == "nt":
         real = subprocess.run(["tzutil.exe", "/g"], capture_output=True, text=True, timeout=60).stdout.strip()
-        if system[1] != real or not real:
-            raise AssertionError(f"tzutil says {real!r}, std::time read {system[1]!r}")
+        if system[2] != real or not real:
+            raise AssertionError(f"tzutil says {real!r}, std::time read {system[2]!r}")
+        if system[3] != system[0] and not real.endswith("_dstoff"):
+            raise AssertionError(f"{real!r} is {system[3]!r}, but the local zone is {system[0]!r}")
 
 
 def main() -> int:
