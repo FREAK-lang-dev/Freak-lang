@@ -4362,7 +4362,6 @@ task v4_borrowck_check_dyn_lend_erasure(borrow_id: int, result_id: int, mir_id: 
     give back conflicts
 }
 
--- MIR emits the construction diagnostic while Meiya blocks the owning body.
 -- Meiya follows a loan through locals, tuples, fixed arrays and shapes. The
 -- elements of a heap container are not tracked yet, so no binding or value may
 -- have a container type that holds loans, however the loan would get in.
@@ -4391,11 +4390,22 @@ task v4_borrowck_check_loan_containers(borrow_id: int, result_id: int, mir_id: i
     }
 }
 
+-- MIR names a stored loan it can see being constructed. One refusal is enough.
+task v4_borrowck_mir_refused_storage(mir_id: int) -> bool {
+    pilot diag_id = 0
+    repeat until diag_id >= v4_mir_diag_count(mir_id) {
+        if v4_diag_message(v4_mir_diag(mir_id, diag_id)).starts_with("Meiya cannot store") { give back true }
+        diag_id += 1
+    }
+    give back false
+}
+
 task v4_borrowck_refuse_loan_container(borrow_id: int, result_id: int, span: word, held: word) -> void {
     v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, span, "Meiya cannot store a lend inside " + v4_ty_loan_container_word(held) + " yet", held + " would hold loans; store owned values, or keep each loan in its own binding"))
     v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
 }
 
+-- MIR emits the construction diagnostic while Meiya blocks the owning body.
 task v4_borrowck_check_dynamic_lend_storage(borrow_id: int, result_id: int, mir_id: int, body_id: int) -> int {
     pilot body_name = v4_mir_body_name(mir_id, body_id)
     pilot conflicts = 0
@@ -8937,7 +8947,7 @@ task v4_borrowck_check_mir(file_id: int, mir_id: int) -> int {
             v4_borrowck_check_shared_guard_escapes(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_stored_call_lends(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_dyn_lend_erasure(borrow_id, result_id, mir_id, body_idx)
-            v4_borrowck_check_loan_containers(borrow_id, result_id, mir_id, body_idx)
+            if not v4_borrowck_mir_refused_storage(mir_id) { v4_borrowck_check_loan_containers(borrow_id, result_id, mir_id, body_idx) }
             v4_borrowck_check_dynamic_lend_storage(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_fixed_hidden_closure_storage(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_repeated_mut_lend_aggregates(borrow_id, result_id, mir_id, body_idx)
