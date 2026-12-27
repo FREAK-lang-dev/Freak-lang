@@ -664,7 +664,7 @@ def main() -> int:
         root = Path(temporary).resolve(strict=True)
         home = root / "payload"
         for source, destination in manifest_entries(repo):
-            if not destination.startswith(("runtime/", "templates/v35/")):
+            if not destination.startswith(("runtime/", "templates/")):
                 continue
             target = home / destination
             target.parent.mkdir(parents=True, exist_ok=True)
