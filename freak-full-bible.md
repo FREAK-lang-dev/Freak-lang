@@ -59,7 +59,7 @@ Pipeline (full compiler):
 | §13 Compiler CLI | ⚠️ Partial | Implemented: `run`, `build`, `check`, `transpile`, `version`, `help`, `init`, `flex`, `doctor`, `hangar`, `audit-science`, `audit-trust`, `audit-miracles`, `foreshadow-audit`, `audit-conformance`, `doc` (V4 front end, §13.1); current V3.5 development also provides installed native `freak test` for ordinary programs declared in `[tests]`, and `-o`/`--output` for build/run. V4: `freak vibe`, the `test "name" { ... }` framework, `--voice=…`, `--clearance=…`, `--build-mode=…`. |
 | §14 Error Voices | 🔜 V4 | Voice routing (Meiya/Yuuko/Sagiri/Sumika/Kasumi/Takeru/Mana/Hayase/00-Unit per error class) is V4. v0.13.x uses generic phrasing; the borrow checker has signature anime lines (`"Shirogane. You gave this away."`) but they are not character-routed. |
 | §15 Cheatsheet | ⚠️ Partial | Reflects §1-§14 status. |
-| §16 FFI | ⚠️ Partial | V3.5 (0.16.0) calls C functions in prebuilt `.so`/`.dylib`/`.dll` libraries on both backends: `extern [C, link="..."]` blocks with std::ffi C widths, raw pointers, `@link_name`, `if target_os` blocks, run-time `load="..."` binding, `ffi::*` C-string/memory/loader helpers, and `--link=`/`--lib-dir=` (§16 V3.5 note, §16.7). V4 has landed substantial section-16 work (extern ABI metadata, layout attributes, callback surface validation + `@extern_callback` task export with trampolines, stack-unwinder import diagnostics, raw-pointer `.is_null()`, trust-me-gated `*ptr`/`.read()` read, `*ptr = value`/`.write(value)` write, `.offset(n)`, `.cast<U>()`, fieldless `@repr(...)` route/variant FFI safety, target-width C integer aliases with sign/zero extension and checked narrowing on extern declarations, `@extern_callback` trampolines and extern function pointer calls, native C variadic calls with the default argument promotions, `lend` word extern parameters as `(const char*, size_t)` (§16.1), the 32-bit `wasm32-unknown-wasip1` target with checked pointer-sized aliases on direct extern calls and named errors for them in callbacks, variadics, C function pointer types, raw pointees and layout queries, and more). Per-landing breakdown lives in [freak-conformance-audit.md §16](freak-conformance-audit.md#§16-system-boundaries-ffi). V4 also lowers native raw allocation and free: `alloc(bytes)` into a `*mut T` binding (zeroed, `alloc(0)` unique, a negative size panics), `free(p)`, `null<T>()`, `zeroed<T>()`, `p.read_unaligned()`, and target-folded `size_of<T>()` / `align_of<T>()` (in constants too, folded when every target agrees, §7.18), all gated by the §16.4 honor matrix. Still V4: runtime panic-catch in trampoline bodies, `copy_nonoverlapping`, `direct_order` inline assembly, `std::os` platform modules, error-code translation. |
+| §16 FFI | ⚠️ Partial | V3.5 (0.16.0) calls C functions in prebuilt `.so`/`.dylib`/`.dll` libraries on both backends: `extern [C, link="..."]` blocks with std::ffi C widths, raw pointers, `@link_name`, `if target_os` blocks, run-time `load="..."` binding, `ffi::*` C-string/memory/loader helpers, and `--link=`/`--lib-dir=` (§16 V3.5 note, §16.7). V4 has landed substantial section-16 work (extern ABI metadata, layout attributes, callback surface validation + `@extern_callback` task export with trampolines, stack-unwinder import diagnostics, raw-pointer `.is_null()`, trust-me-gated `*ptr`/`.read()` read, `*ptr = value`/`.write(value)` write, `.offset(n)`, `.cast<U>()`, fieldless `@repr(...)` route/variant FFI safety, target-width C integer aliases with sign/zero extension and checked narrowing on extern declarations, `@extern_callback` trampolines and extern function pointer calls, native C variadic calls with the default argument promotions, `lend` word extern parameters as `(const char*, size_t)` (§16.1), calls into C refused outside `trust me` (§16.1), the 32-bit `wasm32-unknown-wasip1` target with checked pointer-sized aliases on direct extern calls and named errors for them in callbacks, variadics, C function pointer types, raw pointees and layout queries, and more). Per-landing breakdown lives in [freak-conformance-audit.md §16](freak-conformance-audit.md#§16-system-boundaries-ffi). V4 also lowers native raw allocation and free: `alloc(bytes)` into a `*mut T` binding (zeroed, `alloc(0)` unique, a negative size panics), `free(p)`, `null<T>()`, `zeroed<T>()`, `p.read_unaligned()`, and target-folded `size_of<T>()` / `align_of<T>()` (in constants too, folded when every target agrees, §7.18), all gated by the §16.4 honor matrix. Still V4: runtime panic-catch in trampoline bodies, `copy_nonoverlapping`, `direct_order` inline assembly, `std::os` platform modules, error-code translation. |
 | §17 Compiler Internals + IDE | 🔜 V4 | Panic infrastructure, tolerant parsing, AST node IDs, incremental parsing, autocomplete, IDE-mode error reporting are V4. V4 TY now diagnoses alias-cycle loops; the broader 00-Unit IDE/compiler-internals surface remains in progress. |
 
 ### 0.3 V4 roadmap and conformance
@@ -3238,7 +3238,7 @@ freak vibe file.fk            -- Opus vibe analysis
 hangar [command]              -- package manager (see Section 6.3)
 
 freak audit-science           -- list all 'for science' calls
-freak audit-trust             -- list all trust-me blocks with honor levels
+freak audit-trust             -- list all trust-me blocks, honor levels, C calls
 freak audit-miracles          -- list all deus_ex_machina blocks
 freak foreshadow-audit        -- list all foreshadow/payoff pairs
 freak timeline-diff           -- show causality divergence between timelines
@@ -3579,7 +3579,8 @@ The compiler will open the gate. It will also write down your name.
 
 Foreign code is outside the FREAK borrow checker. Importing a symbol is safe;
 calling it is unsafe unless the imported task is wrapped by a standard-library
-API that proves the contract.
+API that proves the contract. A call to an extern task, or through a C function
+pointer, therefore stands inside a `trust me` block, at any honor level.
 
 ```
 use std::ffi::{c_int, c_void}
@@ -3629,7 +3630,9 @@ extern [C] {
 
 task main() -> int {
     pilot greeting = "hello world"
-    pilot ls = count_byte(lend greeting, 108)   -- 3; greeting is still ours
+    trust me "count_byte reads text_len bytes and keeps nothing" {
+        pilot ls = count_byte(lend greeting, 108)   -- 3; greeting is still ours
+    }
     give back 0
 }
 ```
@@ -3647,7 +3650,10 @@ Rules:
   word parameter of an `@extern_callback` task or extern function pointer
   type (C would hand FREAK bytes that no word owns).
 
-V4 implementation status: validated target descriptors now expose signedness,
+V4 implementation status: a call into C outside `trust me` is refused by name.
+`std` and packages of edition `alternative-3` are exempt: `std` wraps C behind
+safe tasks, and V3.5, which has no such rule, reads both. `freak audit-trust`
+lists the calls. Validated target descriptors now expose signedness,
 size, alignment and LLVM carriers for C int32, LP64 long64 and Windows LLP64
 long32. Four header-free Clang IR/object pairs verify those layout facts and
 ordinary C direct/indirect signatures. Direct extern declarations now lower
@@ -3804,7 +3810,7 @@ governs.
 | Operation | Rank |
 |-----------|------|
 | store, compare, pass a raw pointer; `ptr.is_null()`; `null<T>()`; `size_of<T>()`; `align_of<T>()` | none (no `trust me`) |
-| `*ptr`, `ptr.read()` | `.cadet` |
+| calling an `extern` task or a C function pointer (16.1); `*ptr`, `ptr.read()` | `.cadet` |
 | `*ptr = value`, `ptr.write(value)`, `alloc(bytes)`, `free(ptr)`, `zeroed<T>()` | `.pilot` |
 | `ptr.offset(n)`, `ptr.cast<U>()`, `ptr.read_unaligned()`, `copy_nonoverlapping<T>(...)`, `lend *ptr` | `.ace` |
 | `direct_order [arch] { ... }` | `.commander` |
@@ -3850,7 +3856,11 @@ Rules:
   }
 
   task wire() -> std::ffi::c_int {
-      give back install(on_tick)   -- on_tick coerces to extern [C] task(...)
+      pilot id: std::ffi::c_int
+      trust me "install keeps on_tick, which lives as long as the program" {
+          id = install(on_tick)    -- on_tick coerces to extern [C] task(...)
+      }
+      give back id
   }
   ```
 
