@@ -3,7 +3,7 @@
 V4 can build a DLL on Windows and a `.so` on Linux:
 
 ```bash
-freak build plugin.fk --v4 --shared
+freak build plugin.fk --shared
 ```
 
 That writes `plugin.dll` on Windows and `libplugin.so` on Linux, next to the
