@@ -301,6 +301,18 @@ task v4_owned_semantics_run() -> void {
     v4_owned_semantics_assert(v4_borrowck_word_local_state_walk(mir_id, flat_body, flat_local, false, true) == unindexed and v4_borrowck_mention_seen < 0, "mixed scope falls back")
     v4_borrowck_mention_end()
     v4_mir_set_stmt_scope_span(mir_id, flat_body, 0, flat_scope)
+    -- A bad first statement is discovered after indexing the entire tail.
+    -- No partial list may hide it, even for an unrelated binding.
+    pilot flat_values = v4_mir_body_stmt_rvalues_handle(mir_id, flat_body)
+    pilot saved_value: word = array_get(flat_values, 0)
+    array_set(flat_values, 0, word_from_int(v4_mir_body_rvalue_count(mir_id, flat_body)))
+    v4_borrowck_mention_begin(mir_id, flat_body)
+    pilot unrelated = v4_mir_find_local(mir_id, flat_body, "untouched")
+    v4_owned_semantics_assert(unrelated >= 0 and v4_borrowck_word_local_exit_state(mir_id, flat_body, unrelated, true) == -1 and v4_borrowck_mention_seen < 0, "discard partial index")
+    v4_borrowck_mention_end()
+    array_set(flat_values, 0, saved_value)
+    v4_borrowck_word_plan_resource_failed = false
+    pilot flat_result = v4_borrowck_lookup_result(borrow_id, v4_mir_body_def(mir_id, flat_body))
     pilot original_scope = v4_mir_stmt_scope_span(mir_id, body_id, 0)
     v4_mir_set_stmt_scope_span(mir_id, body_id, 0, "999@1:2")
     v4_owned_semantics_assert(v4_mir_word_plan_preflight(mir_id) != "", "live foreign scope rejected")
@@ -342,7 +354,18 @@ task v4_owned_semantics_run() -> void {
     }
     pilot scratch_failure: bool = v4_mir_word_plan_preflight(mir_id) == "native word ownership plan scratch exhausted"
     pilot drop_failure: bool = v4_borrowck_word_local_drop_kind(borrow_id, result_id, mir_id, body_id, local_id) == "invalid"
-    index = 0
+    -- The existing walk requires two handles. One cannot serve the queue
+    -- as well, but two must suffice even with the index active.
+    array_release(word_to_int(array_get(held, 0)))
+    v4_borrowck_mention_begin(mir_id, flat_body)
+    pilot queue_failure: bool = v4_borrowck_word_local_drop_kind(borrow_id, flat_result, mir_id, flat_body, flat_local) == "invalid"
+    v4_borrowck_mention_end()
+    array_release(word_to_int(array_get(held, 1)))
+    v4_borrowck_mention_begin(mir_id, flat_body)
+    pilot minimal: bool = v4_borrowck_word_local_drop_kind(borrow_id, flat_result, mir_id, flat_body, flat_local) == v4_borrowck_path_drop and v4_borrowck_mention_seen >= 0
+    v4_borrowck_mention_end()
+    v4_owned_semantics_assert(queue_failure and minimal, "flat walk handle boundary")
+    index = 2
     repeat until index >= array_len(held) {
         array_release(word_to_int(array_get(held, index)))
         index += 1
