@@ -888,13 +888,13 @@ def assert_installed_v4_preview(
     builder = hashlib.sha256(freak.read_bytes()).hexdigest()
     version = run([str(freak), "v4", "--version"], work, env)
     require_ok(version, "installed freak v4 --version")
-    assert "FREAK V4 native preview" in version.stdout, version.stdout
+    assert "FREAK V4 native compiler" in version.stdout, version.stdout
     assert builder in version.stdout, version.stdout
     source = work / "v4_smoke.fk"
     source.write_text(V4_SMOKE_PROGRAM, encoding="utf-8")
     checked = run([str(freak), "v4", "check", str(source)], work, env, timeout=300)
     require_ok(checked, "installed freak v4 check")
-    assert "FREAK V4 preview: checked" in checked.stdout, checked.stdout
+    assert "FREAK V4: checked" in checked.stdout, checked.stdout
     rejected = run([str(freak), "v4", "check", str(work / "missing.fk")], work, env, timeout=300)
     assert rejected.returncode == 1, show_output(rejected)
     if sys.platform != "win32":

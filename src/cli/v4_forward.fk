@@ -35,7 +35,7 @@ task cli_v4_forward(arg_start: int) -> int {
         pilot mut where = cli_executable_payload_home()
         if where == "" { where = "<install root>" }
         say ""
-        say "  x V4 PREVIEW NOT FOUND -- the next-generation compiler isn't in this hangar."
+        say "  x V4 COMPILER NOT FOUND -- the next-generation compiler isn't in this hangar."
         say "    Looked for: " + cli_host_path_join(where, "v4/freak-v4")
         say "    Release archives (0.16.0+) bundle it; this install has no v4/ directory."
         say "    Build one yourself (absolute paths, new private directory):"
@@ -46,7 +46,7 @@ task cli_v4_forward(arg_start: int) -> int {
     }
     -- Arguments stay independent argv entries; the preview inherits the
     -- terminal and its exit status is the CLI's exit status.
-    give back cli_v4_run_tool(launcher, arg_start, "V4 PREVIEW")
+    give back cli_v4_run_tool(launcher, arg_start, "V4 COMPILER")
 }
 
 -- freak lsp: start freak-lsp, the language server bundled in v4/, over
