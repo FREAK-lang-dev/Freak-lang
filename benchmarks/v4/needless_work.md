@@ -4,16 +4,16 @@ How many instructions the V4 compiler runs to turn one source file into LLVM
 text, before and after the "needless work" changes. Every module it writes is
 byte-identical before and after.
 
-**Result:** 21 to 39% fewer instructions on six programs.
+**Result:** 19 to 38% fewer instructions on six programs.
 
 | Program | What it holds | Before | After | Change |
 |---|---|---:|---:|---:|
-| tasks800 | 800 small tasks | 6,998,272,221 | 4,838,718,993 | -31% |
-| calls800 | 800 tasks that call each other | 11,321,212,593 | 6,914,046,565 | -39% |
-| impl200 | 200 shapes with methods | 7,945,341,607 | 5,194,608,281 | -35% |
-| mixed200 | 200 rounds of tasks, shapes, loops | 2,742,129,341 | 1,776,643,120 | -35% |
-| loops128 | 128 sibling loops | 2,413,182,684 | 1,906,613,540 | -21% |
-| json | a script that uses `std::json` | 2,183,910,817 | 1,618,807,800 | -26% |
+| tasks800 | 800 small tasks | 6,998,272,221 | 4,894,996,165 | -30% |
+| calls800 | 800 tasks that call each other | 11,321,212,593 | 6,964,347,936 | -38% |
+| impl200 | 200 shapes with methods | 7,945,341,607 | 5,238,187,862 | -34% |
+| mixed200 | 200 rounds of tasks, shapes, loops | 2,742,129,341 | 1,793,613,225 | -35% |
+| loops128 | 128 sibling loops | 2,413,182,684 | 1,954,739,511 | -19% |
+| json | a script that uses `std::json` | 2,183,910,817 | 1,673,932,080 | -23% |
 
 ## Method
 
