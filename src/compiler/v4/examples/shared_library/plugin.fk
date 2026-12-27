@@ -69,7 +69,7 @@ launch task greet(name: *const tiny, name_length: c_int, out: *mut tiny, capacit
 launch task count_down(from: c_int, tick: extern [C] task(left: c_int) -> void) -> void {
     pilot mut left = from
     repeat until left < 0 {
-        tick(left)
+        trust me "C# keeps the callback alive for this call" on my honor as .ace { tick(left) }
         left -= 1
     }
 }
