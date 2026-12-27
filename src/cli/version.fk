@@ -412,7 +412,7 @@ task cli_show_help() -> void {
     cli_board_title("AUDITS")
     cli_board_row("audit-conformance", "The compiler against the bible")
     cli_board_row("audit-science", "Every 'for science,' call")
-    cli_board_row("audit-trust", "Every 'trust me' block and its honor level")
+    cli_board_row("audit-trust", "Every 'trust me' block, its honor level and its C calls")
     cli_board_row("audit-miracles", "Every deus_ex_machina")
     cli_board_row("foreshadow-audit", "Foreshadowing that never paid off")
     cli_board_gap()
