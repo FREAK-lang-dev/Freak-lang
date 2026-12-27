@@ -134,13 +134,14 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_dr
     subprocess.run([*git, "commit", "-q", "-m", "V4 sources"], check=True)
     head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     generated.write_text("after\n", encoding="utf-8")
-    # Same installed shape the bootstrap contracts use: freak beside runtime/ and std/.
+    # The shape of an install: freak beside runtime/, std/ and templates/.
     payload = root / "installed"
     shutil.copytree(repo / "freakc/runtime", payload / "runtime")
     vendor = repo / "third_party/llhttp"
     if vendor.exists():
         shutil.copytree(vendor, payload / "runtime/third_party/llhttp", dirs_exist_ok=True)
     shutil.copytree(repo / "std", payload / "std")
+    shutil.copytree(repo / "templates", payload / "templates")
     installed = payload / cli.name
     shutil.copy2(cli, installed)
     env = {**os.environ, "FREAK_HOME": str(payload)}
