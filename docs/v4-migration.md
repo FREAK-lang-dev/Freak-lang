@@ -1073,6 +1073,49 @@ task main() {
 An `http_server::next_request` call still works on V4, but it blocks the whole
 process while it waits, as it does outside an oni on V3.5.
 
+## 19. A call into C needs `trust me`
+
+V3.5 calls a task declared in an `extern` block like any other. In V4 the call
+stands in a `trust me` block that says why it is safe (bible 16.1). The
+ownership checker cannot see into C, so this marks the places a reader has to
+check by hand; `freak audit-trust` lists them. A call through a C function
+pointer needs the same.
+
+<!-- check: {"name": "c-call-bare", "v4": {"refuses": ["call to C needs a trust me block: abs"]}, "v35": {"stdout": ["42"]}} -->
+```fk
+extern [C] {
+    task abs(value: std::ffi::c_int) -> std::ffi::c_int
+}
+
+task main() {
+    say abs(0 - 42)
+}
+```
+
+<!-- check: {"name": "c-call-trusted", "v4": {"stdout": ["42"]}, "v35": {"refuses": ["trust"]}} -->
+```fk
+extern [C] {
+    task abs(value: std::ffi::c_int) -> std::ffi::c_int
+}
+
+task distance(value: int) -> int {
+    pilot result: int
+    trust me "abs reads no memory" {
+        result = abs(value)
+    }
+    give back result
+}
+
+task main() {
+    say distance(0 - 42)
+}
+```
+
+Wrap each C task once, as `distance` does, and the rest of the program needs no
+`trust me`. V3.5 does not have the block, so one source cannot call C on both
+compilers. Two kinds of code are exempt: `std`, and a package whose
+`hangar.toml` still says `edition = "alternative-3"`.
+
 ## What did not change
 
 These items were listed as V3 differences when the checklist was written, or
