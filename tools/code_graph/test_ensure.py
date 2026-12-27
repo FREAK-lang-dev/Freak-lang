@@ -48,7 +48,7 @@ class SetupTest(unittest.TestCase):
     def test_published_tools_replace_the_local_build(self):
         with patch.object(ensure, "prepare", return_value=self.command), \
              patch.object(ensure, "query", return_value="ready"), \
-             patch.object(ensure.baseline, "available", return_value=True), \
+             patch.object(ensure.baseline, "tools_available", return_value=True), \
              patch.object(ensure.baseline, "fetch_tools") as fetch, \
              patch.object(subprocess, "run") as run:
             self.assertEqual(ensure.ensure_build(), (self.command, "ready"))
@@ -62,6 +62,7 @@ class SetupTest(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(ensure.ensure_build(), (self.command, "ready"))
             self.assertIn("--download-cache", run.call_args.args[0])
+            self.assertFalse((self.output / ensure.COMPILING).exists())
             # A graph that is already here is never replaced.
             (self.output / "graph.txt").touch()
             fetch.reset_mock()

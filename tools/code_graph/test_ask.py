@@ -55,43 +55,67 @@ class AskTest(unittest.TestCase):
         (output / "setup.lock").touch()
         return python
 
-    def test_first_question_downloads_the_published_graph(self):
-        def restore():
-            self.graph(self.root)
-            return True
-        with patch.object(ensure, "restore", side_effect=restore), patch.object(ask, "Popen") as build:
-            self.assertEqual(ask.download(), ask.interpreter(ensure.OUTPUT))
-            # A question that waited for the download uses its result.
-            with patch.object(ensure, "restore") as again:
-                self.assertEqual(ask.download(), ask.interpreter(ensure.OUTPUT))
-                again.assert_not_called()
-        build.assert_not_called()
+    def set_up(self, *, available=True, running=True, step=None):
+        """Run one setup with a fake process. step stands for what happens during a wait."""
+        with patch.object(ask, "Popen") as setup, \
+             patch.object(ensure.baseline, "tools_available", return_value=available), \
+             patch.object(ask.time, "sleep", side_effect=step) as wait:
+            setup.return_value.poll.return_value = None if running else 1
+            return ask.set_up(), setup, wait
 
-    def test_waits_for_a_download_but_not_for_a_local_build(self):
-        with patch.object(ask, "acquire", side_effect=[False, True]), patch.object(ask.time, "sleep") as wait, \
-             patch.object(ensure, "restore", return_value=False):
-            self.assertIsNone(ask.download())
-            wait.assert_called_once()
-        (ensure.OUTPUT / "setup.log").touch()
-        with patch.object(ask, "acquire", return_value=False), patch.object(ask.time, "sleep") as wait:
-            self.assertIsNone(ask.download())
-            wait.assert_not_called()
+    def test_first_question_waits_for_the_download(self):
+        python, setup, wait = self.set_up(step=lambda _: self.graph(self.root))
+        self.assertEqual(python, ask.interpreter(ensure.OUTPUT))
+        self.assertEqual(setup.call_args.args[0][-2:], [ensure.HERE / "ensure.py", "local"])
+        wait.assert_called_once()
 
-    def test_first_question_builds_in_background_and_searches_text(self):
-        with patch.object(ask, "Popen") as build, patch.object(ensure, "restore", return_value=False):
+    def test_wait_ends_when_setup_compiles_stops_or_takes_too_long(self):
+        marker = ensure.OUTPUT / ensure.COMPILING
+        python, _, wait = self.set_up(step=lambda _: marker.touch())
+        self.assertIsNone(python)
+        wait.assert_called_once()
+        # A marker left by a killed setup does not stop the next one.
+        python, setup, wait = self.set_up(running=False)
+        self.assertIsNone(python)
+        self.assertFalse(marker.exists())
+        setup.assert_called_once()
+        wait.assert_not_called()
+        with patch.object(ask.time, "monotonic", side_effect=[0, 1, ask.DOWNLOAD_WAIT_SECONDS]):
+            python, _, wait = self.set_up()
+        self.assertIsNone(python)
+        wait.assert_called_once()
+
+    def test_no_wait_without_published_tools(self):
+        python, setup, wait = self.set_up(available=False)
+        self.assertIsNone(python)
+        setup.assert_called_once()
+        wait.assert_not_called()
+
+    def test_running_setup_is_joined_not_started_twice(self):
+        with patch.object(ask, "acquire", return_value=False):
+            python, setup, _ = self.set_up(step=lambda _: self.graph(self.root))
+        self.assertEqual(python, ask.interpreter(ensure.OUTPUT))
+        setup.assert_not_called()
+
+    def test_text_search_answers_until_the_graph_is_ready(self):
+        with patch.object(ask, "set_up", return_value=None):
             lines = self.run_ask("callers", "Ship::repair")
-        self.assertEqual(build.call_args.args[0][-2:], [ensure.HERE / "ensure.py", "local"])
-        self.assertIn("being built", lines[0])
-        self.assertEqual(lines[1:], ["2 text matches", "src/ship.fk:1:task repair() { }",
-                                     "src/ship.fk:2:repair()"])
-
-    def test_running_build_is_not_started_twice(self):
-        ensure.OUTPUT.mkdir(parents=True)
-        (ensure.OUTPUT / "setup.log").touch()
-        with patch.object(ask, "acquire", return_value=False), patch.object(ask, "Popen") as build:
+            self.assertIn("being built", lines[0])
+            self.assertEqual(lines[1:], ["2 text matches", "src/ship.fk:1:task repair() { }",
+                                         "src/ship.fk:2:repair()"])
             lines = self.run_ask("outline", "src/ship.fk")
-        build.assert_not_called()
-        self.assertEqual(lines[1:], ["1 text matches", "src/ship.fk:1:task repair() { }"])
+            self.assertEqual(lines[1:], ["1 text matches", "src/ship.fk:1:task repair() { }"])
+
+    def test_worktree_with_another_indexer_is_not_copied(self):
+        self.graph(self.root)
+        stamp = self.root / "build/code_graph" / ensure.baseline.INDEXER
+        second = self.root.parent / "second"
+        self.git("worktree", "add", "-q", str(second))
+        self.use(second)
+        stamp.write_text("0" * 64)
+        self.assertIsNone(ask.ready())
+        stamp.write_text(ensure.baseline.indexer_digest() + "\n")
+        self.assertIsNotNone(ask.ready())
 
     def test_text_search_path_is_a_prefix(self):
         search = {"mode": "find", "name": "epai", "limit": 1}

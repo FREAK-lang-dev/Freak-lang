@@ -158,6 +158,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     import baseline
     if args.prebuilt:
+        # The sources may have been edited while the dependencies installed.
+        if (args.prebuilt / baseline.INDEXER).read_text(encoding="ascii").strip() != baseline.indexer_digest():
+            raise SystemExit("The indexer changed during setup")
         binary, v35, v4 = (args.prebuilt / name for name in baseline.BINARIES)
         executable, workers = install(OUTPUT, binary, {"v35": v35, "v4": v4})
     else:

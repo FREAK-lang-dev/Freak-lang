@@ -94,14 +94,16 @@ def available():
     return os.environ.get("FREAK_GRAPH_OFFLINE") != "1" and shutil.which("gh") is not None
 
 
+def tools_available():
+    return available() and (platform.system(), platform.machine()) == TOOLS_PLATFORM
+
+
 def fetch_tools(folder):
     """Download the native tools main built from this checkout's indexer sources.
 
     They run on this machine, so they get the same publisher and digest checks
     as the graph data and nothing beyond the listed files is written.
     """
-    if (platform.system(), platform.machine()) != TOOLS_PLATFORM:
-        raise RuntimeError("no published tools for this platform")
     item = latest(TOOLS_ARTIFACT)
     archive = folder / "tools.zip"
     with archive.open("wb") as output:

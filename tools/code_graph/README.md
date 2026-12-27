@@ -21,12 +21,13 @@ python3 tools/code_graph/ask.py callers parse_program --limit 5
 a path instead of a name. Before each answer it refreshes the graph for edited
 files. What happens without a graph depends on the checkout:
 
-- **Another worktree of the repository has one:** it is copied and refreshed.
+- **Another worktree of the repository has one from the same indexer:** it is copied and refreshed.
   The first answer takes longer if the compiler sources differ.
 - **No graph anywhere, on Linux x86_64 with an authenticated `gh`:** the graph
   and tools that [main publishes](#github-actions-cache) are downloaded, then
   refreshed for this checkout. The first answer takes about 10 seconds, or up
-  to about 40 if the branch changes the standard library.
+  to about 40 if the branch changes the standard library. After a minute the
+  question gets a text search and setup goes on in the background.
 - **Otherwise:** the build starts in the background and each question gets a
   text search until it finishes. Progress is in `build/code_graph/setup.log`.
   The build needs Clang and the pinned Python packages.
@@ -92,8 +93,10 @@ successful main run of this workflow in this repository. The helper checks the
 publisher and ZIP digest of both artifacts against GitHub metadata, and stages
 the allowed files in a private directory before refreshing and validating the
 snapshot. The tools keep the compiler front ends of the main commit they came
-from, as an existing installation does. If they reject this checkout's
-compiler sources, the tools are built locally.
+from, as an existing installation does. If they reject this checkout's own
+compiler, CLI or V4 crates, the tools are built locally. Any other file they
+reject, such as one that uses syntax this branch adds, is indexed by name only.
+Run `python -u tools/code_graph/build.py` to index with this checkout's compiler.
 
 Local Git-tracked files always take precedence, including uncommitted edits,
 additions staged with Git and deletions. The helper reuses lexical records

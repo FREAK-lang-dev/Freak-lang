@@ -90,7 +90,7 @@ class BaselineTest(unittest.TestCase):
         good = {name: b"tool" for name in baseline.TOOLS}
         good[baseline.INDEXER] = baseline.indexer_digest().encode() + b"\n"
 
-        def fetch(files, digest=None, platform=baseline.TOOLS_PLATFORM):
+        def fetch(files, digest=None):
             buffer = io.BytesIO()
             with zipfile.ZipFile(buffer, "w") as archive:
                 for name, content in files.items():
@@ -99,9 +99,7 @@ class BaselineTest(unittest.TestCase):
             item["digest"] = digest or item["digest"]
             with tempfile.TemporaryDirectory(dir=self.root) as tmp, \
                  patch.object(baseline, "latest", return_value=item) as latest, \
-                 patch.object(baseline, "api", side_effect=lambda _, out: out.write(buffer.getvalue())), \
-                 patch.object(baseline.platform, "system", return_value=platform[0]), \
-                 patch.object(baseline.platform, "machine", return_value=platform[1]):
+                 patch.object(baseline, "api", side_effect=lambda _, out: out.write(buffer.getvalue())):
                 try:
                     baseline.fetch_tools(Path(tmp))
                 finally:
@@ -119,8 +117,11 @@ class BaselineTest(unittest.TestCase):
                 fetch(bad)
         with self.assertRaises(ValueError):
             fetch(good, digest="sha256:" + "0" * 64)
-        with self.assertRaises(RuntimeError):
-            fetch(good, platform=("Darwin", "arm64"))
+        for system, expected in ((baseline.TOOLS_PLATFORM, True), (("Darwin", "arm64"), False)):
+            with patch.object(baseline, "available", return_value=True), \
+                 patch.object(baseline.platform, "system", return_value=system[0]), \
+                 patch.object(baseline.platform, "machine", return_value=system[1]):
+                self.assertEqual(baseline.tools_available(), expected)
         self.assertFalse((self.root / "escape").exists())
 
     def test_workflow_publishes_what_checkouts_expect(self):
