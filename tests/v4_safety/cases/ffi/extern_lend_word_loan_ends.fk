@@ -10,11 +10,16 @@ extern [C] {
     task strnlen(lend text: word) -> std::ffi::c_size
 }
 task keep(w: word) -> word { give back w + "!" }
+task bytes_in(lend w: word) -> int {
+    pilot count: int
+    trust me "strnlen stops at the length" { count = strnlen(lend w) }
+    give back count
+}
 task main() -> int {
     pilot mut w = "hi"
-    say word_from_int(strnlen(lend w))
+    say bytes_in(lend w)
     w = "yo!"
-    say word_from_int(strnlen(lend w))
+    say bytes_in(lend w)
     say keep(w)
     give back 0
 }

@@ -8,8 +8,9 @@ extern [C] {
 }
 
 task main() -> int {
-    pilot p = malloc(8)
+    pilot p: *mut tiny
+    trust me "c heap" { p = malloc(8) }
     if p.is_null() { give back 1 }
-    free(p)
+    trust me "p came from malloc" { free(p) }
     give back 0
 }

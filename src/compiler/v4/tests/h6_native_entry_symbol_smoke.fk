@@ -1,5 +1,7 @@
 -- Explicit ABI names must not inherit source-main routing. Native entries
 -- reserve both generated names; ordinary library declarations keep their ABI.
+pilot v4_smoke_c_calls_unchecked = v4_mir_build_leave_c_calls_unchecked()
+
 task h6_entry_assert(condition: bool, label: word) -> void {
     if not condition { panic("h6 native entry symbol: " + label) }
 }
