@@ -1889,6 +1889,40 @@ task v4_ty_is_integer(ty_name: word) -> bool {
     give back ty_name == v4_ty_int or ty_name == v4_ty_uint or ty_name == v4_ty_tiny or ty_name == v4_ty_big
 }
 
+-- Does the decimal TEXT ("-" and digits) fit the integer type? The bounds
+-- are the types' own: 64-bit two's complement, 64-bit unsigned, one byte.
+-- True for big, which has none, and for a type that is not an integer.
+task v4_ty_integer_text_fits(type_text: word, text: word) -> bool {
+    pilot kind = v4_ty_normalize_ffi_alias_type(type_text)
+    if kind == "" { kind = type_text }
+    if kind != v4_ty_int and kind != v4_ty_uint and kind != v4_ty_tiny { give back true }
+    pilot negative = text.starts_with("-")
+    pilot index = 0
+    if negative { index = 1 }
+    repeat until index >= text.length() or text.char_at(index) != "0" { index += 1 }
+    pilot digits = text.length() - index
+    if digits == 0 { give back true }
+    if negative and kind != v4_ty_int { give back false }
+    pilot bound = "9223372036854775807"
+    if negative { bound = "9223372036854775808" }
+    if kind == v4_ty_uint { bound = "18446744073709551615" }
+    if kind == v4_ty_tiny { bound = "255" }
+    if digits != bound.length() { give back digits < bound.length() }
+    pilot place = 0
+    repeat until place >= digits {
+        pilot actual = word_to_int(text.char_at(index + place))
+        pilot maximum = word_to_int(bound.char_at(place))
+        if actual != maximum { give back actual < maximum }
+        place += 1
+    }
+    give back true
+}
+
+-- What an index of a fixed array or a list may be: a whole number of slots.
+task v4_ty_is_index(ty_name: word) -> bool {
+    give back ty_name == v4_ty_int or ty_name == v4_ty_uint
+}
+
 task v4_ty_is_float(ty_name: word) -> bool {
     give back ty_name == v4_ty_num or ty_name == v4_ty_float or ty_name == v4_ty_float32
 }

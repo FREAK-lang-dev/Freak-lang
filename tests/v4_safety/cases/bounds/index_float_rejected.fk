@@ -1,5 +1,4 @@
 -- A fractional index never truncates silently; MIR only asks for "numeric".
--- known: #249 the frontend accepts what only the native backend rejects
 -- expect: reject frontend
 -- error: index
 
