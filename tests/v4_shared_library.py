@@ -228,7 +228,8 @@ def verify_cli(cli: Path, env: dict[str, str], work: Path, windows_clang: str) -
         return ["shared library: refused by name on macOS"]
 
     checks = verify(build, work)
-    names = work / "names"
+    # A comma, which the linker options must not split at.
+    names = work / "names,here"
     names.mkdir()
     shutil.copy2(work / "importing.fk", names)
     shutil.copy2(work / "helper.fk", names)

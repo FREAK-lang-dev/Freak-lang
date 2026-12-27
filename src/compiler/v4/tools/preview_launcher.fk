@@ -829,7 +829,12 @@ task preview_compile(stage_root: word, tls: bool, ui: bool) -> bool {
     if elf_shared {
         process::command_arg(command, "-fPIC")
         process::command_arg(command, "-Wl,-z,defs")
-        process::command_arg(command, "-Wl,--version-script=" + preview_join(stage_root, PREVIEW_EXPORTS_FILE))
+        -- A callback the library hands out is its own task, also when another
+        -- loaded library exports the same name.
+        process::command_arg(command, "-Wl,-Bsymbolic")
+        -- -Wl, would split a folder name at its commas.
+        process::command_arg(command, "-Xlinker")
+        process::command_arg(command, "--version-script=" + preview_join(stage_root, PREVIEW_EXPORTS_FILE))
     }
     process::command_arg(command, preview_clang_path(preview_join(stage_root, "module.ll")))
     -- The packaged objects serve exactly the profile they were built with;

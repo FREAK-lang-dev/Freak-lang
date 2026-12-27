@@ -49,8 +49,8 @@ Plain `int` and `num` are refused in an exported task, so spell the C type.
 `word`, `List` and shapes can't cross by value. Send text as UTF-8 bytes with
 their length, and a `Vector3` as three floats or a `float[]`.
 
-A number that doesn't fit its C type isn't cut short: the check fails and
-ends the process.
+A whole number that doesn't fit its C type isn't cut short: the check fails
+and ends the process. Floats round and overflow to infinity, as in C.
 
 ## Unity
 

@@ -441,7 +441,8 @@ def shared_link_command(clang: str, llvm_path: Path, output: Path, extra: tuple[
              if line.startswith(EXPORT_NOTE)]
     script = llvm_path.with_suffix(".map")
     script.write_text("{ global: " + "".join(f"{name}; " for name in names) + "local: *; };\n", encoding="utf-8")
-    return [*command, "-shared", "-fPIC", "-Wl,-z,defs", f"-Wl,--version-script={script}"]
+    return [*command, "-shared", "-fPIC", "-Wl,-z,defs", "-Wl,-Bsymbolic",
+            "-Xlinker", f"--version-script={script}"]
 
 
 def host_is_windows() -> bool:
