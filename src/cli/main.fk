@@ -190,6 +190,8 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
         } else if flag == "--no-clang-debug" {
             if subcommand_mode != "build" { give back cli_flag_error("--no-clang-debug is only valid for build") }
             no_clang_debug_requested = true
+        } else if flag == "--shared" {
+            give back cli_flag_error("--shared builds a library with V4 only; add --v4")
         } else if flag == "--size-sections" {
             if not allow_build_profile { give back cli_flag_error("--size-sections is only valid for build and run") }
             size_sections_requested = true

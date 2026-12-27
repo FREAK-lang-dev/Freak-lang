@@ -1004,7 +1004,7 @@ task cli_bootstrap_corpus(owned: int, stage_root: word, engine: word, clang: wor
         process::command_arg(command, "abort")
         pilot result_text = cli_bootstrap_capture(command, 120000, CLI_BOOTSTRAP_TOOL_LIMIT, "native V4 corpus frontend/codegen")
         if cli_bootstrap_error != "" { break }
-        pilot module = preview_protocol_module(result_text)
+        pilot module = preview_protocol_module(result_text, false)
         if preview_protocol_error != "" { say result_text
             cli_bootstrap_fail(preview_protocol_error)
             break }

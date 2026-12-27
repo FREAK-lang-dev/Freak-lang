@@ -50,6 +50,11 @@ pilot mut preview_size_sections = false
 -- exactly what they were.
 pilot mut preview_debug_lines = false
 pilot mut preview_root_mode = ""
+-- --shared: a .so or DLL of the entry's launched @extern_callback tasks
+-- instead of a program. The engine names each in a `; freak.export` line.
+pilot mut preview_shared = false
+pilot PREVIEW_EXPORT_NOTE = "; freak.export "
+pilot PREVIEW_EXPORTS_FILE = "exports.map"
 -- The Hangar package graph `freak build --v4` prepared and verified for the
 -- source's project: its lock schema 2 snapshot and the project's directory.
 -- The launcher only passes them on; "" builds without a graph.
@@ -263,6 +268,7 @@ task preview_module(source: word) -> word {
     if preview_root_mode != "" { process::command_arg(command, preview_root_mode) }
     pilot std_root = preview_std_root()
     if std_root != "" { process::command_arg(command, "std=" + std_root) }
+    if preview_shared { process::command_arg(command, "kind=shared") }
     if preview_debug_lines {
         process::command_arg(command, "debug=lines")
         if not preview_absolute(source) {
@@ -276,7 +282,7 @@ task preview_module(source: word) -> word {
     }
     pilot output = preview_capture(command, "V4 frontend/codegen", 120000, 33554432)
     if preview_error != "" { give back "" }
-    pilot module = preview_protocol_module(output)
+    pilot module = preview_protocol_module(output, preview_shared)
     -- Warnings of a successful build and every failure record are rendered;
     -- the raw protocol lines stay internal to the launcher.
     pilot summary = preview_render_output(output, source)
@@ -718,6 +724,8 @@ task preview_target_windows() -> bool {
 }
 
 task preview_program_name() -> word {
+    if preview_shared and preview_target_windows() { give back "library.dll" }
+    if preview_shared { give back "library.so" }
     if preview_target_windows() { give back "program.exe" }
     give back "program"
 }
@@ -737,6 +745,7 @@ task preview_build_driver() -> word {
 
 task preview_build_in_process(stage_root: word, tls: bool, ui: bool, driver: word) -> bool {
     if not preview_absolute(driver) { give back preview_fail("FREAK_V4_BUILD_DRIVER must be an absolute path") }
+    if preview_shared { give back preview_fail("FREAK_V4_BUILD_DRIVER does not build shared libraries") }
     if preview_selected_target != preview_target or preview_opt != PREVIEW_RUNTIME_OBJECT_OPT or preview_lto != "off" or preview_size_sections or tls or ui or preview_runtime_objects == "" or preview_runtime_objects.starts_with("@@") {
         give back preview_fail("FREAK_V4_BUILD_DRIVER builds only the packaged-objects profile (host target, --opt=" + PREVIEW_RUNTIME_OBJECT_OPT + ", no LTO, no --size-sections, no std::tls or std::ui)")
     }
@@ -776,6 +785,22 @@ task preview_extra_sources(command: int, stage_root: word, sources: word) -> voi
     }
 }
 
+-- The linker version script of a shared library: the exported tasks are
+-- visible, and everything else (the FREAK runtime, other tasks) is not, so
+-- two FREAK libraries in one process never share or replace each other's
+-- runtime. Windows needs none: the module says dllexport.
+task preview_write_exports(owned: int, module: word) -> bool {
+    -- A lone brace is text in a word; a closed pair would interpolate.
+    pilot mut script = "{" + " global:"
+    pilot mut at = 0
+    repeat until at >= module.length() {
+        pilot line = preview_line(module, at)
+        at += line.length() + 1
+        if line.starts_with(PREVIEW_EXPORT_NOTE) { script = script + " " + line.substring(PREVIEW_EXPORT_NOTE.length(), line.length() - PREVIEW_EXPORT_NOTE.length()) + ";" }
+    }
+    give back preview_write(owned, PREVIEW_EXPORTS_FILE, script + " local: *; " + "}" + ";\n")
+}
+
 task preview_compile(stage_root: word, tls: bool, ui: bool) -> bool {
     pilot build_driver = preview_build_driver()
     if build_driver != "" { give back preview_build_in_process(stage_root, tls, ui, build_driver) }
@@ -797,11 +822,20 @@ task preview_compile(stage_root: word, tls: bool, ui: bool) -> bool {
         process::command_arg(command, "-fdata-sections")
         process::command_arg(command, "-Wl,--gc-sections")
     }
+    -- Position-independent code is a choice on ELF only; -z defs reports a C
+    -- function the library lacks here, not when a game loads it.
+    pilot elf_shared = preview_shared and not preview_target_windows()
+    if preview_shared { process::command_arg(command, "-shared") }
+    if elf_shared {
+        process::command_arg(command, "-fPIC")
+        process::command_arg(command, "-Wl,-z,defs")
+        process::command_arg(command, "-Wl,--version-script=" + preview_join(stage_root, PREVIEW_EXPORTS_FILE))
+    }
     process::command_arg(command, preview_clang_path(preview_join(stage_root, "module.ll")))
     -- The packaged objects serve exactly the profile they were built with;
     -- any other link compiles the runtime sources with the requested flags.
     pilot mut inputs = preview_runtime_sources
-    if preview_runtime_objects != "" and not preview_runtime_objects.starts_with("@@") and preview_selected_target == preview_target and preview_opt == PREVIEW_RUNTIME_OBJECT_OPT and preview_lto == "off" and not preview_size_sections { inputs = preview_runtime_objects }
+    if preview_runtime_objects != "" and not preview_runtime_objects.starts_with("@@") and preview_selected_target == preview_target and preview_opt == PREVIEW_RUNTIME_OBJECT_OPT and preview_lto == "off" and not preview_size_sections and not elf_shared { inputs = preview_runtime_objects }
     pilot mut index = 0
     pilot mut sources = 0
     repeat until index >= inputs.length() {
@@ -941,6 +975,7 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     if valid and build { valid = preview_copy_runtime(owned) }
     if valid and tls { valid = preview_copy_tls(owned) }
     if valid and ui { valid = preview_copy_ui(owned) }
+    if valid and preview_shared and build { valid = preview_write_exports(owned, module) }
     if valid and build { valid = preview_compile(stage_root, tls, ui) }
     pilot mut selected = "module.ll"
     if build { selected = preview_program_name() }
@@ -982,6 +1017,8 @@ task preview_options(command: word, first: int) -> bool {
             preview_lto = option.substring(6, option.length() - 6)
         } else if option == "--size-sections" and command == "build" and not preview_size_sections {
             preview_size_sections = true
+        } else if option == "--shared" and (command == "build" or command == "emit") and not preview_shared {
+            preview_shared = true
         } else if option == "-g" and (command == "build" or command == "emit") and not preview_debug_lines {
             preview_debug_lines = true
         } else if option.starts_with("--target=") and not target_seen {
@@ -1006,6 +1043,11 @@ task preview_options(command: word, first: int) -> bool {
         }
         index += 1
     }
+    -- Only these two link a library today: refuse the others before building.
+    if preview_shared and not preview_target_windows() and not preview_selected_target.contains("-linux") {
+        say "FREAK V4 preview: --shared builds a .so for Linux or a DLL for Windows, not a library for " + preview_selected_target
+        process::exit(1)
+    }
     -- One describes the other: a snapshot without its project places nothing.
     give back (preview_graph == "") == (preview_project == "")
 }
@@ -1016,8 +1058,8 @@ task preview_main() -> void {
         say "FREAK V4 native compiler (task main, panic " + preview_panic_policy() + ")"
         say "  freak-v4 --version [--verbose]"
         say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
-        say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [-g] [--target=TRIPLE] [--bootstrap-root]"
-        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--lto=thin|full] [--size-sections] [-g] [--target=TRIPLE] [--bootstrap-root]"
+        say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [--shared] [-g] [--target=TRIPLE] [--bootstrap-root]"
+        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--shared] [--opt=0-3] [--lto=thin|full] [--size-sections] [-g] [--target=TRIPLE] [--bootstrap-root]"
         say "  Projects with packages: freak build --v4, which verifies hangar.lock and passes --graph=SNAPSHOT --project=DIRECTORY"
         give back
     }
@@ -1044,6 +1086,10 @@ task preview_main() -> void {
     -- positional root mode.
     if preview_debug_lines and preview_locked_source == "byte-verified" {
         say "FREAK V4: -g needs an unlocked-development V4 bundle; the byte-verified engine predates line tables"
+        process::exit(1)
+    }
+    if preview_shared and preview_locked_source == "byte-verified" {
+        say "FREAK V4 preview: --shared needs an unlocked-development V4 bundle; the byte-verified engine predates shared libraries"
         process::exit(1)
     }
     if preview_graph != "" and preview_locked_source == "byte-verified" {

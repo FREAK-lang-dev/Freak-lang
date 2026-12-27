@@ -15,7 +15,8 @@ task preview_protocol_line(text: word, start: int) -> word {
     give back text.substring(start, index - start)
 }
 
-task preview_protocol_module(output: word) -> word {
+-- `shared`: the module is a library's. It has no main; it names its exports.
+task preview_protocol_module(output: word, shared: bool) -> word {
     preview_protocol_error = ""
     pilot mut index = 0
     pilot mut module_start = -1
@@ -41,7 +42,9 @@ task preview_protocol_module(output: word) -> word {
         give back ""
     }
     pilot module = output.substring(module_start, output.length() - module_start)
-    if not module.starts_with("target triple = \"") or not module.contains("define i32 @main(i32 %argc, ptr %argv)") {
+    pilot mut entry = "define i32 @main(i32 %argc, ptr %argv)"
+    if shared { entry = "\n; freak.export " }
+    if not module.starts_with("target triple = \"") or not module.contains(entry) {
         preview_protocol_fail("V4 compiler module is missing its native target/main contract")
         give back ""
     }

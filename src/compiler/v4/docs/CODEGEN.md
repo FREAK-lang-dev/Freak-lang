@@ -511,6 +511,32 @@ with 19 stacked varargs, callbacks both ways), checks the narrowing panics,
 and compares every declaration, trampoline and C call site with Clang's own
 lowering of the same boundary written in C on all four `freak_target` triples.
 
+### Shared libraries
+
+`kind=shared` (build_llvm.fk; `freak build --v4 --shared`, `build_v4.py
+--shared`) emits a library's module instead of a program's:
+
+- Every `launch`ed, non-generic `@extern_callback` task of the entry file is
+  exported. Its C-ABI trampoline takes the task's own name and the FREAK body
+  moves to `freak.user.NAME`, as `main` does, so calls between tasks and
+  callbacks passed to C are unchanged. Imported modules export nothing.
+- No `@main` is emitted and none is required; a `task main` is an ordinary
+  body. `freak.library.load`, the module's one `@llvm.global_ctors` entry,
+  does what `@main` does before user code: root values and std state. Globals
+  are not released.
+- `$DLLEXPORT$` on a trampoline becomes `dllexport` for Windows and nothing
+  for ELF. A `; freak.export NAME` line per export lets the linking tool write
+  the ELF version script, which hides everything else: two FREAK libraries in
+  one process each keep their own runtime.
+- Refused by name: a library with no exports, names C cannot spell, and names
+  the C library or the runtime uses. The launcher refuses targets other than
+  Linux and Windows.
+
+On ELF the runtime is compiled with `-fPIC`; the packaged runtime objects are
+a program's. `tests/v4_shared_library.py` builds
+`examples/shared_library/plugin.fk` and calls it from Python and from C#
+(`Host.cs`). How to use it: [docs/shared-libraries.md](../../../../docs/shared-libraries.md).
+
 ### Word bytes at a C boundary
 
 A word crosses into C only as a `lend s: word` parameter of an extern block

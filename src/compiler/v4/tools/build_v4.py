@@ -428,6 +428,22 @@ def native_link_command(clang: str, llvm_path: Path, output: Path, extra: tuple[
             *(UI_LINK_LIBRARIES if needs_ui else ())]
 
 
+EXPORT_NOTE = "; freak.export "
+
+
+def shared_link_command(clang: str, llvm_path: Path, output: Path, extra: tuple[Path, ...] = ()) -> list[str]:
+    """Link the module as a DLL or .so, as preview_launcher.fk does: on ELF a
+    version script shows only the exported tasks; Windows reads dllexport."""
+    command = native_link_command(clang, llvm_path, output, extra)
+    if host_is_windows():
+        return [*command, "-shared"]
+    names = [line.removeprefix(EXPORT_NOTE) for line in llvm_path.read_text(encoding="utf-8").splitlines()
+             if line.startswith(EXPORT_NOTE)]
+    script = llvm_path.with_suffix(".map")
+    script.write_text("{ global: " + "".join(f"{name}; " for name in names) + "local: *; };\n", encoding="utf-8")
+    return [*command, "-shared", "-fPIC", "-Wl,-z,defs", f"-Wl,--version-script={script}"]
+
+
 def host_is_windows() -> bool:
     return sys.platform.startswith("win")
 
@@ -542,8 +558,8 @@ DEBUG_LINES_ARGUMENT = "debug=lines"
 
 
 def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind",
-                root_mode: str = "strict", debug_lines: bool = False) -> str:
-    return emit_module_output(compiler, source, target, panic, root_mode, debug_lines=debug_lines)[0]
+                root_mode: str = "strict", debug_lines: bool = False, shared: bool = False) -> str:
+    return emit_module_output(compiler, source, target, panic, root_mode, debug_lines=debug_lines, shared=shared)[0]
 
 
 # Lines `units=on` adds for incremental builds; they are build-tool input,
@@ -561,7 +577,8 @@ COMPILE_OUTPUT_LIMIT_MB = 256
 
 def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "unwind",
                        root_mode: str = "strict", units: bool = False,
-                       debug_lines: bool = False, reuse: tuple[str, ...] = ()) -> tuple[str, str]:
+                       debug_lines: bool = False, reuse: tuple[str, ...] = (),
+                       shared: bool = False) -> tuple[str, str]:
     """The emitted LLVM module and the compiler's output before it. `reuse`
     holds the arguments that skip unchanged modules (v4_incremental.Reuse)."""
     if panic not in ("unwind", "abort"):
@@ -580,6 +597,8 @@ def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "
     command.append("std=" + str(std_root()))
     if units:
         command.append("units=on")
+    if shared:
+        command.append("kind=shared")
     if debug_lines:
         command.append(DEBUG_LINES_ARGUMENT)
     command.extend(reuse)
@@ -689,6 +708,9 @@ def main() -> int:
     parser.add_argument("-g", "--debug-lines", action="store_true",
                         help="emit DWARF line tables (V3.5's LB10: a DISubprogram per task and a "
                              "file:line:column on every instruction, imported modules included)")
+    parser.add_argument("--shared", action="store_true",
+                        help="build a DLL (Windows) or .so (Linux) that exports the source's launched "
+                             "@extern_callback tasks, instead of a program")
     parser.add_argument("--with-crates", action="store_true",
                         help="prepend the V4 crates in CRATE_ORDER (crate-sources.manifest) "
                              "to the sources; implies --bootstrap-root")
@@ -707,6 +729,10 @@ def main() -> int:
         # Line tables name the files of one entry's module graph; a flattened
         # input is a temporary file with no source to point back at.
         parser.error("-g needs one entry source: flattened sources (several paths, --with-crates) have no file for line tables")
+    if args.shared and args.incremental:
+        parser.error("--shared cannot be combined with --incremental: cached objects are not position independent")
+    if args.shared and not any(name in (args.target or host_target()) for name in ("-linux", "-windows")):
+        parser.error("--shared builds a DLL for Windows or a .so for Linux")
     if args.incremental and args.debug_lines:
         # Cached module objects carry no record of debug metadata; keep the
         # two apart until the cache key names it.
@@ -802,6 +828,9 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
                 # Report errors from a compile of every body, as a clean build does.
                 reuse = incremental_tool.Reuse()
                 module, compiler_output = compile_units(reuse)
+        elif args.shared:
+            module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode,
+                                 debug_lines=args.debug_lines, shared=True)
         elif args.debug_lines:
             module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode, debug_lines=True)
         elif root_mode != "strict":
@@ -860,8 +889,11 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
                     # -g also reaches Clang: the runtime gets its own line
                     # tables, and on Darwin the driver keeps the module's
                     # (dsymutil) instead of dropping them with the object.
+                    # A library compiles the runtime itself: the cached objects
+                    # are a program's, not position independent.
                     result = checks.run_with_heartbeat(
-                        cached_native_link_command(
+                        [*shared_link_command(clang, llvm_path, args.output, tuple(args.link_input)),
+                         *(("-g",) if args.debug_lines else ())] if args.shared else cached_native_link_command(
                             clang, llvm_path, args.output,
                             extra_cflags=("-g",) if args.debug_lines else (),
                             extra_sources=tuple(str(path) for path in args.link_input),

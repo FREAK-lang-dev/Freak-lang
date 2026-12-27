@@ -63,6 +63,28 @@ task v4_build_llvm_debug_directory() -> word {
     give back directory
 }
 
+-- `kind=shared` emits a shared library: no main is needed or run, the entry
+-- file's launched @extern_callback tasks keep their own names for C callers,
+-- and a `; freak.export NAME` line lists each. Missing means a program.
+task v4_build_llvm_kind_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("kind=")
+}
+
+-- "program", "shared", or the unknown kind that was asked for.
+task v4_build_llvm_kind() -> word {
+    pilot kind = "program"
+    pilot index = 3
+    repeat until index >= process::args_count() {
+        if v4_build_llvm_kind_argument(index) {
+            pilot text = process::arg(index)
+            kind = text.substring(5, text.length() - 5)
+        }
+        index += 1
+    }
+    give back kind
+}
+
 -- `units=on` asks a multi-module build to say which module each emitted
 -- definition belongs to and which modules each module reaches
 -- (v4_build_llvm_units), so an incremental build can key one native object
@@ -109,10 +131,10 @@ task v4_build_llvm_use_graph() -> void {
     if snapshot != "" and project != "" { v4_module_graph_use_lock(snapshot, project) }
 }
 
--- Named arguments (std=, units=, debug=, debugdir=, graph=, project=,
+-- Named arguments (std=, units=, kind=, debug=, debugdir=, graph=, project=,
 -- reuse=, facts=) are skipped when counting positional ones.
 task v4_build_llvm_named_argument(index: int) -> bool {
-    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index) or v4_build_llvm_graph_argument(index) or v4_build_llvm_project_argument(index) or v4_build_llvm_reuse_argument(index)
+    give back v4_build_llvm_std_argument(index) or v4_build_llvm_kind_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index) or v4_build_llvm_graph_argument(index) or v4_build_llvm_project_argument(index) or v4_build_llvm_reuse_argument(index)
 }
 
 -- Tell MIR Build and codegen what the reuse= and facts= arguments say, and
@@ -359,7 +381,9 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         diag_borrowck += 1
     }
     if v4_build_llvm_abort(errors, "borrowck") { give back }
-    pilot entry_diag = v4_codegen_llvm_native_entry_diag(mir)
+    -- A library's main, if it has one, is an ordinary task nothing calls.
+    pilot entry_diag = ""
+    if v4_build_llvm_kind() == "shared" { v4_codegen_llvm_shared_enable() } else { entry_diag = v4_codegen_llvm_native_entry_diag(mir) }
     if entry_diag != "" {
         say "v4-build-stage=entry diagnostics=1"
         say entry_diag
@@ -392,7 +416,7 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         say "v4-native-contract-error=" + native_error
         errors += 1
     }
-    if native_error == "" and v4_codegen_llvm_find_mir_body(mir, "main") < 0 and v4_mir_module_init_body(mir) < 0 {
+    if native_error == "" and v4_build_llvm_kind() == "program" and v4_codegen_llvm_find_mir_body(mir, "main") < 0 and v4_mir_module_init_body(mir) < 0 {
         say "v4-native-contract-error=native build requires task main; add task main() with the code to run"
         errors += 1
     }
@@ -442,6 +466,11 @@ task v4_build_llvm_run() -> void {
     if v4_build_llvm_debug_mode() != "" and v4_build_llvm_debug_mode() != "lines" {
         say "v4-native-contract-error=unsupported V4 debug mode: " + v4_build_llvm_debug_mode() + " (debug=lines is the one mode)"
         v4_build_llvm_abort(1, "debug-mode")
+        give back
+    }
+    if v4_build_llvm_kind() != "program" and v4_build_llvm_kind() != "shared" {
+        say "v4-native-contract-error=unsupported V4 output kind: " + v4_build_llvm_kind() + " (kind=shared is the one kind besides a program)"
+        v4_build_llvm_abort(1, "kind")
         give back
     }
     -- The typed module reader (B1) reads no metadata yet: a line-table
