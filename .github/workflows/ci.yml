@@ -402,15 +402,15 @@ jobs:
       fail-fast: false
       matrix:
         # Ordinary PRs use Linux; direct PE changes also run native Windows.
-        # Full merge-queue and manual runs still qualify all three platforms.
-        os: ${{ fromJSON(needs.scope.outputs.windows == 'true' && '["ubuntu-latest","macos-latest","windows-latest"]' || needs.scope.outputs.win64_pe == 'true' && '["ubuntu-latest","windows-latest"]' || needs.scope.outputs.v3_os) }}
+        # Merge queue and manual runs have both, and macOS in the next job.
+        os: ${{ fromJSON((needs.scope.outputs.windows == 'true' || needs.scope.outputs.win64_pe == 'true') && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
         # As in build-and-test: test steps name their part.
         part: [differential, release-gate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     env:
       FREAK_LTO_CACHE: ${{ github.workspace }}/.lto-cache
-    steps:
+    steps: &irbuilder-steps
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v7
@@ -656,6 +656,28 @@ jobs:
           path: ${{ runner.temp }}/v35-irbuilder-release/
           if-no-files-found: ignore
 
+  # The macOS half of the lane above waits for the macOS build-and-test jobs.
+  # GitHub gives this repository about three Macs at a time and drops a job
+  # that has waited some 22 minutes for one ("not acquired by Runner"), which
+  # used to throw good pull requests out of the merge queue. A job that has
+  # not been created yet cannot time out.
+  irbuilder-differential-macos:
+    name: V3.5 IRBuilder differential (${{ matrix.os }}, ${{ matrix.part }})
+    needs: [scope, build-and-test]
+    if: >-
+      (success() || (github.event_name == 'schedule' && !cancelled())) &&
+      needs.scope.outputs.v3 == 'true' && contains(needs.scope.outputs.v3_os, 'macos-latest')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        part: [differential, release-gate]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      FREAK_LTO_CACHE: ${{ github.workspace }}/.lto-cache
+    steps: *irbuilder-steps
+
   # The ruleset requires "build-and-test (<os>)". This gate reports under
   # that name so a pull request can merge when scope skipped lanes (V4-only
   # changes skip V3; pull requests skip macOS and Windows, which run in the
@@ -669,6 +691,7 @@ jobs:
       - scope
       - build-and-test
       - irbuilder-differential
+      - irbuilder-differential-macos
       - windows-bootstrap-build
       - windows-test-suites-a
       - windows-test-suites-b
@@ -690,6 +713,7 @@ jobs:
           GATE_OS: ${{ matrix.os }}
           BUILD_RESULT: ${{ needs.build-and-test.result }}
           IRBUILDER_RESULT: ${{ needs.irbuilder-differential.result }}
+          IRBUILDER_MAC_RESULT: ${{ needs.irbuilder-differential-macos.result }}
           WINDOWS_RESULTS: >-
             ${{ needs.windows-bootstrap-build.result }}
             ${{ needs.windows-test-suites-a.result }}
@@ -699,7 +723,7 @@ jobs:
         run: |
           read -r -a windows <<< "$WINDOWS_RESULTS"
           echo "scope=$SCOPE_RESULT v3=$RUN_V3 v3_os=$V3_OS windows=$RUN_WINDOWS"
-          echo "build-and-test=$BUILD_RESULT irbuilder=$IRBUILDER_RESULT windows bootstrap/a/b/c=${windows[*]}"
+          echo "build-and-test=$BUILD_RESULT irbuilder=$IRBUILDER_RESULT irbuilder-macos=$IRBUILDER_MAC_RESULT windows bootstrap/a/b/c=${windows[*]}"
           if [[ "$SCOPE_RESULT" != "success" ]]; then
             echo "::error::CI scope did not succeed ($SCOPE_RESULT)"; exit 1
           fi
@@ -709,7 +733,7 @@ jobs:
             for result in "$@"; do [[ "$result" == "$want" ]] || return 1; done
           }
           if [[ "$RUN_V3" == "false" ]]; then
-            if [[ "$BUILD_RESULT" != "skipped" || "$IRBUILDER_RESULT" != "skipped" ]] || ! all_are skipped "${windows[@]}"; then
+            if [[ "$BUILD_RESULT" != "skipped" || "$IRBUILDER_RESULT" != "skipped" || "$IRBUILDER_MAC_RESULT" != "skipped" ]] || ! all_are skipped "${windows[@]}"; then
               echo "::error::V3 lanes were expected to be skipped"; exit 1
             fi
             echo "V4-only pull request: V3 lanes skipped (they run in the merge queue)"
@@ -723,6 +747,11 @@ jobs:
           fi
           if [[ "$IRBUILDER_RESULT" != "success" ]]; then
             echo "::error::V3.5 IRBuilder differential did not pass ($IRBUILDER_RESULT)"; exit 1
+          fi
+          mac_wanted=skipped
+          if [[ "$V3_OS" == *'"macos-latest"'* ]]; then mac_wanted=success; fi
+          if [[ "$IRBUILDER_MAC_RESULT" != "$mac_wanted" ]]; then
+            echo "::error::V3.5 IRBuilder differential on macOS: wanted $mac_wanted, got $IRBUILDER_MAC_RESULT"; exit 1
           fi
           if [[ "$RUN_WINDOWS" == "true" ]]; then
             if ! all_are success "${windows[@]}"; then
