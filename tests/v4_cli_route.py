@@ -60,7 +60,7 @@ BROKEN_RENDERED = """error: local declaration type mismatch
 10 | \tpilot x: int = "nope"
    | \t^^^^^^^^^^^^^^^^^^^^^ x expects int but got word
 
-FREAK V4 preview: 1 error after the mir stage; no program was produced
+FREAK V4: 1 error after the mir stage; no program was produced
 """
 
 SCRIPT = """pilot greeting = "V3_SCRIPT_OK"
@@ -82,7 +82,7 @@ error: unexpected token at top level
 note: V4 builds use the strict root scope (bible 17.4): only declarations and fixed pilot constants sit at top level.
       A V3-style script runs root statements; move them into task main(), or pass --bootstrap-root to run them in source order.
 
-FREAK V4 preview: 2 errors after the parse stage; no program was produced
+FREAK V4: 2 errors after the parse stage; no program was produced
 """
 
 
@@ -244,7 +244,7 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
 
     # check: frontend only, no output written.
     result = freak("check", "ok.fk", "--v4")
-    assert text(result.stdout) == "FREAK V4 preview: checked ok.fk\n", result
+    assert text(result.stdout) == "FREAK V4: checked ok.fk\n", result
     checks.append("check --v4")
 
     # --emit-llvm: default .ll name, then one module per native target triple
@@ -299,7 +299,7 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     assert text(result.stdout) == "V4_PROJECT_OK\n", result
     links()
     result = project_freak("check", "--v4", f"--manifest-path={project / 'hangar.toml'}", cwd=work)
-    assert text(result.stdout) == f"FREAK V4 preview: checked {project.resolve() / 'src' / 'main.fk'}\n", text(result.stdout)
+    assert text(result.stdout) == f"FREAK V4: checked {project.resolve() / 'src' / 'main.fk'}\n", text(result.stdout)
     checks.append("project build/run/check --v4 use the hangar.toml entry (from a subdirectory and with --manifest-path)")
 
     # freak test --v4: each test is built by `freak build SOURCE --v4` and run;

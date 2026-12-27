@@ -330,7 +330,7 @@ def verify(cli: Path, env: dict[str, str], work: Path) -> list[str]:
     assert output == EXPECTED, output
     # A second project outside the first: the walk starts at the source.
     output = freak("check", str(v4 / "src/main.fk"), "--v4", cwd=work, env=offline, stdout_only=True)
-    assert output == f"FREAK V4 preview: checked {v4 / 'src/main.fk'}\n", output
+    assert output == f"FREAK V4: checked {v4 / 'src/main.fk'}\n", output
     # Through a link the source is still the declared one, spelled whole.
     (work / "linked-src").symlink_to(v4 / "src", target_is_directory=True)
     linked = work / f"linked{'.exe' if os.name == 'nt' else ''}"

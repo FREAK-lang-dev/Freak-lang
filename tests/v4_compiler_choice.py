@@ -15,7 +15,7 @@ import re
 import subprocess
 
 # Printed by the V4 launcher's check, never by V3.5.
-V4_MARK = "FREAK V4 preview:"
+V4_MARK = "FREAK V4:"
 NOTE = "note: using V3.5: "
 SUFFIX = ".exe" if os.name == "nt" else ""
 
