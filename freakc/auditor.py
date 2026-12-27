@@ -22,6 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import trust_audit
 from .lexer import Lexer, LexerError, TokenType
 from .parser import (
     Annotation,
@@ -405,7 +406,8 @@ def audit_science(paths: List[Path]) -> int:
 
 def audit_trust(paths: List[Path]) -> int:
     """
-    List every 'trust me' block with file, line, honor level, and reason.
+    List every 'trust me' block with file, line, honor level and reason, the
+    calls to C inside it, and the calls to C outside every block.
     Returns 0 (always informational).
     """
     fk_files = _gather_fk_files(paths)
@@ -413,24 +415,19 @@ def audit_trust(paths: List[Path]) -> int:
         print("No .fk files found.")
         return 1
 
-    all_entries: List[TrustMeEntry] = []
-    for path in fk_files:
-        source = path.read_text(encoding="utf-8")
-        file_str = str(path)
-        trust_lines = _find_trust_me_lines(source)
-        try:
-            program = Parser.from_source(source)
-        except ParseError:
-            continue
-        all_entries.extend(_collect_trust_me(program, source, file_str))
-
-    if not all_entries:
+    audited = trust_audit.audit({str(path): path.read_text(encoding="utf-8") for path in fk_files})
+    blocks = [block for entry in audited for block in entry.blocks]
+    if blocks:
+        print(f"Found {len(blocks)} 'trust me' block(s):\n")
+        for block in blocks:
+            print(block)
+    else:
         print("No 'trust me' blocks found.")
-        return 0
-
-    print(f"Found {len(all_entries)} 'trust me' block(s):\n")
-    for entry in all_entries:
-        print(entry)
+    bare = [(entry.file, call) for entry in audited for call in entry.bare_calls]
+    if bare:
+        print(f"\n{len(bare)} call(s) to C outside 'trust me' (V4 refuses these, except in std and V3.5 packages):\n")
+        for file, call in bare:
+            print(f"  {file}:{call.line}: {call.name}")
     return 0
 
 
