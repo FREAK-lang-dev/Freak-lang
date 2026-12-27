@@ -25,7 +25,7 @@ def build() -> tuple[Path, dict[str, Path]]:
     clang = shutil.which("clang")
     if not clang:
         raise SystemExit("clang is required")
-    lexer = "src/compiler/v4/crates/freak_lex/src/lib.fk"
+    lexer = "src/compiler/v4/airframe/freak_lex/src/lib.fk"
     crates = [ROOT / path for path in frontends.CRATES[:frontends.CRATES.index(lexer) + 1]]
     entry = HERE / "server.fk"
     sources = [*crates, HERE / "index.fk", HERE / "query.fk", HERE / "impact.fk", entry]

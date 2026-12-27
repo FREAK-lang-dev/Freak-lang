@@ -280,11 +280,11 @@ class PureGateTests(unittest.TestCase):
     def test_shadow_namespace_source_branches_preserve_zero_builtin_identity(self):
         rows = {row["name"]:row for row in gate.contract_cases()}
         core = fixture_core_source_root()
-        ty_source = (core / "src/compiler/v4/crates/freak_ty/src/lib.fk").read_text()
-        parse_source = (core / "src/compiler/v4/crates/freak_parse/src/lib.fk").read_text()
-        hir_source = (core / "src/compiler/v4/crates/freak_hir/src/lib.fk").read_text()
-        builder = (core / "src/compiler/v4/crates/freak_mir_build/src/lib.fk").read_text()
-        llvm = (core / "src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk").read_text()
+        ty_source = (core / "src/compiler/v4/airframe/freak_ty/src/lib.fk").read_text()
+        parse_source = (core / "src/compiler/v4/airframe/freak_parse/src/lib.fk").read_text()
+        hir_source = (core / "src/compiler/v4/airframe/freak_hir/src/lib.fk").read_text()
+        builder = (core / "src/compiler/v4/airframe/freak_mir_build/src/lib.fk").read_text()
+        llvm = (core / "src/compiler/v4/airframe/freak_codegen/src/lib.fk").read_text()
         with bootstrap_fixture_types() as (Parser, _):
             constants = {"v4_tok_keyword":"Keyword", "v4_node_const":"ConstDecl", "v4_hir_const":"Const"}
             root = rows["root-process"]
@@ -366,7 +366,7 @@ class PureGateTests(unittest.TestCase):
                 fallback = source_task_ast(Parser, builder, "v4_mir_lower_expr_expected").body.statements[-1]
                 self.assertEqual(fallback.value.args[2].name,"v4_mir_rvalue_unknown")
                 native = source_task_ast(Parser, llvm, "v4_codegen_llvm_native_rvalue_error")
-                mir_source = (core / "src/compiler/v4/crates/freak_mir/src/lib.fk").read_text()
+                mir_source = (core / "src/compiler/v4/airframe/freak_mir/src/lib.fk").read_text()
                 constants = {node.name:node.value.value for node in Parser.from_source(mir_source.split("\ntask ",1)[0]).statements
                              if type(node).__name__ == "PilotDecl" and type(node.value).__name__ == "StrLit"}
                 constants["v4_codegen_llvm_active_owned_mir"] = 0
@@ -377,8 +377,8 @@ class PureGateTests(unittest.TestCase):
         self.assertEqual(case["mode"], "native-reject")
         self.assertEqual(case["source"], "extern [C] { task freak_v4_fs_read() -> std::ffi::c_isize }\ntask main() -> int { give back 0 }\n")
         core = fixture_core_source_root()
-        ty_source = (core / "src/compiler/v4/crates/freak_ty/src/lib.fk").read_text()
-        llvm = (core / "src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk").read_text()
+        ty_source = (core / "src/compiler/v4/airframe/freak_ty/src/lib.fk").read_text()
+        llvm = (core / "src/compiler/v4/airframe/freak_codegen/src/lib.fk").read_text()
         with bootstrap_fixture_types() as (Parser, _):
             constants = {"v4_ty_unknown":"<unknown>","v4_ty_int":"int","v4_ty_void":"void"}
             normalize = source_task_ast(Parser, ty_source, "v4_ty_normalize_ffi_alias_type")
@@ -444,10 +444,10 @@ class PureGateTests(unittest.TestCase):
         self.assertEqual(case["identity"], "builtin::system::process_arg")
         self.assertEqual(case["source"], "task inspect(process: int) -> int { give back process::arg(1) }\ntask main() -> int { give back inspect(0) }\n")
         core = fixture_core_source_root()
-        builder = (core / "src/compiler/v4/crates/freak_mir_build/src/lib.fk").read_text()
-        llvm = (core / "src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk").read_text()
-        mir = (core / "src/compiler/v4/crates/freak_mir/src/lib.fk").read_text()
-        ty_source = (core / "src/compiler/v4/crates/freak_ty/src/lib.fk").read_text()
+        builder = (core / "src/compiler/v4/airframe/freak_mir_build/src/lib.fk").read_text()
+        llvm = (core / "src/compiler/v4/airframe/freak_codegen/src/lib.fk").read_text()
+        mir = (core / "src/compiler/v4/airframe/freak_mir/src/lib.fk").read_text()
+        ty_source = (core / "src/compiler/v4/airframe/freak_ty/src/lib.fk").read_text()
         with bootstrap_fixture_types() as (Parser, _):
             tasks = Parser.from_source(case["source"]).statements
             self.assertEqual([(node.name, [p.name for p in node.params]) for node in tasks], [("inspect", ["process"]), ("main", [])])
@@ -597,7 +597,7 @@ class PureGateTests(unittest.TestCase):
             old_source = old_source.replace(chunks, '"' + text + '"')
         core = fixture_core_source_root()
         names = [name for name in gate.source_names()
-                 if name.startswith("src/compiler/v4/crates/") and name.endswith("/src/lib.fk")]
+                 if name.startswith("src/compiler/v4/airframe/") and name.endswith("/src/lib.fk")]
         self.assertEqual(len(names), 23)
         with bootstrap_fixture_types() as (Parser, TypeChecker):
             programs = [Parser.from_source((core / name).read_text()) for name in names]
@@ -723,7 +723,7 @@ class PureGateTests(unittest.TestCase):
 
     def test_native_entry_source_emits_explicit_c_calling_convention(self):
         core = fixture_core_source_root()
-        source = (core / "src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk").read_text()
+        source = (core / "src/compiler/v4/airframe/freak_codegen/src/lib.fk").read_text()
         with bootstrap_fixture_types() as (Parser, _):
             convention = source_task_ast(Parser, source, "v4_codegen_llvm_calling_convention")
             entry = source_task_ast(Parser, source, "v4_codegen_llvm_native_entry")
@@ -785,7 +785,7 @@ class PureGateTests(unittest.TestCase):
                     gate.validate_module(module, name)
 
     def test_unconditional_word_declaration_does_not_admit_legacy_use(self):
-        source = (fixture_core_source_root() / "src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk").read_text()
+        source = (fixture_core_source_root() / "src/compiler/v4/airframe/freak_codegen/src/lib.fk").read_text()
         with bootstrap_fixture_types() as (Parser, _):
             declarations = source_task_ast(Parser, source, "v4_codegen_llvm_word_runtime_declarations")
         emitted = evaluate_source_branch(declarations, (), {}, {})
@@ -990,7 +990,7 @@ class PureGateTests(unittest.TestCase):
         original = base / "original"; original.mkdir()
         names = [*gate.OWNED_NAMES, gate.SUPPORT_NAME, gate.GUARD_NAME,
                  gate.CRATE_MANIFEST, gate.RUNTIME_MANIFEST,
-                 *("src/compiler/v4/crates/" + crate + "/src/lib.fk" for crate in gate.CRATES),
+                 *("src/compiler/v4/airframe/" + crate + "/src/lib.fk" for crate in gate.CRATES),
                  *("freakc/runtime/" + name for name in (*gate.RUNTIME_SOURCES, *gate.RUNTIME_HEADERS)),
                  *gate.RUNTIME_VENDOR_HEADERS, "freakc/__main__.py", gate.RUNTIME_INVENTORY_READER]
         real_metadata = (gate.SUPPORT_NAME, gate.CRATE_MANIFEST, gate.RUNTIME_MANIFEST, gate.RUNTIME_INVENTORY_READER)
@@ -1009,7 +1009,7 @@ class PureGateTests(unittest.TestCase):
         self.assertEqual(gate.runtime_input_names(gate.ROOT),
                          tuple("freakc/runtime/" + name for name in (*gate.RUNTIME_SOURCES, *gate.RUNTIME_HEADERS)) + gate.RUNTIME_VENDOR_HEADERS)
         self.assertEqual(tuple((gate.ROOT / gate.CRATE_MANIFEST).read_text().splitlines()),
-                         tuple("crates/" + crate + "/src/lib.fk" for crate in gate.CRATES))
+                         tuple("airframe/" + crate + "/src/lib.fk" for crate in gate.CRATES))
         self.assertEqual((len(gate.CRATES), len(gate.RUNTIME_SOURCES), len(gate.RUNTIME_HEADERS), len(gate.RUNTIME_VENDOR_HEADERS)), (23, 8, 15, 6))
         for name in (gate.CRATE_MANIFEST, gate.RUNTIME_MANIFEST, gate.RUNTIME_INVENTORY_READER, *gate.RUNTIME_VENDOR_HEADERS):
             self.assertIn(name, names)

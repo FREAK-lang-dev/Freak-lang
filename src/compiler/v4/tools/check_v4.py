@@ -28,10 +28,25 @@ CRATE_SOURCE_PATHS = tuple(
     .read_text(encoding="utf-8").splitlines()
 )
 if (not CRATE_SOURCE_PATHS or len(set(CRATE_SOURCE_PATHS)) != len(CRATE_SOURCE_PATHS)
-        or any(not re.fullmatch(r"crates/freak_[a-z_]+/src/lib\.fk", path)
+        or any(not re.fullmatch(r"airframe/freak_[a-z_]+/src/lib\.fk", path)
                for path in CRATE_SOURCE_PATHS)):
     raise RuntimeError("invalid authoritative V4 crate source inventory")
 CRATE_ORDER = [Path(path).parts[1] for path in CRATE_SOURCE_PATHS]
+
+
+# The frozen list names the pinned commit's files. That commit is from before
+# crates/ became airframe/ and freak_codegen_llvm became freak_codegen; these
+# go away when the pin moves past the rename.
+FROZEN_CRATE_FOLDER = "crates/"
+FROZEN_CRATE_NAMES = {"freak_codegen_llvm": "freak_codegen"}
+
+
+def current_crate_path(frozen: str) -> str:
+    """Where a crate of the frozen bootstrap list lives in today's tree."""
+    path = "airframe/" + frozen.removeprefix(FROZEN_CRATE_FOLDER)
+    for old, new in FROZEN_CRATE_NAMES.items():
+        path = path.replace(f"/{old}/", f"/{new}/")
+    return path
 
 
 def repo_root() -> Path:
@@ -44,7 +59,7 @@ def repo_root() -> Path:
 
 ROOT = repo_root()
 V4_ROOT = ROOT / "src" / "compiler" / "v4"
-CRATES_ROOT = V4_ROOT / "crates"
+CRATES_ROOT = V4_ROOT / "airframe"
 TESTS_ROOT = V4_ROOT / "tests"
 RUNTIME_ROOT = ROOT / "freakc" / "runtime"
 RUNTIME_BUILD_ROOT = ROOT / "build" / "v4_smoke"
@@ -340,7 +355,7 @@ CRATE_BOUNDARY_REQUIRED = {
         ("Runtime MIR cleanup sealing", "v4_mir_runtime_seal(mir_id)"),
         ("Runtime MIR release", "task v4_mir_transform_release() -> void {"),
     ],
-    "freak_codegen_llvm": [
+    "freak_codegen": [
         ("Runtime MIR handoff", "error = v4_mir_transform_runtime(file_id, mir_id, borrow_id)"),
         ("Runtime MIR cleanup edge lowering", "v4_mir_runtime_cleanup_edge_target("),
         ("Runtime MIR return cleanup lowering", "v4_mir_runtime_return_cleanup_first("),
@@ -510,7 +525,7 @@ CRATE_BOUNDARY_FORBIDDEN = {
     ],
     # Architecture lane A1 and A3: codegen reads no syntax and makes no HIR,
     # Resolve or expansion calls. It receives MIR, Meiya and TY facts only.
-    "freak_codegen_llvm": [
+    "freak_codegen": [
         ("lexer access", "v4_lex_"),
         ("parser access", "v4_parse_"),
         ("token kind access", "v4_tok_"),
@@ -14361,7 +14376,7 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
         if removed:
             details.append("removed=" + ",".join(removed))
         violations.append(
-            "boundary violation: freak_codegen_llvm TY name lookup allowlist drift: " + " ".join(details)
+            "boundary violation: freak_codegen TY name lookup allowlist drift: " + " ".join(details)
         )
 
     # A1 impl/doctrine methods: TY reads HIR method facts, not member tokens.
@@ -14479,7 +14494,7 @@ def check_crate_boundaries() -> None:
     violations.extend(mir_transform_meiya_query_violations(read_text(crate_path("freak_mir_transform"))))
     violations.extend(
         architecture_lane_violations(
-            read_text(crate_path("freak_ty")), read_text(crate_path("freak_codegen_llvm"))
+            read_text(crate_path("freak_ty")), read_text(crate_path("freak_codegen"))
         )
     )
     violations.extend(
@@ -14532,11 +14547,11 @@ def check_crate_boundaries() -> None:
     if not mir_index < mir_build_index < borrowck_index:
         violations.append("boundary violation: crate order must be freak_mir < freak_mir_build < freak_borrowck")
     transform_index = CRATE_ORDER.index("freak_mir_transform")
-    if not borrowck_index < transform_index < CRATE_ORDER.index("freak_codegen_llvm"):
-        violations.append("boundary violation: crate order must be freak_borrowck < freak_mir_transform < freak_codegen_llvm")
+    if not borrowck_index < transform_index < CRATE_ORDER.index("freak_codegen"):
+        violations.append("boundary violation: crate order must be freak_borrowck < freak_mir_transform < freak_codegen")
     frozen_paths = read_text(V4_ROOT / "bootstrap-sources.manifest").splitlines()
     remaining = iter(CRATE_SOURCE_PATHS)
-    if not all(path in remaining for path in frozen_paths):
+    if not all(current_crate_path(path) in remaining for path in frozen_paths):
         violations.append(
             "boundary violation: frozen bootstrap-sources.manifest must stay an ordered subsequence of crate-sources.manifest"
         )
@@ -14563,7 +14578,7 @@ def check_crate_boundaries() -> None:
 
     # These are the production post-build consumers. The editor's transitional
     # source-view dependency is documented separately and intentionally allowed.
-    for consumer in ("freak_borrowck", "freak_mir_transform", "freak_codegen_llvm", "freak_query", "freak_snapshot"):
+    for consumer in ("freak_borrowck", "freak_mir_transform", "freak_codegen", "freak_query", "freak_snapshot"):
         consumer_text = read_text(crate_path(consumer))
         consumer_tasks = re.findall(
             r"(?m)^task\s+([A-Za-z0-9_]+)\s*\(", consumer_text
@@ -19351,7 +19366,7 @@ NATIVE_LEND_SIGNATURE = re.compile(r"^task (\w+)(<[^>]*>)?\((.*)\) ->", re.MULTI
 @functools.lru_cache(maxsize=1)
 def native_c_library_names() -> frozenset[str]:
     """The C names codegen gives a FREAK task a private symbol for."""
-    codegen = (V4_ROOT / "crates" / "freak_codegen_llvm" / "src" / "lib.fk").read_text(encoding="utf-8")
+    codegen = (V4_ROOT / "airframe" / "freak_codegen" / "src" / "lib.fk").read_text(encoding="utf-8")
     body = codegen.split("task v4_codegen_llvm_c_library_names() -> word {", 1)[1].split("\n}\n", 1)[0]
     return frozenset(" ".join(re.findall(r'"([^"]*)"', body)).split())
 

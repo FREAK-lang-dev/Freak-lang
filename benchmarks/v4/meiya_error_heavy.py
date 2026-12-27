@@ -35,7 +35,7 @@ CRATES = (
     "freak_span", "freak_diag", "freak_macro_api", "freak_arena", "freak_intern",
     "freak_session", "freak_target", "freak_lex", "freak_parse", "freak_expand",
     "freak_hir", "freak_resolve", "freak_ty", "freak_mir", "freak_mir_build",
-    "freak_borrowck", "freak_mir_transform", "freak_codegen_llvm", "freak_query",
+    "freak_borrowck", "freak_mir_transform", "freak_codegen", "freak_query",
     "freak_driver", "freak_editor", "freak_snapshot", "freak_lsp",
 )
 STAGE = re.compile(r"v4-build-stage=(\w+) diagnostics=(\d+)")
@@ -153,7 +153,7 @@ def main() -> int:
         "synthetic": {},
     }
     for crate in CRATES:
-        source = V4 / "crates" / crate / "src/lib.fk"
+        source = V4 / "airframe" / crate / "src/lib.fk"
         row = run_one(probe, source, memory, args.timeout)
         row["source_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
         row["lines"] = source.read_text(encoding="utf-8").count("\n")

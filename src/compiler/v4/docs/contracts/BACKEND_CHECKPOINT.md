@@ -300,7 +300,7 @@ files; executing it exits 6 with empty stdout/stderr, as `f0(1, 2)` requires.
 
 ### Module and body memory
 
-`freak_codegen_llvm` now collects borrowed fragments and calls `word_join`
+`freak_codegen` now collects borrowed fragments and calls `word_join`
 once for module assembly, body assembly, complete rvalue trees, globals,
 literal escaping, mangled names and argument/parameter lists. Joining releases
 the scratch array without consuming the retained words. A recursive rvalue
@@ -602,7 +602,7 @@ freak_ty did not finish MIR.
 | freak_mir | 139 | 162 | 1,373 | Meiya finished |
 | freak_mir_build | 17 | 28 | 1,989 | Meiya finished |
 | freak_borrowck | 180 | 191 | 1,376 | Meiya finished |
-| freak_codegen_llvm | 39 | 55 | 758 | Meiya finished |
+| freak_codegen | 39 | 55 | 758 | Meiya finished |
 | freak_query | 27 | 33 | 169 | Meiya finished |
 | freak_driver | 6 | 6 | 103 | Meiya finished |
 | freak_editor | 51 | 61 | 62 | Meiya finished |

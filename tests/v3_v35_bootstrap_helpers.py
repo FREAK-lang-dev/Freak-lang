@@ -92,7 +92,7 @@ def main() -> int:
                 print('PASS',backend,name,flush=True)
             for name,(program,diagnostic,profile) in NEGATIVE.items():
                 if name=='matching_filename':
-                    source=root/f'{backend}/src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk'
+                    source=root/f'{backend}/src/compiler/v4/airframe/freak_codegen/src/lib.fk'
                     source.parent.mkdir(parents=True)
                 else:
                     source=root/f'{backend}_{name}.fk'

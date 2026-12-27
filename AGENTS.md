@@ -528,7 +528,7 @@ V4 crate order is defined in `src/compiler/v4/tools/check_v4.py`. Core boundarie
 | `freak_mir` | Built-MIR representation, places, drops, diagnostics, and snapshots |
 | `freak_mir_build` | HIR/TY-to-Built-MIR construction and CFG lowering |
 | `freak_borrowck` | Meiya loans, moves, lifetimes, and ownership analysis |
-| `freak_codegen_llvm` | LLVM lowering and backend contracts |
+| `freak_codegen` | LLVM lowering and backend contracts |
 | `freak_query` | memoized storage and invalidation graph mechanics |
 | `freak_driver` | orchestration, not editor/snapshot ownership |
 | `freak_editor` | semantic, hover, definition, symbol, completion facts |

@@ -11,16 +11,16 @@ on:
     paths:
       - "formal/**"
       - "tests/v4_safety/**"
-      - "src/compiler/v4/crates/freak_borrowck/**"
-      - "src/compiler/v4/crates/freak_mir_build/**"
+      - "src/compiler/v4/airframe/freak_borrowck/**"
+      - "src/compiler/v4/airframe/freak_mir_build/**"
       - ".github/workflows/formal.yml"
   pull_request:
     branches: [main]
     paths:
       - "formal/**"
       - "tests/v4_safety/**"
-      - "src/compiler/v4/crates/freak_borrowck/**"
-      - "src/compiler/v4/crates/freak_mir_build/**"
+      - "src/compiler/v4/airframe/freak_borrowck/**"
+      - "src/compiler/v4/airframe/freak_mir_build/**"
       - ".github/workflows/formal.yml"
   workflow_dispatch:
 

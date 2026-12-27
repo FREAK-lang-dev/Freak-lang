@@ -19,12 +19,12 @@ class CiScope(unittest.TestCase):
     def test_unscoped_events_always_run_v3(self) -> None:
         for event in ("push", "schedule", "workflow_dispatch"):
             with self.subTest(event=event):
-                self.assertTrue(ci_scope.needs_v3(event, ["src/compiler/v4/crates/a.fk"])[0])
+                self.assertTrue(ci_scope.needs_v3(event, ["src/compiler/v4/airframe/a.fk"])[0])
                 self.assertTrue(ci_scope.needs_v3(event, None)[0])
 
     def test_v4_only_merge_group_skips_v3(self) -> None:
-        self.assertFalse(ci_scope.needs_v3("merge_group", ["src/compiler/v4/crates/a.fk"])[0])
-        self.assertTrue(ci_scope.needs_v3("merge_group", ["src/compiler/v4/crates/a.fk", "std/json.fk"])[0])
+        self.assertFalse(ci_scope.needs_v3("merge_group", ["src/compiler/v4/airframe/a.fk"])[0])
+        self.assertTrue(ci_scope.needs_v3("merge_group", ["src/compiler/v4/airframe/a.fk", "std/json.fk"])[0])
         self.assertTrue(ci_scope.needs_v3("merge_group", None)[0])
         self.assertTrue(ci_scope.needs_v3("merge_group", [])[0])
 
@@ -42,7 +42,7 @@ class CiScope(unittest.TestCase):
 
     def test_v4_only_pull_request_skips_v3(self) -> None:
         files = [
-            "src/compiler/v4/crates/freak_mir/src/lib.fk",
+            "src/compiler/v4/airframe/freak_mir/src/lib.fk",
             "src/compiler/v4/tests/mir_smoke.fk",
             "src/compiler/v4/examples/hello.fk",
             "src/compiler/v4/tools/check_v4.py",
@@ -88,7 +88,7 @@ class CiScope(unittest.TestCase):
     def test_main_writes_github_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             files = Path(tmp) / "files.txt"
-            files.write_text("src/compiler/v4/crates/a.fk\n", encoding="utf-8")
+            files.write_text("src/compiler/v4/airframe/a.fk\n", encoding="utf-8")
             output = Path(tmp) / "out.txt"
             import os
 

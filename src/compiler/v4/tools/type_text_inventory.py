@@ -20,8 +20,8 @@ import subprocess
 import sys
 
 V4 = Path(__file__).resolve().parents[1]
-CRATES = V4 / "crates"
-CONSUMERS = ("freak_mir", "freak_mir_build", "freak_borrowck", "freak_codegen_llvm")
+CRATES = V4 / "airframe"
+CONSUMERS = ("freak_mir", "freak_mir_build", "freak_borrowck", "freak_codegen")
 
 # MIR accessors that hand a type spelling to later stages.
 MIR_TYPE_ACCESSORS = (

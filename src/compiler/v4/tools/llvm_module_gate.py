@@ -1,6 +1,6 @@
 """Round-trip gate for the typed LLVM module (backend delivery lane, B1).
 
-Until lowering builds the typed module in `freak_codegen_llvm` directly, the
+Until lowering builds the typed module in `freak_codegen` directly, the
 V4 compiler's `module-check` mode reads the text codegen emits into the
 module, runs the module's structural checks (unique symbols and named
 types, defined named types, one terminator per block, every operand defined

@@ -59,7 +59,7 @@ flowchart TD
     MirLower --> Mir["freak_mir<br/>MIR Representation"]
     Mir --> Borrow["Meiya<br/>Borrow + Lifetime Analysis"]
     Borrow --> Opt["MIR Optimizations<br/>Drop Elab + Const Eval"]
-    Opt --> Llvm["freak_codegen_llvm<br/>LLVM IR + Objects"]
+    Opt --> Llvm["freak_codegen<br/>LLVM IR + Objects"]
     Source --> Query["00-Unit Query Engine<br/>Memoized Database"]
     Lex --> Query
     Parse --> Query
@@ -967,7 +967,7 @@ src/
   compiler/
     v4/
       README.md
-      crates/
+      airframe/
         freak_span/
           src/lib.fk
         freak_diag/
@@ -1000,7 +1000,7 @@ src/
           src/lib.fk
         freak_query/
           src/lib.fk
-        freak_codegen_llvm/
+        freak_codegen/
           src/lib.fk
         freak_target/
           src/lib.fk
@@ -1040,7 +1040,7 @@ flowchart LR
     Ty --> MirBuild
     Mir["freak_mir"] --> MirBuild
     Mir --> Borrow["freak_borrowck"]
-    Borrow --> Codegen["freak_codegen_llvm"]
+    Borrow --> Codegen["freak_codegen"]
     Target["freak_target"] --> Codegen
     Query["freak_query"] --> Lsp["freak_lsp"]
     Query --> Driver["freak_driver"]
@@ -1054,7 +1054,7 @@ Forbidden dependencies:
 - `freak_hir` must not depend on LLVM.
 - `freak_ty` must not depend on codegen.
 - `freak_lsp` must not own compiler logic.
-- `freak_codegen_llvm` must not parse source text.
+- `freak_codegen` must not parse source text.
 
 If a crate needs a fact from a later layer, the design is wrong.
 
@@ -1151,9 +1151,9 @@ textDocument/publishDiagnostics
 
 No hidden mini-parser. No duplicate type checker. The LSP is the compiler, viewed through an editor window.
 
-## `freak_codegen_llvm`
+## `freak_codegen`
 
-`freak_codegen_llvm` converts verified MIR to LLVM IR, emits debug info, emits target ABI-compatible layouts and calls, links object files/native libraries/compiler-builtins/platform runtimes, and supports AOT, JIT, cross compilation, and optimization levels.
+`freak_codegen` converts verified MIR to LLVM IR, emits debug info, emits target ABI-compatible layouts and calls, links object files/native libraries/compiler-builtins/platform runtimes, and supports AOT, JIT, cross compilation, and optimization levels.
 
 It must not infer types, resolve names, inspect AST nodes, or implement narrative language rules. Codegen is a backend, not the compiler brain.
 
@@ -1646,7 +1646,7 @@ The wrapper owns the invariant. The extern declaration owns only the ABI fact.
 
 ## LLVM Lowering
 
-`freak_codegen_llvm` translates extern calls as raw LLVM declarations and calls.
+`freak_codegen` translates extern calls as raw LLVM declarations and calls.
 
 HIR:
 
@@ -2271,7 +2271,7 @@ The same source edit can serve an editor hover in milliseconds and a full optimi
 
 ## Phase V4-A: Skeleton and Source Infrastructure
 
-- Create `src/compiler/v4/crates`.
+- Create `src/compiler/v4/airframe`.
 - Implement `freak_span`, `freak_diag`, `freak_intern`.
 - Implement source database and line index.
 - Add query engine prototype with dependency recording.

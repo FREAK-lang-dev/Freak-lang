@@ -297,8 +297,8 @@ class ScalarSumOracle(unittest.TestCase):
         from freakc.parser import Parser
         root = Path(gate.__file__).resolve().parents[1]
         fixture = Parser.from_source((root/'src/compiler/v4/tests/scalar_sum_operator_smoke.fk').read_text())
-        target = Parser.from_source((root/'src/compiler/v4/crates/freak_target/src/lib.fk').read_text())
-        llvm = Parser.from_source((root/'src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk').read_text())
+        target = Parser.from_source((root/'src/compiler/v4/airframe/freak_target/src/lib.fk').read_text())
+        llvm = Parser.from_source((root/'src/compiler/v4/airframe/freak_codegen/src/lib.fk').read_text())
         def task(program, name):
             return next(node for node in program.statements if type(node).__name__=='TaskDecl' and node.name==name)
         make_target=task(target,'v4_target_spec_new')
@@ -336,7 +336,7 @@ class ScalarSumOracle(unittest.TestCase):
         from freakc.parser import Parser
         from freakc.type_checker import TypeChecker
         root = Path(gate.__file__).resolve().parents[1]
-        programs=[Parser.from_source(path.read_text()) for path in sorted((root/'src/compiler/v4/crates').glob('*/src/lib.fk'))]
+        programs=[Parser.from_source(path.read_text()) for path in sorted((root/'src/compiler/v4/airframe').glob('*/src/lib.fk'))]
         # This task writes the closed sums' fixed type definitions.
         target_name='v4_codegen_llvm_new_sum_records'
         target=next(node for program in programs for node in program.statements if type(node).__name__=='TaskDecl' and node.name==target_name)

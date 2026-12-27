@@ -1,6 +1,6 @@
 # Code generation
 
-`crates/freak_codegen_llvm` turns Runtime MIR into one LLVM IR module per
+`airframe/freak_codegen` turns Runtime MIR into one LLVM IR module per
 build. Everything after that, from IR to a native or wasm binary, belongs to
 the backend tools in this directory: Clang today, the in-process LLVM bridge
 (backend lane B2) as a checked alternative, and RAILGUN as FREAK's own
@@ -192,7 +192,7 @@ callbacks).
 
 ## Runnable LLVM Scalar Checkpoint
 
-`freak_codegen_llvm` now emits entry-block storage per MIR local identity,
+`freak_codegen` now emits entry-block storage per MIR local identity,
 parameter stores, local loads, initializer/assignment stores, computed branch
 conditions, and complete scalar bodies. Internal LLVM values use dotted names
 so source names cannot collide with block labels or temporaries. Sibling scopes
@@ -472,7 +472,7 @@ ownership audits.
 
 ### C variadic calls and C-width callbacks
 
-The C call plan in `freak_codegen_llvm` covers the calls a FREAK-signature
+The C call plan in `freak_codegen` covers the calls a FREAK-signature
 shim cannot: a direct call to a variadic extern declaration, and any call
 through an extern function pointer whose spelled parameters or return use a
 C width (`c_int`, `c_uint`, `c_long`, `c_ulong`, `c_short`, `c_ushort`,

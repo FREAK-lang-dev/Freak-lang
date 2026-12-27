@@ -31,7 +31,7 @@ import sys
 import v4_compiler_choice
 import v4_package_route
 
-# The four native freak_target triples (src/compiler/v4/crates/freak_target).
+# The four native freak_target triples (src/compiler/v4/airframe/freak_target).
 # Literal on purpose: the test pins the CLI contract, not the crate's list.
 NATIVE_TRIPLES = (
     "x86_64-unknown-linux-gnu",

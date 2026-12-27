@@ -1954,7 +1954,7 @@ class FrozenRuntimeInventory(unittest.TestCase):
         self.repo = self.work / "repo"
         from freakc.v4_native_runtime import SOURCE_NAMES, RUNTIME_FILE_NAMES
         self.sources, self.runtime_names = SOURCE_NAMES, RUNTIME_FILE_NAMES
-        self.transform_crate = self.repo / "src/compiler/v4/crates/freak_mir_transform/src/lib.fk"
+        self.transform_crate = self.repo / "src/compiler/v4/airframe/freak_mir_transform/src/lib.fk"
         self.transform_crate.parent.mkdir(parents=True)
         self.transform_crate.touch()
         runtime = self.repo / "freakc/runtime"

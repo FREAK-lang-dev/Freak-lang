@@ -2238,12 +2238,12 @@ def audit_conformance(paths: List[Path]) -> int:
         ),
         # V4 lowers the same expression bodies (tier 4, V3.5 0.16.1 additions).
         "V4 MIR": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk",
             ("v4_mir_word_plan_expr", "v4_hir_word_interp_expression_like(",
              "unterminated interpolation expression"),
         ),
         "V4 HIR": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_hir" / "src" / "lib.fk",
             ("task v4_hir_word_interp_expression_like(",),
         ),
         "V4 gate": (
@@ -2333,7 +2333,7 @@ def audit_conformance(paths: List[Path]) -> int:
         "audit": (audit_doc, ("check_v4_native_eventually", "tests/v3_eventually.py")),
         "V3.5 gate": (repo / "tests" / "v3_eventually.py", ("EXPECTED", "cannot leave an eventually block")),
         "V4 MIR": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk",
             ("v4_mir_run_eventually", "v4_mir_lower_eventually_stmt", "'give back' cannot leave an eventually block"),
         ),
         "V4 gate": (
@@ -2366,15 +2366,15 @@ def audit_conformance(paths: List[Path]) -> int:
         "bible": (bible, ("A prefix starts a call statement",)),
         "audit": (audit_doc, ("check_v4_native_call_prefixes",)),
         "V4 MIR": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk",
             ("v4_hir_stmt_call_prefix_end(", "prefix needs a call after it"),
         ),
         "V4 HIR": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_hir" / "src" / "lib.fk",
             ("task v4_hir_stmt_call_prefix_end(",),
         ),
         "V4 parser": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_parse" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_parse" / "src" / "lib.fk",
             ("v4_parse_surface_starts_statement", "prefix goes at the start of a call statement"),
         ),
         "V4 gate": (
@@ -2404,7 +2404,7 @@ def audit_conformance(paths: List[Path]) -> int:
         "bible": (bible, ("`{}` and `done` are identical block delimiters. A `done` that starts its",)),
         "audit": (audit_doc, ("check_v4_native_done_blocks",)),
         "V4 lexer": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_lex" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_lex" / "src" / "lib.fk",
             ("v4_lex_done_closes_block", "v4_lex_done_header_opens"),
         ),
         "V4 gate": (
@@ -2434,7 +2434,7 @@ def audit_conformance(paths: List[Path]) -> int:
         "bible": (bible, ("Each name brought back moves out of the body",)),
         "audit": (audit_doc, ("check_v4_native_isekai",)),
         "V4 MIR": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk",
             ("v4_mir_lower_isekai_stmt", "v4_mir_isekai_bring_back", "'give back' cannot leave an isekai block"),
         ),
         "V4 gate": (
@@ -2464,7 +2464,7 @@ def audit_conformance(paths: List[Path]) -> int:
         "bible": (bible, ("payoff must name bindings a foreshadow set up",)),
         "audit": (audit_doc, ("check_v4_native_foreshadow",)),
         "V4 MIR": (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk",
             ("v4_mir_lower_foreshadow_stmt", "v4_mir_check_payoff_stmt", "which no foreshadow set up"),
         ),
         "V4 gate": (
@@ -2807,8 +2807,8 @@ def audit_conformance(paths: List[Path]) -> int:
     # Bible §16.4 permits .is_null() checks outside trust-me; V4 lowers them
     # to LLVM icmp eq ptr %p, null. Lock in the MIR opcode + codegen path +
     # smoke fixture so regressions surface immediately.
-    v4_mir_representation_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_mir" / "src" / "lib.fk"
-    v4_mir_build_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk"
+    v4_mir_representation_lib = repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir" / "src" / "lib.fk"
+    v4_mir_build_lib = repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk"
     v4_mir_representation_src = (
         v4_mir_representation_lib.read_text(encoding="utf-8")
         if v4_mir_representation_lib.exists()
@@ -2824,9 +2824,9 @@ def audit_conformance(paths: List[Path]) -> int:
         if v4_mir_representation_src is not None and v4_mir_build_src is not None
         else None
     )
-    v4_hir_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk"
+    v4_hir_lib = repo / "src" / "compiler" / "v4" / "airframe" / "freak_hir" / "src" / "lib.fk"
     v4_hir_src = v4_hir_lib.read_text(encoding="utf-8") if v4_hir_lib.exists() else None
-    v4_codegen_lib_isn = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
+    v4_codegen_lib_isn = repo / "src" / "compiler" / "v4" / "airframe" / "freak_codegen" / "src" / "lib.fk"
     v4_isn_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_is_null_smoke.fk"
     v4_check_harness_isn = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     isn_missing: List[str] = []
@@ -2843,9 +2843,9 @@ def audit_conformance(paths: List[Path]) -> int:
     if v4_codegen_lib_isn.exists():
         cg_src = v4_codegen_lib_isn.read_text(encoding="utf-8")
         if "icmp eq ptr" not in cg_src:
-            isn_missing.append("freak_codegen_llvm: icmp eq ptr lowering")
+            isn_missing.append("freak_codegen: icmp eq ptr lowering")
     else:
-        isn_missing.append("freak_codegen_llvm/src/lib.fk missing")
+        isn_missing.append("freak_codegen/src/lib.fk missing")
     if not v4_isn_smoke.exists():
         isn_missing.append("smoke fixture: raw_pointer_is_null_smoke.fk")
     if v4_check_harness_isn.exists():
@@ -2866,13 +2866,13 @@ def audit_conformance(paths: List[Path]) -> int:
     # a replacement for executing its resource, ownership and platform gates.
     lower_missing: List[str] = []
     lower_contracts = (
-        ("src/compiler/v4/crates/freak_mir/src/lib.fk",
+        ("src/compiler/v4/airframe/freak_mir/src/lib.fk",
          ('pilot v4_mir_snapshot_format = "freak-mir-snapshot-v10"',
           'if kind == "to_lower" { give back 119 }')),
-        ("src/compiler/v4/crates/freak_ty/src/lib.fk",
+        ("src/compiler/v4/airframe/freak_ty/src/lib.fk",
          ('if kind == "to_lower" { give back v4_ty_word }',
           'if kind == "to_lower" { give back 1 }')),
-        ("src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk",
+        ("src/compiler/v4/airframe/freak_codegen/src/lib.fk",
          ('declare i64 @freak_v4_word_to_lower(i64)',)),
         ("tests/v4_word_lower_codegen.py",
          ('OPTIMIZATIONS = (0, 2, 3)', '-fsanitize=address,undefined',
@@ -2905,8 +2905,8 @@ def audit_conformance(paths: List[Path]) -> int:
     # Bible §16.4 gates raw-pointer dereferencing on `trust me` blocks. V4 now
     # parses the honor ladder, validates known ranks, and uses that rank for
     # first-pass raw-pointer read/write/offset/cast gates.
-    v4_codegen_lib_tm = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
-    v4_ty_lib_tm = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
+    v4_codegen_lib_tm = repo / "src" / "compiler" / "v4" / "airframe" / "freak_codegen" / "src" / "lib.fk"
+    v4_ty_lib_tm = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
     v4_trust_me_smoke = repo / "src" / "compiler" / "v4" / "tests" / "trust_me_block_smoke.fk"
     v4_deref_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_deref_smoke.fk"
     v4_deref_write_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_deref_write_smoke.fk"
@@ -2974,17 +2974,17 @@ def audit_conformance(paths: List[Path]) -> int:
     if v4_codegen_lib_tm.exists():
         cg_src = v4_codegen_lib_tm.read_text(encoding="utf-8")
         if "v4_mir_unary_deref" not in cg_src:
-            tm_missing.append("freak_codegen_llvm: deref load lowering")
+            tm_missing.append("freak_codegen: deref load lowering")
         if "v4_mir_place_deref" not in cg_src:
-            tm_missing.append("freak_codegen_llvm: deref store lowering")
+            tm_missing.append("freak_codegen: deref store lowering")
         if "v4_mir_call_raw_ptr_write" not in cg_src:
-            tm_missing.append("freak_codegen_llvm: raw pointer method write store lowering")
+            tm_missing.append("freak_codegen: raw pointer method write store lowering")
         if "v4_mir_unary_ptr_offset" not in cg_src:
-            tm_missing.append("freak_codegen_llvm: raw pointer offset gep lowering")
+            tm_missing.append("freak_codegen: raw pointer offset gep lowering")
         if "v4_mir_unary_ptr_cast" not in cg_src:
-            tm_missing.append("freak_codegen_llvm: raw pointer cast gep lowering")
+            tm_missing.append("freak_codegen: raw pointer cast gep lowering")
     else:
-        tm_missing.append("freak_codegen_llvm/src/lib.fk missing")
+        tm_missing.append("freak_codegen/src/lib.fk missing")
     if not v4_trust_me_smoke.exists():
         tm_missing.append("smoke fixture: trust_me_block_smoke.fk")
     if not v4_deref_smoke.exists():
@@ -3042,9 +3042,9 @@ def audit_conformance(paths: List[Path]) -> int:
     # carriage, plus scalar LLVM plans for primitive carriers; not final
     # runtime, tuple/fixed-array layout, or production backend completeness.
     semantic_core_missing: List[str] = []
-    v4_ty_lib_sc = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
-    v4_editor_lib_sc = repo / "src" / "compiler" / "v4" / "crates" / "freak_editor" / "src" / "lib.fk"
-    v4_codegen_lib_sc = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
+    v4_ty_lib_sc = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
+    v4_editor_lib_sc = repo / "src" / "compiler" / "v4" / "airframe" / "freak_editor" / "src" / "lib.fk"
+    v4_codegen_lib_sc = repo / "src" / "compiler" / "v4" / "airframe" / "freak_codegen" / "src" / "lib.fk"
     v4_check_harness_sc = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     v4_primitive_smoke = repo / "src" / "compiler" / "v4" / "tests" / "primitive_types_smoke.fk"
     v4_named_call_smoke = repo / "src" / "compiler" / "v4" / "tests" / "mir_named_call_smoke.fk"
@@ -3127,9 +3127,9 @@ def audit_conformance(paths: List[Path]) -> int:
             "ty_name == v4_ty_never",
         ):
             if needle not in cg_src:
-                semantic_core_missing.append(f"freak_codegen_llvm: {needle}")
+                semantic_core_missing.append(f"freak_codegen: {needle}")
     else:
-        semantic_core_missing.append("freak_codegen_llvm/src/lib.fk missing")
+        semantic_core_missing.append("freak_codegen/src/lib.fk missing")
     for smoke_path, label in (
         (v4_primitive_smoke, "primitive_types_smoke.fk"),
         (v4_named_call_smoke, "mir_named_call_smoke.fk"),
@@ -3207,7 +3207,7 @@ def audit_conformance(paths: List[Path]) -> int:
     closure_capture_missing: List[str] = []
     closure_capture_files = (
         (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_parse" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_parse" / "src" / "lib.fk",
             "freak_parse",
             (
                 'pilot v4_node_closure = "ClosureExpr"',
@@ -3218,7 +3218,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_hir" / "src" / "lib.fk",
             "freak_hir",
             (
                 "task v4_hir_closure_count(",
@@ -3228,7 +3228,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk",
             "freak_ty",
             (
                 'pilot v4_ty_closure_one_shot = "OneShot"',
@@ -3243,7 +3243,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir" / "src" / "lib.fk",
             "freak_mir",
             (
                 'pilot v4_mir_rvalue_closure = "Closure"',
@@ -3254,7 +3254,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk",
             "freak_mir_build",
             (
                 "task v4_mir_try_lower_closure_expr(",
@@ -3267,7 +3267,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_borrowck" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_borrowck" / "src" / "lib.fk",
             "freak_borrowck",
             (
                 "task v4_borrowck_stored_closure_holder(",
@@ -3278,7 +3278,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "crates" / "freak_editor" / "src" / "lib.fk",
+            repo / "src" / "compiler" / "v4" / "airframe" / "freak_editor" / "src" / "lib.fk",
             "freak_editor",
             (
                 "task v4_editor_local_type_display_at(",
@@ -3373,10 +3373,10 @@ def audit_conformance(paths: List[Path]) -> int:
     # Once a 🔜 V4 row promotes to ⚠️/✅ in bible §0.2, audit_conformance
     # grows a check so the contract cannot silently regress. The
     # @extern_callback("ABI") inbound callback surface landed in V4 with
-    # validators in freak_ty, LLVM trampolines in freak_codegen_llvm, a
+    # validators in freak_ty, LLVM trampolines in freak_codegen, a
     # smoke fixture, and an EXECUTABLE_SMOKES entry.
-    v4_ty_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
-    v4_codegen_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
+    v4_ty_lib = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
+    v4_codegen_lib = repo / "src" / "compiler" / "v4" / "airframe" / "freak_codegen" / "src" / "lib.fk"
     v4_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_callback_export_smoke.fk"
     v4_check_harness = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     ec_missing: List[str] = []
@@ -3399,9 +3399,9 @@ def audit_conformance(paths: List[Path]) -> int:
             "v4_codegen_llvm_use_symbol_value",
         ):
             if needle not in cg_src:
-                ec_missing.append(f"freak_codegen_llvm: {needle}")
+                ec_missing.append(f"freak_codegen: {needle}")
     else:
-        ec_missing.append("freak_codegen_llvm/src/lib.fk missing")
+        ec_missing.append("freak_codegen/src/lib.fk missing")
     if not v4_smoke.exists():
         ec_missing.append("smoke fixture: extern_callback_export_smoke.fk")
     if v4_check_harness.exists():
@@ -3423,7 +3423,7 @@ def audit_conformance(paths: List[Path]) -> int:
     # the inbound side by warning on known C unwinder primitives declared
     # in extern blocks. Lock in the validator + smoke fixture + EXECUTABLE_SMOKES
     # entry so the surface cannot silently regress.
-    v4_ty_lib_unw = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
+    v4_ty_lib_unw = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
     v4_unwinder_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_unwinder_smoke.fk"
     v4_allow_unwinder_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_allow_unwinder_smoke.fk"
     v4_unwinder_call_site_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_unwinder_call_site_smoke.fk"
@@ -3479,8 +3479,8 @@ def audit_conformance(paths: List[Path]) -> int:
 
     # Check 9b: V4 ordinary-task return facts belong to HIR. This is an
     # ownership boundary, not a new return semantic.
-    v4_hir_task_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk"
-    v4_ty_task_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
+    v4_hir_task_return = repo / "src" / "compiler" / "v4" / "airframe" / "freak_hir" / "src" / "lib.fk"
+    v4_ty_task_return = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
     v4_task_return_smoke = repo / "src" / "compiler" / "v4" / "tests" / "task_return_semantic_boundary_smoke.fk"
     v4_task_return_harness = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     v4_task_return_readme = repo / "src" / "compiler" / "v4" / "docs" / "COMPILER-PIPELINE.md"
@@ -3595,10 +3595,10 @@ def audit_conformance(paths: List[Path]) -> int:
 
     # Check 9c: ordinary-task parameter contracts belong to HIR. Nonordinary
     # impl/doctrine/extern signatures remain explicit, guarded token fallbacks.
-    v4_hir_task_param = repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk"
-    v4_ty_task_param = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
-    v4_mir_build_task_param = repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk"
-    v4_editor_task_param = repo / "src" / "compiler" / "v4" / "crates" / "freak_editor" / "src" / "lib.fk"
+    v4_hir_task_param = repo / "src" / "compiler" / "v4" / "airframe" / "freak_hir" / "src" / "lib.fk"
+    v4_ty_task_param = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
+    v4_mir_build_task_param = repo / "src" / "compiler" / "v4" / "airframe" / "freak_mir_build" / "src" / "lib.fk"
+    v4_editor_task_param = repo / "src" / "compiler" / "v4" / "airframe" / "freak_editor" / "src" / "lib.fk"
     v4_task_param_smoke = repo / "src" / "compiler" / "v4" / "tests" / "task_param_semantic_boundary_smoke.fk"
     task_param_boundary_missing: List[str] = []
     for path, label, needles in (
@@ -3838,9 +3838,9 @@ def audit_conformance(paths: List[Path]) -> int:
     # Borrowed return signatures may select every parameter whose lifetime
     # outlives the return region. Require the set-valued TY/MIR/Meiya contract,
     # editor lifetime resolution, and executable source-set fixtures.
-    v4_ty_lib_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
-    v4_borrowck_lib_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_borrowck" / "src" / "lib.fk"
-    v4_editor_lib_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_editor" / "src" / "lib.fk"
+    v4_ty_lib_return = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
+    v4_borrowck_lib_return = repo / "src" / "compiler" / "v4" / "airframe" / "freak_borrowck" / "src" / "lib.fk"
+    v4_editor_lib_return = repo / "src" / "compiler" / "v4" / "airframe" / "freak_editor" / "src" / "lib.fk"
     v4_runtime_c_return = repo / "freakc" / "runtime" / "freak_runtime.c"
     v4_tests_return = repo / "src" / "compiler" / "v4" / "tests"
     v4_lend_return_smoke = v4_tests_return / "lend_return_smoke.fk"
@@ -6904,7 +6904,7 @@ def audit_conformance(paths: List[Path]) -> int:
         / "src"
         / "compiler"
         / "v4"
-        / "crates"
+        / "airframe"
         / "freak_snapshot"
         / "src"
         / "lib.fk"
@@ -6924,7 +6924,7 @@ def audit_conformance(paths: List[Path]) -> int:
         v4_mir_representation_lib
     )
     v4_query_resource_lib = (
-        repo / "src" / "compiler" / "v4" / "crates" / "freak_query" / "src" / "lib.fk"
+        repo / "src" / "compiler" / "v4" / "airframe" / "freak_query" / "src" / "lib.fk"
     )
     if v4_unit_snapshot_smoke.exists():
         unit_snapshot_src = v4_unit_snapshot_smoke.read_text(encoding="utf-8")
@@ -7155,7 +7155,7 @@ def audit_conformance(paths: List[Path]) -> int:
     # nominal type. Keep the markers stable so the implementation lane can
     # satisfy this guard without broad alias-completeness overclaims.
     alias_nominality_missing: List[str] = []
-    v4_ty_lib_alias_nominality = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
+    v4_ty_lib_alias_nominality = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
     v4_alias_nominality_smoke = repo / "src" / "compiler" / "v4" / "tests" / "alias_nominality_smoke.fk"
     v4_check_harness_alias_nominality = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     if v4_ty_lib_alias_nominality.exists():
@@ -7212,10 +7212,10 @@ def audit_conformance(paths: List[Path]) -> int:
     # Check 17: V4 dyn Doctrine semantic/editor surface
     # This is intentionally a semantic/query guard, not a vtable-codegen claim.
     dyn_doctrine_missing: List[str] = []
-    v4_lex_dyn = repo / "src" / "compiler" / "v4" / "crates" / "freak_lex" / "src" / "lib.fk"
-    v4_ty_dyn = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
-    v4_borrowck_dyn = repo / "src" / "compiler" / "v4" / "crates" / "freak_borrowck" / "src" / "lib.fk"
-    v4_editor_dyn = repo / "src" / "compiler" / "v4" / "crates" / "freak_editor" / "src" / "lib.fk"
+    v4_lex_dyn = repo / "src" / "compiler" / "v4" / "airframe" / "freak_lex" / "src" / "lib.fk"
+    v4_ty_dyn = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
+    v4_borrowck_dyn = repo / "src" / "compiler" / "v4" / "airframe" / "freak_borrowck" / "src" / "lib.fk"
+    v4_editor_dyn = repo / "src" / "compiler" / "v4" / "airframe" / "freak_editor" / "src" / "lib.fk"
     v4_dyn_ty_smoke = repo / "src" / "compiler" / "v4" / "tests" / "dyn_doctrine_ty_smoke.fk"
     v4_dyn_mir_smoke = repo / "src" / "compiler" / "v4" / "tests" / "mir_dyn_doctrine_smoke.fk"
     v4_dyn_mir_generic_smoke = repo / "src" / "compiler" / "v4" / "tests" / "mir_dyn_doctrine_generic_smoke.fk"
@@ -7370,7 +7370,7 @@ def audit_conformance(paths: List[Path]) -> int:
     # Owned recursion must not create infinite-size values. This guard checks
     # the semantic-core validator and smoke without claiming backend layout is complete.
     type_recursion_missing: List[str] = []
-    v4_ty_type_recursion = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
+    v4_ty_type_recursion = repo / "src" / "compiler" / "v4" / "airframe" / "freak_ty" / "src" / "lib.fk"
     v4_type_recursion_smoke = repo / "src" / "compiler" / "v4" / "tests" / "type_recursion_smoke.fk"
     v4_check_harness_type_recursion = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     if v4_ty_type_recursion.exists():

@@ -43,10 +43,10 @@ Nobody types this line by hand. `build_v4.py`, the preview launcher behind
 | 7 | TY | `freak_ty` | resolved HIR -> signatures, type facts, generics, doctrines, layouts |
 | 8 | MIR | `freak_mir_build` into `freak_mir` | HIR + TY -> Built MIR bodies (CFG, locals, places, rvalues), closure bodies included; loops, `isekai`, `eventually`, pipes and interpolation are desugared here |
 | 9 | Meiya | `freak_borrowck` | MIR -> moves, loans, lifetimes, drop facts, ownership diagnostics |
-| 10 | Entry | `freak_codegen_llvm` | the native entry contract (`task main`, or a module init body) |
-| 11 | Runtime MIR + codegen | `freak_mir_transform`, `freak_codegen_llvm` | Meiya's facts become explicit drops and cleanup; MIR lowers to LLVM bodies |
-| 12 | Target check | `freak_codegen_llvm` + `freak_target` | named native-contract errors for the selected target |
-| 13 | Module | `freak_codegen_llvm` | `v4_codegen_llvm_module_text`: one LLVM IR module for the target |
+| 10 | Entry | `freak_codegen` | the native entry contract (`task main`, or a module init body) |
+| 11 | Runtime MIR + codegen | `freak_mir_transform`, `freak_codegen` | Meiya's facts become explicit drops and cleanup; MIR lowers to LLVM bodies |
+| 12 | Target check | `freak_codegen` + `freak_target` | named native-contract errors for the selected target |
+| 13 | Module | `freak_codegen` | `v4_codegen_llvm_module_text`: one LLVM IR module for the target |
 
 The expand stage has no call of its own in the build tool:
 `v4_hir_lower_tree` always lowers through the expansion carrier.

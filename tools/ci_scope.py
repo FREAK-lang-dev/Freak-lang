@@ -48,7 +48,7 @@ from pathlib import Path
 # src/compiler/v4/native-runtime.manifest (installed by the V3 CLI),
 # src/compiler/v4/bootstrap.* and v35_seed.py, freakc/**, std/**, tools/**.
 V4_ONLY_PATTERNS: tuple[str, ...] = (
-    "src/compiler/v4/crates/*",
+    "src/compiler/v4/airframe/*",
     "src/compiler/v4/tests/*",
     "src/compiler/v4/examples/*",
     "src/compiler/v4/*.md",

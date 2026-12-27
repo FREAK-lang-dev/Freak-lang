@@ -250,7 +250,7 @@ def source_names():
              "src/compiler/v4/tools/check_v4.py", "src/compiler/v4/tools/build_v4.py",
              "src/compiler/v4/crate-sources.manifest", "src/compiler/v4/native-runtime.manifest",
              *(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/llhttp").rglob("*")) if path.is_file()),
-             *("src/compiler/v4/crates/" + name + "/src/lib.fk" for name in crates),
+             *("src/compiler/v4/airframe/" + name + "/src/lib.fk" for name in crates),
              *("freakc/runtime/" + name for kind in ("SOURCE_NAMES", "HEADER_NAMES")
                for name in literal_assignment(inventory, kind)),
              *(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "freakc").rglob("*.py")))]

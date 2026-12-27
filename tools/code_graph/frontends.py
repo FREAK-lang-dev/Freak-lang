@@ -54,7 +54,7 @@ def compile_tool(clang, entry, name, source, opt=0):
 
 def build_v4(clang):
     entry = HERE / "v4.fk"
-    files = [ROOT / path for path in CRATES[:CRATES.index("src/compiler/v4/crates/freak_mir_build/src/lib.fk") + 1]]
+    files = [ROOT / path for path in CRATES[:CRATES.index("src/compiler/v4/airframe/freak_mir_build/src/lib.fk") + 1]]
     return compile_tool(clang, entry, "graph-v4", "\n".join(
         p.read_text(encoding="utf-8") for p in [*files, entry]))
 

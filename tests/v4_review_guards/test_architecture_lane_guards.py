@@ -19,7 +19,7 @@ SPEC.loader.exec_module(guard)
 class ArchitectureLaneGuards(unittest.TestCase):
     def setUp(self):
         self.ty = guard.read_text(guard.crate_path("freak_ty"))
-        self.codegen = guard.read_text(guard.crate_path("freak_codegen_llvm"))
+        self.codegen = guard.read_text(guard.crate_path("freak_codegen"))
 
     def violations(self, ty=None, codegen=None):
         return guard.architecture_lane_violations(
@@ -177,7 +177,7 @@ class ArchitectureLaneGuards(unittest.TestCase):
         self.assertIn("extern parameter dispatch does not check the HIR member range", found)
 
     def test_codegen_forbids_syntax_and_hir_access(self):
-        forbidden = dict(guard.CRATE_BOUNDARY_FORBIDDEN["freak_codegen_llvm"])
+        forbidden = dict(guard.CRATE_BOUNDARY_FORBIDDEN["freak_codegen"])
         for label in ("lexer access", "parser access", "HIR access", "resolve access", "expansion access"):
             self.assertIn(label, forbidden)
         self.assertNotIn("v4_lex_", self.codegen)
@@ -281,24 +281,24 @@ class ArchitectureLaneGuards(unittest.TestCase):
 
     def test_codegen_meiya_call_is_rejected(self):
         found = self.boundary_violations(
-            "freak_codegen_llvm",
+            "freak_codegen",
             lambda text: text + "\ntask v4_arch_lane_probe(file_id: int, mir_id: int) -> int {\n    give back v4_borrowck_check_mir(file_id, mir_id)\n}\n",
         )
-        self.assertIn("boundary violation: freak_codegen_llvm owns Meiya access", found)
+        self.assertIn("boundary violation: freak_codegen owns Meiya access", found)
 
     def test_codegen_must_use_runtime_mir_handoff(self):
         found = self.boundary_violations(
-            "freak_codegen_llvm",
+            "freak_codegen",
             lambda text: text.replace("error = v4_mir_transform_runtime(file_id, mir_id, borrow_id)", 'error = ""', 1),
         )
-        self.assertIn("boundary missing: freak_codegen_llvm Runtime MIR handoff", found)
+        self.assertIn("boundary missing: freak_codegen Runtime MIR handoff", found)
 
     def test_codegen_cannot_query_analysis_drop_edges(self):
         found = self.boundary_violations(
-            "freak_codegen_llvm",
+            "freak_codegen",
             lambda text: text + "\npilot v4_arch_lane_probe = v4_mir_drop_site_edge_true\n",
         )
-        self.assertIn("boundary violation: freak_codegen_llvm owns analysis drop site access", found)
+        self.assertIn("boundary violation: freak_codegen owns analysis drop site access", found)
 
     def test_codegen_cannot_read_the_analysis_drop_plan(self):
         probes = {
@@ -311,10 +311,10 @@ class ArchitectureLaneGuards(unittest.TestCase):
         for label, call in probes.items():
             with self.subTest(label=label):
                 found = self.boundary_violations(
-                    "freak_codegen_llvm",
+                    "freak_codegen",
                     lambda text, call=call: text + f"\ntask v4_arch_lane_probe(mir_id: int) -> int {{\n    say {call}\n    give back 0\n}}\n",
                 )
-                self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
+                self.assertIn(f"boundary violation: freak_codegen owns {label}", found)
 
     def test_codegen_performs_no_ownership_analysis(self):
         probes = {
@@ -325,10 +325,10 @@ class ArchitectureLaneGuards(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertNotIn(call.split("(")[0], self.codegen)
                 found = self.boundary_violations(
-                    "freak_codegen_llvm",
+                    "freak_codegen",
                     lambda text, call=call: text + f"\ntask v4_arch_lane_probe(mir_id: int) -> bool {{\n    give back {call}\n}}\n",
                 )
-                self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
+                self.assertIn(f"boundary violation: freak_codegen owns {label}", found)
 
     def test_transform_reads_meiya_only_through_sealed_queries(self):
         self.assertEqual(guard.mir_transform_meiya_query_violations(guard.read_text(guard.crate_path("freak_mir_transform"))), [])
@@ -348,10 +348,10 @@ class ArchitectureLaneGuards(unittest.TestCase):
                        "v4_mir_runtime_replace_cleanup_first(", "v4_mir_runtime_default_cleanup_first("):
             self.assertIn(needle, self.codegen)
         found = self.boundary_violations(
-            "freak_codegen_llvm",
+            "freak_codegen",
             lambda text: text.replace("v4_mir_runtime_return_cleanup_first(", "v4_arch_lane_return_first("),
         )
-        self.assertIn("boundary missing: freak_codegen_llvm Runtime MIR return cleanup lowering", found)
+        self.assertIn("boundary missing: freak_codegen Runtime MIR return cleanup lowering", found)
 
     def test_codegen_takes_flag_updates_and_global_releases_from_runtime_mir(self):
         needles = {
@@ -371,10 +371,10 @@ class ArchitectureLaneGuards(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertIn(needle, self.codegen)
                 found = self.boundary_violations(
-                    "freak_codegen_llvm",
+                    "freak_codegen",
                     lambda text, needle=needle: text.replace(needle, "v4_arch_lane_flag_probe("),
                 )
-                self.assertIn(f"boundary missing: freak_codegen_llvm {label}", found)
+                self.assertIn(f"boundary missing: freak_codegen {label}", found)
 
     def test_transform_llvm_emission_is_rejected(self):
         found = self.boundary_violations(
@@ -393,13 +393,14 @@ class ArchitectureLaneGuards(unittest.TestCase):
     def test_transform_sits_between_meiya_and_codegen(self):
         order = guard.CRATE_ORDER
         self.assertLess(order.index("freak_borrowck"), order.index("freak_mir_transform"))
-        self.assertLess(order.index("freak_mir_transform"), order.index("freak_codegen_llvm"))
+        self.assertLess(order.index("freak_mir_transform"), order.index("freak_codegen"))
         self.assertNotIn("v4_borrowck_", self.codegen)
 
     def test_transform_is_a_development_crate_not_a_frozen_bootstrap_source(self):
         frozen = guard.read_text(guard.V4_ROOT / "bootstrap-sources.manifest").splitlines()
         self.assertNotIn("crates/freak_mir_transform/src/lib.fk", frozen)
-        self.assertIn("crates/freak_mir_transform/src/lib.fk", guard.CRATE_SOURCE_PATHS)
+        self.assertEqual(guard.current_crate_path("crates/freak_codegen_llvm/src/lib.fk"), "airframe/freak_codegen/src/lib.fk")
+        self.assertIn("airframe/freak_mir_transform/src/lib.fk", guard.CRATE_SOURCE_PATHS)
         self.assertEqual(self.boundary_violations(None, lambda text: text, guard.V4_ROOT / "bootstrap-sources.manifest"), "")
 
     def test_frozen_bootstrap_order_drift_is_rejected(self):

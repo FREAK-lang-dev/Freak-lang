@@ -30,7 +30,7 @@ RUNTIME_VENDOR_HEADERS = ("third_party/llhttp/freak_amalgamation.inc", "third_pa
 CRATE_MANIFEST = "src/compiler/v4/crate-sources.manifest"
 RUNTIME_MANIFEST = "src/compiler/v4/native-runtime.manifest"
 RUNTIME_INVENTORY_READER = "freakc/v4_native_runtime.py"
-CRATES = ("freak_span", "freak_diag", "freak_macro_api", "freak_arena", "freak_intern", "freak_session", "freak_target", "freak_lex", "freak_parse", "freak_expand", "freak_hir", "freak_resolve", "freak_ty", "freak_mir", "freak_mir_build", "freak_borrowck", "freak_mir_transform", "freak_codegen_llvm", "freak_query", "freak_driver", "freak_editor", "freak_snapshot", "freak_lsp")
+CRATES = ("freak_span", "freak_diag", "freak_macro_api", "freak_arena", "freak_intern", "freak_session", "freak_target", "freak_lex", "freak_parse", "freak_expand", "freak_hir", "freak_resolve", "freak_ty", "freak_mir", "freak_mir_build", "freak_borrowck", "freak_mir_transform", "freak_codegen", "freak_query", "freak_driver", "freak_editor", "freak_snapshot", "freak_lsp")
 OWNED_NAMES = ("src/compiler/v4/tests/typed_os_entry_contract_smoke.fk", "src/compiler/v4/tests/typed_os_entry_execute_smoke.fk", "tests/v4_typed_os_entry_codegen.py", "tests/test_v4_typed_os_entry_codegen.py", "src/compiler/v4/docs/contracts/TYPED_OS_ENTRY_CONTRACT.md")
 SUPPORT_NAME = "tests/v4_c_integer_runtime.py"
 SUPPORT_SHA = "367cc079311d745c365af3be25585ea798b0b920a5e293b62cdb5d0f6df9c7cc"
@@ -733,11 +733,11 @@ def runtime_input_names(root):
 
 def source_names(root=None):
     if root is None: root = ROOT
-    expected_crates = tuple("crates/" + crate + "/src/lib.fk" for crate in CRATES)
+    expected_crates = tuple("airframe/" + crate + "/src/lib.fk" for crate in CRATES)
     require(tuple((root / CRATE_MANIFEST).read_text(encoding="utf-8").splitlines()) == expected_crates,
             "exact ordered bootstrap manifest inventory")
     names = [*OWNED_NAMES, SUPPORT_NAME, GUARD_NAME, CRATE_MANIFEST, RUNTIME_MANIFEST,
-             *("src/compiler/v4/crates/" + crate + "/src/lib.fk" for crate in CRATES),
+             *("src/compiler/v4/airframe/" + crate + "/src/lib.fk" for crate in CRATES),
              *runtime_input_names(root)]
     names += [str(path.relative_to(root)).replace("\\", "/") for path in sorted((root / "freakc").rglob("*.py"))]
     require(len(names) == len(set(names)), "source inventory duplicate")

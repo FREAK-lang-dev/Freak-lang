@@ -168,7 +168,7 @@ class SayErrOracles(unittest.TestCase):
                                  RUNTIME_BUILD_ROOT=directory / "unused",
                                  __file__=str(ROOT / "src/compiler/v4/tools/check_v4.py"),
                                  CRATE_ORDER=("freak_ty",),
-                                 crate_path=lambda name: ROOT / "src/compiler/v4/crates" / name / "src/lib.fk",
+                                 crate_path=lambda name: ROOT / "src/compiler/v4/airframe" / name / "src/lib.fk",
                                  read_text=lambda path: path.read_text(encoding="utf-8"),
                                  check_flattened_crates=lambda: "mock flattened compiler",
                                  transpile_fixture=lambda flat, fixture: ("mock generated C", False),

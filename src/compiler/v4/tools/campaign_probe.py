@@ -51,13 +51,13 @@ if not __debug__:
 def repo_root() -> Path:
     here = Path(__file__).resolve()
     for parent in here.parents:
-        if (parent / "freakc").is_dir() and (parent / "src/compiler/v4/crates").is_dir():
+        if (parent / "freakc").is_dir() and (parent / "src/compiler/v4/airframe").is_dir():
             return parent
     raise RuntimeError("could not locate repository root")
 
 
 ROOT = repo_root()
-CRATES_ROOT = ROOT / "src/compiler/v4/crates"
+CRATES_ROOT = ROOT / "src/compiler/v4/airframe"
 RUNTIME_ROOT = ROOT / "freakc/runtime"
 
 

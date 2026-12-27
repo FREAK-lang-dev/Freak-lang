@@ -13,7 +13,7 @@ manifesto, `freakc-v4-00-unit-architecture.md`.
  services   freak_query  freak_driver  freak_editor  freak_snapshot  freak_lsp
                  |  memoized stage queries, diagnostics, editor facts,
                  |  snapshot formats, transport
- backend    freak_mir_transform  freak_codegen_llvm   (+ freak_target)
+ backend    freak_mir_transform  freak_codegen   (+ freak_target)
                  |  Runtime MIR, LLVM declarations, bodies, module text
  analysis   freak_lex  freak_parse  freak_expand  freak_hir  freak_resolve
             freak_ty  freak_mir  freak_mir_build  freak_borrowck (Meiya)
@@ -85,7 +85,7 @@ keep the frozen list as an ordered subsequence.
 | Lowering HIR + TY to MIR | `freak_mir_build` |
 | Moves, loans, lifetimes, drop plans | `freak_borrowck` (Meiya) |
 | Explicit drops and cleanup blocks | `freak_mir_transform` |
-| LLVM IR | `freak_codegen_llvm` |
+| LLVM IR | `freak_codegen` |
 | Caching and invalidation | `freak_query`, `freak_driver` |
 | Hover, definition, completion, symbols | `freak_editor` |
 | Any snapshot line format | `freak_snapshot` |
@@ -99,7 +99,7 @@ boundary rules, the bootstrap completion marker and the sequencing rule.
 The first landing is intentionally small and isolated from the V3 compiler:
 
 ```text
-crates/
+airframe/
   freak_span/      source ids, spans, line/column helpers
   freak_diag/      diagnostic encoding and severity helpers
   freak_macro_api/ versioned, capability-limited read views, diagnostics, and non-executing builders
@@ -117,7 +117,7 @@ crates/
   freak_mir_build/ stateless HIR+TY to Built-MIR construction and request-scoped lowering scratch
   freak_borrowck/  Meiya borrow-check paths and result scaffold over MIR bodies
   freak_mir_transform/ Runtime MIR stage: owns the Meiya handoff codegen lowers from
-  freak_codegen_llvm/ LLVM-facing declaration and call-plan lowering over MIR/TY
+  freak_codegen/ LLVM-facing declaration and call-plan lowering over MIR/TY
   freak_query/     memoized query cache prototype
   freak_driver/    early driver facade over the V4 services
   freak_editor/    semantic-at, hover, definition, symbols, and completion analysis
@@ -128,7 +128,7 @@ crates/
 Current FREAK compilation still works best with concatenated source files, so these crates use globally unique `v4_` names and a dependency order that can be flattened by a later bootstrap script:
 
 ```text
-freak_span -> freak_diag -> freak_macro_api -> freak_arena -> freak_intern -> freak_session -> freak_target -> freak_lex -> freak_parse -> freak_expand -> freak_hir -> freak_resolve -> freak_ty -> freak_mir -> freak_mir_build -> freak_borrowck -> freak_mir_transform -> freak_codegen_llvm -> freak_query -> freak_driver -> freak_editor -> freak_snapshot -> freak_lsp
+freak_span -> freak_diag -> freak_macro_api -> freak_arena -> freak_intern -> freak_session -> freak_target -> freak_lex -> freak_parse -> freak_expand -> freak_hir -> freak_resolve -> freak_ty -> freak_mir -> freak_mir_build -> freak_borrowck -> freak_mir_transform -> freak_codegen -> freak_query -> freak_driver -> freak_editor -> freak_snapshot -> freak_lsp
 ```
 
 `crate-sources.manifest` is this development order; `check_v4.py`,

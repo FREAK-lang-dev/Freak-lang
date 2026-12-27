@@ -51,7 +51,7 @@ The proposal's first question asks how much a structured module would have
 prevented. The corpus is every fixed backend defect whose symptom is on
 record: the handoff 6 findings in [BACKEND_CHECKPOINT.md](BACKEND_CHECKPOINT.md),
 closed GitHub issues against the LLVM backends, and commits to
-`freak_codegen_llvm` (V4) and `src/compiler/v3/emit_llvm.fk` (V3) that state
+`freak_codegen` (V4) and `src/compiler/v3/emit_llvm.fk` (V3) that state
 what went wrong. Review rounds whose commits do not state a symptom are left
 out, as are refusals (a named "not yet supported" fence is a scope limit,
 not a defect), front-end bugs (such as #130, a route-case splitter in HIR)
@@ -109,7 +109,7 @@ What it says:
 ## B0: attributes on runtime helpers
 
 Codegen now tells LLVM what the C runtime promises about its own helpers
-(`v4_codegen_llvm_runtime_declare_attributes` in `freak_codegen_llvm`). It
+(`v4_codegen_llvm_runtime_declare_attributes` in `freak_codegen`). It
 touches only `declare` lines of `@freak_v4_` helpers, after the module's
 runtime block is assembled; user declarations, definitions and helpers it
 does not know pass through unchanged.
@@ -161,7 +161,7 @@ Started 2026-12-05 as additive work, with the architecture lane's agreement:
 nothing in codegen's lowering or drop paths changes until A4 settles drop
 placement (temporaries, word globals and flag updates are still moving into
 Runtime MIR, #412 and after). The module lives at the end of
-`freak_codegen_llvm` (`v4_codegen_llvm_mod_*`).
+`freak_codegen` (`v4_codegen_llvm_mod_*`).
 
 **What it holds.** Types are interned by spelling and decomposed (integer
 width, float bits, struct members, array and vector length and element,
@@ -226,7 +226,7 @@ B2 bridge (one builder call per record) instead of through text.
 
 Started 2026-11-23, ahead of the A4 gate by the maintainer's choice: the
 bridge is new code beside codegen and changes nothing the text backend
-emits. B1 (the typed module inside `freak_codegen_llvm`) still waits for
+emits. B1 (the typed module inside `freak_codegen`) still waits for
 tier 3 and A4.
 
 **Pinned LLVM: 22.1.8** ([`llvm.lock`](../../llvm.lock)). 22.1.8 is the last

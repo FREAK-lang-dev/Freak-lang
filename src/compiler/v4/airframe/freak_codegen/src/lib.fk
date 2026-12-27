@@ -1,5 +1,5 @@
 -- ===================================================================
--- freak_codegen_llvm - early V4 LLVM declaration and call-plan lowering
+-- freak_codegen - early V4 LLVM declaration and call-plan lowering
 -- ===================================================================
 -- Depends on freak_ty, freak_mir, and freak_mir_transform (never Meiya directly).
 -- This slice gives V4 a real backend-facing boundary: MIR and TY own

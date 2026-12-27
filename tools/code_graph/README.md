@@ -217,7 +217,7 @@ Pass one of these argument objects to `freak_graph`.
 | Where is the lexer defined? | `{"mode":"definition","name":"v4_lex_text"}` |
 | Which declarations contain this text? | `{"mode":"find","name":"lex_text"}` |
 | What does this file declare? | `{"mode":"outline","path":"src/compiler/v3/lexer.fk"}` |
-| Where might the compiler crates call the lexer? | `{"mode":"callers","name":"v4_lex_text","path":"src/compiler/v4/crates/"}` |
+| Where might the compiler crates call the lexer? | `{"mode":"callers","name":"v4_lex_text","path":"src/compiler/v4/airframe/"}` |
 | What does the compiler's cache wrapper call? | `{"mode":"callees","compiler":"v35","name":"v4_lex_text_cached","limit":5}` |
 | Where is this V4 method called? | `{"mode":"callers","compiler":"v4","name":"Box::take","path":"tests/v4_safety/cases/types/list_literal_generic_method_caller_collision.fk"}` |
 | Which tasks depend on the parser? | `{"mode":"impact","compiler":"v35","name":"parse_program","depth":2}` |

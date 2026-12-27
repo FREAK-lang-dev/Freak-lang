@@ -127,7 +127,7 @@ rebuilds the preview from one immutable V4 source revision:
 | File | Role |
 | --- | --- |
 | `bootstrap.toml` | profile: pinned `source_commit`, entry, launcher, protocol, compatibility profile, target `host`, panic `abort` |
-| `bootstrap-sources.manifest` | the frozen crate order for that commit |
+| `bootstrap-sources.manifest` | the frozen crate order for that commit, whose crates are still in `crates/` |
 | `bootstrap.lock` | SHA-256 of the source order, every source, the entry, and the metadata files (`bootstrap.toml`, `native-runtime.manifest`, `tools/preview_launcher.fk`, `tools/preview_protocol.fk`) |
 
 The command validates the locked inputs, compiles the engine and launcher,

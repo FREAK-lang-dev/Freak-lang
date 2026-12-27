@@ -864,7 +864,7 @@ def build_tool(repo, work, profile, timeout, build):
     measured = compiler_dir / "compiler-measured.c"
     # Alternate checkouts can predate the transform. Require its hook on the
     # current checkout and on any alternate checkout that has the crate.
-    transform_crate = repo / "src/compiler/v4/crates/freak_mir_transform/src/lib.fk"
+    transform_crate = repo / "src/compiler/v4/airframe/freak_mir_transform/src/lib.fk"
     include_transform = repo == Path(__file__).resolve().parent or transform_crate.is_file()
     measured.write_text(instrument(frozen.read_text(), include_transform=include_transform), encoding="utf-8")
     runtime = compiler_dir / "runtime"

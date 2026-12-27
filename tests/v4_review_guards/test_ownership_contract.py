@@ -23,7 +23,7 @@ TASK = re.compile(r"^task (\w+)\(.*?^}", re.MULTILINE | re.DOTALL)
 
 
 def crate(name: str) -> str:
-    return (V4 / "crates" / name / "src/lib.fk").read_text(encoding="utf-8")
+    return (V4 / "airframe" / name / "src/lib.fk").read_text(encoding="utf-8")
 
 
 def code(source: str) -> str:
@@ -72,7 +72,7 @@ class OwnershipContract(unittest.TestCase):
         self.assertEqual(snapshot_tasks_reading_runtime_mir(probe), ["v4_mir_snapshot_probe"])
 
     def test_panic_path_emits_no_landing_pad(self):
-        self.assertIsNone(UNWIND_IR.search(code(crate("freak_codegen_llvm"))))
+        self.assertIsNone(UNWIND_IR.search(code(crate("freak_codegen"))))
         self.assertIsNotNone(UNWIND_IR.search('out = "  invoke void @f() to label %ok unwind label %pad"'))
 
 

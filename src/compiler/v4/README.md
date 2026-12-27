@@ -38,7 +38,7 @@ src/compiler/v4/
 |   |-- release/            RELEASE_CHECKLIST.md and RELEASE_PROGRESS.md
 |   `-- contracts/          backend checkpoint and delivery, runtime contracts,
 |                           the A2 type text inventory
-|-- crates/                 the compiler crates, one lib.fk each, in
+|-- airframe/               the compiler crates, one lib.fk each, in
 |                           crate-sources.manifest order
 |-- railgun/                RAILGUN, FREAK's own backend: V4 module -> x86-64 object
 |                           or executable with no LLVM (rgir, CONDENSER, MAGNETO, FUSE)

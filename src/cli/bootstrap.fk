@@ -176,7 +176,9 @@ task cli_bootstrap_add_path(paths: int, path: word) -> bool {
 
 -- The locked public bootstrap stays on its frozen 22-crate order. An unlocked
 -- development run builds today's tree, whose crate order (crate-sources.manifest)
--- can name crates added after the pin.
+-- can name crates added after the pin. The pinned commit keeps its crates in
+-- crates/; the folder is airframe/ since 0.17. Both are read, so a source tree
+-- from before the rename still builds.
 pilot CLI_BOOTSTRAP_LOCKED_CRATES = 22
 pilot CLI_BOOTSTRAP_MAX_CRATES = 64
 
@@ -186,7 +188,7 @@ task cli_bootstrap_sources(content: word, locked: bool) -> bool {
         pilot line = toml_get_line(content, index).trim()
         index = toml_line_end(content, index)
         if line != "" {
-            if not line.ends_with(".fk") or not line.starts_with("crates/") { give back cli_bootstrap_fail("source order must declare compiler crate .fk inputs") }
+            if not line.ends_with(".fk") or not (line.starts_with("airframe/") or line.starts_with("crates/")) { give back cli_bootstrap_fail("source order must declare compiler crate .fk inputs") }
             if not cli_bootstrap_add_path(cli_bootstrap_source_paths, line) { give back false }
         }
     }

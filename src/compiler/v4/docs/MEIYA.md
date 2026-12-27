@@ -1,16 +1,16 @@
 # Meiya: the V4 borrow checker
 
-Meiya (`crates/freak_borrowck`) is V4's ownership analysis. It runs on MIR,
+Meiya (`airframe/freak_borrowck`) is V4's ownership analysis. It runs on MIR,
 after MIR Build and before codegen, and it decides three things for every
 body: whether the program respects FREAK's ownership rules (bible section 4),
 where every owned value dies, and which values need a runtime drop flag. It
-then hands those facts to the Runtime MIR stage (`crates/freak_mir_transform`),
+then hands those facts to the Runtime MIR stage (`airframe/freak_mir_transform`),
 so codegen never has to ask an ownership question.
 
 ## Where Meiya sits
 
 ```text
-freak_mir_build --Built MIR--> freak_borrowck (Meiya) --Analysis MIR--> freak_mir_transform --Runtime MIR--> freak_codegen_llvm
+freak_mir_build --Built MIR--> freak_borrowck (Meiya) --Analysis MIR--> freak_mir_transform --Runtime MIR--> freak_codegen
                                    |                                        |
                                    +-- diagnostics (the build stops here)   +-- explicit Drop / DropIf / DropSlot,
                                    +-- sealed drop plan                         cleanup blocks, drop flag updates
