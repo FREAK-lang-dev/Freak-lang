@@ -59,6 +59,21 @@ task v4_owned_semantics_source() -> word {
     src = src + "task lend_move_bad(lend x: word) -> int {\n"
     src = src + "    give back consume(x)\n"
     src = src + "}\n"
+    src = src + "task interleaved(untouched: word) -> int {\n"
+    src = src + "    pilot mut x: word = \"first\"\n"
+    src = src + "    pilot y = \"second\"\n"
+    src = src + "    x = take(x)\n"
+    src = src + "    pilot z = \"third\"\n"
+    src = src + "    consume(y)\n"
+    src = src + "    give back x.bytes() + x.bytes()\n"
+    src = src + "}\n"
+    src = src + "task interleaved_bad() -> int {\n"
+    src = src + "    pilot x = \"first\"\n"
+    src = src + "    pilot y = \"second\"\n"
+    src = src + "    consume(x)\n"
+    src = src + "    consume(y)\n"
+    src = src + "    give back x.bytes()\n"
+    src = src + "}\n"
     give back src
 }
 
@@ -204,6 +219,27 @@ task v4_owned_semantics_restore_graph(ticket: int, body_id: int) -> void {
     array_release(ticket)
 }
 
+-- Compare the normal body window against the unindexed path, including
+-- both exit queries and the full ordered read check.
+task v4_owned_semantics_compare_walks(mir_id: int, name: word) -> void {
+    pilot body = v4_mir_lookup_body_name(mir_id, name)
+    v4_owned_semantics_assert(body >= 0 and v4_mir_body_block_count(mir_id, body) == 1, "flat body " + name)
+    pilot local = 0
+    repeat until local >= v4_mir_body_local_count(mir_id, body) {
+        v4_borrowck_word_plan_resource_failed = false
+        pilot reads = v4_borrowck_word_local_state_walk(mir_id, body, local, false, true)
+        pilot live = v4_borrowck_word_local_exit_state(mir_id, body, local, true)
+        pilot gone = v4_borrowck_word_local_exit_state(mir_id, body, local, false)
+        v4_borrowck_mention_begin(mir_id, body)
+        v4_owned_semantics_assert(v4_borrowck_word_local_state_walk(mir_id, body, local, false, true) == reads, "ordered reads " + name)
+        v4_owned_semantics_assert(v4_borrowck_mention_seen >= 0 and array_len(v4_borrowck_mention_seen) > 2, "flat index active " + name)
+        v4_owned_semantics_assert(v4_borrowck_word_local_exit_state(mir_id, body, local, true) == live, "live exit " + name)
+        v4_owned_semantics_assert(v4_borrowck_word_local_exit_state(mir_id, body, local, false) == gone, "moved exit " + name)
+        v4_borrowck_mention_end()
+        local += 1
+    }
+}
+
 task v4_owned_semantics_run() -> void {
     pilot borrow_id = v4_borrowck_text_cached("owned-word-semantics.fk", v4_owned_semantics_source())
     pilot mir_id = v4_borrowck_mir_id(borrow_id)
@@ -217,6 +253,10 @@ task v4_owned_semantics_run() -> void {
     v4_owned_semantics_assert(v4_owned_semantics_status(borrow_id, "rebind_good", v4_borrowck_clean), "RHS move then destination initialization")
     v4_owned_semantics_assert(v4_owned_semantics_status(borrow_id, "lend_shadow_good", v4_borrowck_clean), "inner owner preserves outer lend")
     v4_owned_semantics_assert(v4_owned_semantics_status(borrow_id, "lend_move_bad", v4_borrowck_blocked), "borrowed parameter cannot move")
+    v4_owned_semantics_assert(v4_owned_semantics_status(borrow_id, "interleaved", v4_borrowck_clean), "interleaved transfers")
+    v4_owned_semantics_assert(v4_owned_semantics_status(borrow_id, "interleaved_bad", v4_borrowck_blocked), "read after intervening transfer")
+    v4_owned_semantics_compare_walks(mir_id, "interleaved")
+    v4_owned_semantics_compare_walks(mir_id, "interleaved_bad")
     say "owned-word-semantics ordered-events=true binding-ids=true shadowed-lend=true"
     pilot payload = v4_mir_snapshot()
     v4_owned_semantics_assert(payload.starts_with("mir-snapshot|format=freak-mir-snapshot-v10|") and payload.ends_with("end|freak-mir-snapshot-v10") and v4_mir_snapshot_validate(payload).starts_with("mir-snapshot-import ok=1"), "valid v9 snapshot")
@@ -252,6 +292,27 @@ task v4_owned_semantics_run() -> void {
     pilot result_id = v4_borrowck_lookup_result(borrow_id, v4_mir_body_def(mir_id, body_id))
     pilot baseline = v4_borrowck_word_local_drop_kind(borrow_id, result_id, mir_id, body_id, local_id)
     v4_owned_semantics_assert(baseline != "invalid" and baseline != "", "owned local has cleanup")
+    pilot flat_body = v4_mir_lookup_body_name(mir_id, "interleaved")
+    pilot flat_local = v4_mir_find_local(mir_id, flat_body, "x")
+    pilot flat_scope = v4_mir_stmt_scope_span(mir_id, flat_body, 0)
+    v4_mir_set_stmt_scope_span(mir_id, flat_body, 0, "0@1:2")
+    pilot unindexed = v4_borrowck_word_local_state_walk(mir_id, flat_body, flat_local, false, true)
+    v4_borrowck_mention_begin(mir_id, flat_body)
+    v4_owned_semantics_assert(v4_borrowck_word_local_state_walk(mir_id, flat_body, flat_local, false, true) == unindexed and v4_borrowck_mention_seen < 0, "mixed scope falls back")
+    v4_borrowck_mention_end()
+    v4_mir_set_stmt_scope_span(mir_id, flat_body, 0, flat_scope)
+    -- A bad first statement is discovered after indexing the entire tail.
+    -- No partial list may hide it, even for an unrelated binding.
+    pilot flat_values = v4_mir_body_stmt_rvalues_handle(mir_id, flat_body)
+    pilot saved_value: word = array_get(flat_values, 0)
+    array_set(flat_values, 0, word_from_int(v4_mir_body_rvalue_count(mir_id, flat_body)))
+    v4_borrowck_mention_begin(mir_id, flat_body)
+    pilot unrelated = v4_mir_find_local(mir_id, flat_body, "untouched")
+    v4_owned_semantics_assert(unrelated >= 0 and v4_borrowck_word_local_exit_state(mir_id, flat_body, unrelated, true) == -1 and v4_borrowck_mention_seen < 0, "discard partial index")
+    v4_borrowck_mention_end()
+    array_set(flat_values, 0, saved_value)
+    v4_borrowck_word_plan_resource_failed = false
+    pilot flat_result = v4_borrowck_lookup_result(borrow_id, v4_mir_body_def(mir_id, flat_body))
     pilot original_scope = v4_mir_stmt_scope_span(mir_id, body_id, 0)
     v4_mir_set_stmt_scope_span(mir_id, body_id, 0, "999@1:2")
     v4_owned_semantics_assert(v4_mir_word_plan_preflight(mir_id) != "", "live foreign scope rejected")
@@ -293,7 +354,18 @@ task v4_owned_semantics_run() -> void {
     }
     pilot scratch_failure: bool = v4_mir_word_plan_preflight(mir_id) == "native word ownership plan scratch exhausted"
     pilot drop_failure: bool = v4_borrowck_word_local_drop_kind(borrow_id, result_id, mir_id, body_id, local_id) == "invalid"
-    index = 0
+    -- The existing walk requires two handles. One cannot serve the queue
+    -- as well, but two must suffice even with the index active.
+    array_release(word_to_int(array_get(held, 0)))
+    v4_borrowck_mention_begin(mir_id, flat_body)
+    pilot queue_failure: bool = v4_borrowck_word_local_drop_kind(borrow_id, flat_result, mir_id, flat_body, flat_local) == "invalid"
+    v4_borrowck_mention_end()
+    array_release(word_to_int(array_get(held, 1)))
+    v4_borrowck_mention_begin(mir_id, flat_body)
+    pilot minimal: bool = v4_borrowck_word_local_drop_kind(borrow_id, flat_result, mir_id, flat_body, flat_local) == v4_borrowck_path_drop and v4_borrowck_mention_seen >= 0
+    v4_borrowck_mention_end()
+    v4_owned_semantics_assert(queue_failure and minimal, "flat walk handle boundary")
+    index = 2
     repeat until index >= array_len(held) {
         array_release(word_to_int(array_get(held, index)))
         index += 1
