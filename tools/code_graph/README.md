@@ -23,8 +23,12 @@ files. What happens without a graph depends on the checkout:
 
 - **Another worktree of the repository has one:** it is copied and refreshed.
   The first answer takes longer if the compiler sources differ.
-- **No graph anywhere:** the build starts in the background and each question
-  gets a text search until it finishes. Progress is in `build/code_graph/setup.log`.
+- **No graph anywhere, on Linux x86_64 with an authenticated `gh`:** the graph
+  and tools that [main publishes](#github-actions-cache) are downloaded, then
+  refreshed for this checkout. The first answer takes about 10 seconds, or up
+  to about 40 if the branch changes the standard library.
+- **Otherwise:** the build starts in the background and each question gets a
+  text search until it finishes. Progress is in `build/code_graph/setup.log`.
   The build needs Clang and the pinned Python packages.
 
 ## Register the MCP tool
@@ -41,8 +45,8 @@ python -u tools/code_graph/ensure.py claude
 python -u tools/code_graph/ensure.py antigravity
 ```
 
-The helper needs Git and Python 3.11+ with `venv`. The first build also
-requires Clang on `PATH` and access to the pinned Python dependencies via
+The helper needs Git and Python 3.11+ with `venv`. Unless it can download
+main's tools, the first build also requires Clang on `PATH` and access to the pinned Python dependencies via
 pip or its cache. It creates a private environment in `build/code_graph/venv`,
 builds the native workers and snapshot when needed, then queries the watcher
 before registering it. The first build can take several minutes. Concurrent
@@ -64,7 +68,7 @@ graph stats by default, or the requested result with `--query`.
 
 ### GitHub Actions cache
 
-On a checkout without a snapshot, `ensure.py` automatically tries the latest
+On a checkout without a snapshot, `ask.py` and `ensure.py` automatically try the latest
 successful [Code graph workflow](../../.github/workflows/code-graph.yml) on
 `FREAK-lang-dev/Freak-lang` main. Install GitHub CLI (`gh`) and authenticate
 with Actions read access to enable downloads. Missing credentials, an expired
@@ -72,12 +76,24 @@ or invalid artifact, and network failures all fall back to local indexing.
 Set `FREAK_GRAPH_OFFLINE=1` to skip GitHub access. Python packages must still
 be installed or available in the pip cache.
 
-The workflow publishes `freak-graph-v2` after pushes to main, weekly, or by
-manual dispatch on main. Artifacts expire after 14 days. Pull requests test
-the graph and never publish baselines. Only graph data and compiler records
-are shared. The helper builds native tools locally, checks the publisher and
-ZIP digest against GitHub metadata, and stages the allowed files in a private
-directory before refreshing and validating the snapshot.
+The workflow publishes two artifacts after pushes to main, weekly, or by
+manual dispatch on main. They expire after 14 days. Pull requests test the
+graph and never publish.
+
+- `freak-graph-v2` has the graph data and compiler records. It works on every
+  platform.
+- `freak-graph-tools-v1-linux-x86_64` has the three native tools. Compiling
+  them is most of a first build. They are used only if this checkout's indexer
+  sources (`tools/code_graph/*.fk` and `frontends.py`) match the ones they were
+  built from. Other platforms and edited indexers build the tools locally.
+
+The downloaded tools run on your machine, so they are accepted only from a
+successful main run of this workflow in this repository. The helper checks the
+publisher and ZIP digest of both artifacts against GitHub metadata, and stages
+the allowed files in a private directory before refreshing and validating the
+snapshot. The tools keep the compiler front ends of the main commit they came
+from, as an existing installation does. If they reject this checkout's
+compiler sources, the tools are built locally.
 
 Local Git-tracked files always take precedence, including uncommitted edits,
 additions staged with Git and deletions. The helper reuses lexical records

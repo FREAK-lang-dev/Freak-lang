@@ -50,3 +50,19 @@ jobs:
           path: |
             build/code_graph/graph.txt
             build/code_graph/units/*
+      # Native tools for Linux x86_64, so a fresh checkout can skip compiling
+      # them. Keep the name and files in sync with TOOLS in baseline.py.
+      - uses: actions/upload-artifact@v4
+        if: github.repository == 'FREAK-lang-dev/Freak-lang' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: freak-graph-tools-v1-linux-x86_64
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            build/code_graph/freak-graph
+            build/code_graph/freak-graph.identity
+            build/code_graph/graph-v35
+            build/code_graph/graph-v35.identity
+            build/code_graph/graph-v4
+            build/code_graph/graph-v4.identity
+            build/code_graph/indexer.sha256

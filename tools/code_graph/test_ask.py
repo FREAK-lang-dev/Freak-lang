@@ -55,8 +55,30 @@ class AskTest(unittest.TestCase):
         (output / "setup.lock").touch()
         return python
 
+    def test_first_question_downloads_the_published_graph(self):
+        def restore():
+            self.graph(self.root)
+            return True
+        with patch.object(ensure, "restore", side_effect=restore), patch.object(ask, "Popen") as build:
+            self.assertEqual(ask.download(), ask.interpreter(ensure.OUTPUT))
+            # A question that waited for the download uses its result.
+            with patch.object(ensure, "restore") as again:
+                self.assertEqual(ask.download(), ask.interpreter(ensure.OUTPUT))
+                again.assert_not_called()
+        build.assert_not_called()
+
+    def test_waits_for_a_download_but_not_for_a_local_build(self):
+        with patch.object(ask, "acquire", side_effect=[False, True]), patch.object(ask.time, "sleep") as wait, \
+             patch.object(ensure, "restore", return_value=False):
+            self.assertIsNone(ask.download())
+            wait.assert_called_once()
+        (ensure.OUTPUT / "setup.log").touch()
+        with patch.object(ask, "acquire", return_value=False), patch.object(ask.time, "sleep") as wait:
+            self.assertIsNone(ask.download())
+            wait.assert_not_called()
+
     def test_first_question_builds_in_background_and_searches_text(self):
-        with patch.object(ask, "Popen") as build:
+        with patch.object(ask, "Popen") as build, patch.object(ensure, "restore", return_value=False):
             lines = self.run_ask("callers", "Ship::repair")
         self.assertEqual(build.call_args.args[0][-2:], [ensure.HERE / "ensure.py", "local"])
         self.assertIn("being built", lines[0])
@@ -64,6 +86,8 @@ class AskTest(unittest.TestCase):
                                      "src/ship.fk:2:repair()"])
 
     def test_running_build_is_not_started_twice(self):
+        ensure.OUTPUT.mkdir(parents=True)
+        (ensure.OUTPUT / "setup.log").touch()
         with patch.object(ask, "acquire", return_value=False), patch.object(ask, "Popen") as build:
             lines = self.run_ask("outline", "src/ship.fk")
         build.assert_not_called()

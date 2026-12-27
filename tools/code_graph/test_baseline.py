@@ -36,7 +36,7 @@ def publisher(graph):
            "repository": {"full_name": baseline.REPOSITORY}}
 
     def api(endpoint, output=None):
-        if endpoint == "workflows/code-graph.yml/runs?branch=main&status=success":
+        if endpoint == f"workflows/{baseline.WORKFLOW}/runs?branch=main&status=success":
             return {"workflow_runs": [run]}
         if endpoint == "runs/11/artifacts":
             return {"artifacts": [item]}
@@ -85,6 +85,50 @@ class BaselineTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     baseline.unpack(archive, metadata(archive.read_bytes()), Path(tmp))
         self.assertFalse((self.root / "escape").exists())
+
+    def test_tools_need_an_exact_archive_for_this_platform_and_indexer(self):
+        good = {name: b"tool" for name in baseline.TOOLS}
+        good[baseline.INDEXER] = baseline.indexer_digest().encode() + b"\n"
+
+        def fetch(files, digest=None, platform=baseline.TOOLS_PLATFORM):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                for name, content in files.items():
+                    archive.writestr(name, content)
+            item = metadata(buffer.getvalue())
+            item["digest"] = digest or item["digest"]
+            with tempfile.TemporaryDirectory(dir=self.root) as tmp, \
+                 patch.object(baseline, "latest", return_value=item) as latest, \
+                 patch.object(baseline, "api", side_effect=lambda _, out: out.write(buffer.getvalue())), \
+                 patch.object(baseline.platform, "system", return_value=platform[0]), \
+                 patch.object(baseline.platform, "machine", return_value=platform[1]):
+                try:
+                    baseline.fetch_tools(Path(tmp))
+                finally:
+                    written = {path.name for path in Path(tmp).iterdir()} - {"tools.zip"}
+                latest.assert_called_once_with(baseline.TOOLS_ARTIFACT)
+                for name in baseline.BINARIES:
+                    self.assertTrue(os.access(Path(tmp) / name, os.X_OK))
+                return written
+
+        self.assertEqual(fetch(good), set(baseline.TOOLS))
+        missing = {name: data for name, data in good.items() if name != "graph-v4"}
+        for bad in (missing, {**good, "../escape": b"x"}, {**good, "watch.py": b"x"},
+                    {**good, baseline.INDEXER: b"0" * 64}):
+            with self.assertRaises((ValueError, RuntimeError)):
+                fetch(bad)
+        with self.assertRaises(ValueError):
+            fetch(good, digest="sha256:" + "0" * 64)
+        with self.assertRaises(RuntimeError):
+            fetch(good, platform=("Darwin", "arm64"))
+        self.assertFalse((self.root / "escape").exists())
+
+    def test_workflow_publishes_what_checkouts_expect(self):
+        workflow = (baseline.HERE.parents[1] / ".github/workflows" / baseline.WORKFLOW).read_text(encoding="utf-8")
+        self.assertIn(f"name: {baseline.ARTIFACT}\n", workflow)
+        _, tools = workflow.split(f"name: {baseline.TOOLS_ARTIFACT}\n")
+        published = [line.split("/")[-1] for line in tools.splitlines() if line.strip().startswith("build/code_graph/")]
+        self.assertEqual(sorted(published), sorted(baseline.TOOLS))
 
     def test_offline_missing_gh_and_warm_build_skip_lookup(self):
         def attempt():

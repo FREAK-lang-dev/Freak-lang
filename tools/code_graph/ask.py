@@ -1,8 +1,9 @@
 """Answer one code graph question from the command line.
 
 Works in any session without MCP registration or a restart. A checkout with no
-graph copies one from another worktree of the same repository, or starts the
-first build in the background and answers with a text search until it is ready.
+graph copies one from another worktree of the same repository, or downloads the
+one main publishes. If neither works, the first build starts in the background
+and a text search answers until it is ready.
 """
 import argparse
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 from subprocess import Popen
 import sys
+import time
 
 import ensure
 from watch import acquire
@@ -27,6 +29,9 @@ GENERATED = (":(exclude)build/", ":(exclude)self_hosted/")
 DECLARATION = r"^[[:space:]]*(launch )?(task|shape|doctrine|route|impl|def|class) "
 # What the server answers when no compiler record has the name.
 NO_TARGET = "No compiler target."
+# How long a question waits for another one that is downloading the graph. A
+# download normally takes under 10 seconds. Raise it if that stops being true.
+DOWNLOAD_WAIT_SECONDS = 30
 SEARCHED = ("*.fk", "*.py", "*.c", "*.h", "*.inc")
 
 
@@ -62,6 +67,20 @@ def ready():
         if donors:
             seed(max(donors, key=lambda path: (path / "graph.txt").stat().st_mtime), output)
     return python if (output / "graph.txt").is_file() else None
+
+
+def download():
+    """Fetch main's graph for this checkout. Return the Python that can refresh it, or None."""
+    ensure.OUTPUT.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + DOWNLOAD_WAIT_SECONDS
+    with (ensure.OUTPUT / "setup.lock").open("a+b") as lock:
+        while not acquire(lock):
+            # The log means a local build holds the lock. That takes minutes.
+            if (ensure.OUTPUT / "setup.log").exists() or time.monotonic() > deadline:
+                return None
+            time.sleep(0.2)
+        # The question that held the lock may have finished the job.
+        return ready() or (ready() if ensure.restore() else None)
 
 
 def build_in_background():
@@ -114,7 +133,7 @@ def main():
               "compiler": None if compiler == "none" else compiler, "limit": args.limit, "offset": args.offset}
     arguments = {key: value for key, value in values.items() if value is not None}
 
-    python = ready()
+    python = ready() or download()
     if not python:
         log = build_in_background()
         print(f"The code graph is being built (a few minutes, log: {log}). Text search until then:")

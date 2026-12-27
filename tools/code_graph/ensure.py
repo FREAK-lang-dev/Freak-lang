@@ -1,5 +1,6 @@
 """First-use setup for the current agent. Requires only the Python standard library."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import tempfile
 import time
 import venv
 
+import baseline
 from watch import SNAPSHOT_LOAD_TIMEOUT_SECONDS, acquire
 
 HERE = Path(__file__).resolve().parent
@@ -61,6 +63,24 @@ def query(command, arguments):
     return response["result"]["content"][0]["text"]
 
 
+def restore():
+    """Set up from main's published tools and graph in seconds. Hold the setup lock."""
+    if (OUTPUT / "graph.txt").exists() or not baseline.available():
+        return False
+    try:
+        with tempfile.TemporaryDirectory(dir=OUTPUT) as tmp, ThreadPoolExecutor(1) as pool:
+            tools = pool.submit(baseline.fetch_tools, Path(tmp))
+            python = prepare()[0]
+            tools.result()
+            subprocess.run([python, "-E", "-s", "-u", HERE / "build.py", "--prebuilt", tmp], cwd=ROOT,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
+        return True
+    except Exception as exc:
+        # Optional acceleration. The local build needs none of this.
+        print(f"Published graph unavailable ({exc}).", file=sys.stderr)
+        return False
+
+
 def ensure_build():
     command = prepare()
     if (OUTPUT / "watch.py").is_file() and (OUTPUT / "graph.txt").is_file():
@@ -73,6 +93,8 @@ def ensure_build():
             return command, query(command, {"mode": "stats"})
         except (RuntimeError, ValueError, subprocess.TimeoutExpired):
             print("Existing graph failed its check. Rebuilding.", file=sys.stderr)
+    if restore():
+        return command, query(command, {"mode": "stats"})
     if not shutil.which("clang"):
         raise RuntimeError("Clang is required for the initial code graph build")
     print("Building the FREAK graph for this checkout.", file=sys.stderr)

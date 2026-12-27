@@ -40,7 +40,7 @@ def compile_tool(clang, entry, name, source, opt=0):
     # Native binaries embed host paths and differ by target. Key portable
     # analysis results by the exact worker source and its bootstrap inputs.
     # Bind this identity to the local executable so replacing a binary by
-    # hand still invalidates its cache. Never distribute the identity files.
+    # hand still invalidates its cache. Distribute the two only as a pair.
     portable = v35_seed._digest(
         "graph-worker-v1", source, name, str(opt), v35_seed.HOST_PROFILE,
         Path(v35_seed.__file__).read_bytes(), v35_seed.SEED_C.read_bytes(),

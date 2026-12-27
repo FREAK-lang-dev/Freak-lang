@@ -33,9 +33,11 @@ python3 tools/code_graph/ask.py outline src/compiler/v3/lexer.fk
   shipping FREAK and the V4 compiler's own source. Use `--compiler v4` for V4
   programs, or `--compiler none` for name-based candidates. Use `coverage`
   when unsure.
-- The first call in a checkout without a graph starts the build in the
-  background and answers with a text search. Later calls refresh the graph for
-  edited files. A new worktree copies the graph of an existing one.
+- The first call in a checkout without a graph downloads the one main
+  publishes, which takes about 10 seconds on Linux x86_64. If it can't, it
+  builds in the background and answers with a text search until the graph is
+  ready. Later calls refresh the graph for edited files. A new worktree
+  copies the graph of an existing one.
 - If the client already has the `freak_graph` MCP tool for this checkout, it
   answers the same questions. [Registering it](tools/code_graph/README.md#register-the-mcp-tool)
   is optional and takes effect in the client's next session.
