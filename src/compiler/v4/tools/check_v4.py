@@ -18383,10 +18383,10 @@ NATIVE_LEND_SLOTS_REJECTED = (
     # Collections whose elements hold loans stay fenced.
     ("tier3_lend_slot_list_element", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
      "    pilot mut items: List<(lend mut Ship, int)> = []\n    items.push((lend mut a, 1))\n    give back items.length()\n}\n",
-     "native lists of loans are not yet supported: List<(lend mut Ship,int)>"),
+     "Meiya cannot store a lend inside a list yet"),
     ("tier3_lend_slot_map_value", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot a = Ship { hp: 3 }\n"
      "    pilot mut m: Map<word, (lend Ship, int)> = {}\n    m.set(\"a\", (lend a, 1))\n    give back m.length()\n}\n",
-     "native maps of loans are not yet supported: Map<word,(lend Ship,int)>"),
+     "Meiya cannot store a lend inside a map yet"),
     # Meiya proves every slot loan: the owner is frozen while the holder lives.
     ("tier3_lend_slot_owner_write", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
      "    pilot holder = (lend mut a, 0)\n    a.hp = 5\n    give back holder.0.hp\n}\n",
@@ -18620,7 +18620,7 @@ NATIVE_LIST_SUMS_REJECTED = (
     # A list outlives the statement a loan is good for.
     ("tier3_list_sums_loan_payload", "shape P { x: int }\n"
      "task main() -> int {\n    pilot xs: List<maybe<lend mut P>> = []\n    give back xs.length()\n}\n",
-     "native lists of loans are not yet supported: List<maybe<lend mut P>>"),
+     "Meiya cannot store a lend inside a list yet"),
     # The sum proof sees a carrier pushed in and then used again.
     ("tier3_list_sums_push_moves_item", "task main() -> int {\n    pilot xs: List<maybe<word>> = []\n    pilot m: maybe<word> = some(\"held\")\n"
      "    xs.push(m)\n    check m {\n        got w -> say w\n        nobody -> say \"none\"\n    }\n    give back xs.length()\n}\n",
