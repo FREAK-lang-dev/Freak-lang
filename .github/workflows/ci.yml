@@ -49,7 +49,7 @@ jobs:
       # Pins that nothing ci.yml runs reads a V4-only path.
       - name: Scope rules regression tests
         shell: bash
-        run: python3 -B -u -m unittest tests/test_ci_scope.py tests/test_ci_job_parts.py tests/test_changelog_tool.py tests/test_dev_release.py tests/test_release_prebuild.py -v
+        run: python3 -B -u -m unittest tests/test_ci_scope.py tests/test_ci_job_parts.py tests/test_ci_unstarted_mac.py tests/test_changelog_tool.py tests/test_dev_release.py tests/test_release_prebuild.py -v
 
       - name: List changed files
         if: github.event_name == 'pull_request'
@@ -666,7 +666,7 @@ jobs:
     name: V3.5 IRBuilder differential (${{ matrix.os }}, ${{ matrix.part }})
     needs: [scope, build-and-test]
     if: >-
-      (success() || (github.event_name == 'schedule' && !cancelled())) &&
+      !cancelled() &&
       needs.scope.outputs.v3 == 'true' && contains(needs.scope.outputs.v3_os, 'macos-latest')
     strategy:
       fail-fast: false
@@ -686,6 +686,8 @@ jobs:
   # should run did not succeed. It waits on the Windows suites too: they only
   # run in the merge queue now, so the gate is what makes a failure there
   # block the merge (a skipped or unrequired job would not).
+  # Until 0.17.0 is out, a macOS job that GitHub never found a runner for does
+  # not block the merge queue (tools/ci_unstarted_mac.py); one that ran does.
   build-and-test-gate:
     name: build-and-test (${{ matrix.os }})
     needs:
@@ -700,13 +702,19 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
+      - uses: actions/checkout@v4
       - name: Check the V3 lanes
         env:
+          GH_TOKEN: ${{ github.token }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN_V3: ${{ needs.scope.outputs.v3 }}
           RUN_WINDOWS: ${{ needs.scope.outputs.windows }}
@@ -742,6 +750,13 @@ jobs:
           fi
           if [[ "$RUN_V3" != "true" ]]; then
             echo "::error::unexpected scope output '$RUN_V3'"; exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "merge_group" ]] \
+              && ! all_are success "$BUILD_RESULT" "$IRBUILDER_RESULT" "$IRBUILDER_MAC_RESULT" \
+              && python3 -B -u tools/ci_unstarted_mac.py; then
+            BUILD_RESULT=success
+            IRBUILDER_RESULT=success
+            IRBUILDER_MAC_RESULT=success
           fi
           if [[ "$BUILD_RESULT" != "success" ]]; then
             echo "::error::V3 build and test did not pass ($BUILD_RESULT)"; exit 1
