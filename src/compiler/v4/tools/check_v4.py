@@ -1311,6 +1311,23 @@ EXECUTABLE_SMOKES = [
         ],
     },
     {
+        "name": "MIR sealed facts",
+        "fixture": "mir_sealed_facts_smoke.fk",
+        "expect_mode": "line",
+        "expect_unique": True,
+        "expect": [
+            "mir-sealed-missing-file=true",
+            "mir-sealed-lower-clean=true",
+            "mir-sealed-needs-ty=true",
+            "mir-sealed-unsealed-current=true",
+            "mir-sealed-same-answers=true",
+            "mir-sealed-borrow-current=true",
+            "mir-sealed-change-ends-seal=true",
+            "mir-sealed-new-seal=true",
+            "mir-sealed-ty-change-ends-seal=true",
+        ],
+    },
+    {
         "name": "TY sealed facts",
         "fixture": "ty_sealed_facts_smoke.fk",
         "expect_mode": "line",

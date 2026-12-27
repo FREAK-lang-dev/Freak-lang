@@ -1,0 +1,57 @@
+-- Sealed MIR facts: the whole-file checks of a sealed file run once and give
+-- the unsealed answers, a borrow check made under a seal stays current for
+-- that seal only, and any MIR change ends the seal.
+-- Verification prepends the V4 crates before this file.
+
+task mir_sealed_source() -> word {
+    pilot open = chr(123)
+    pilot close = chr(125)
+    pilot src = "task greet(name: word, loud: int) -> word " + open + "\n"
+    src = src + "    if loud > 1 " + open + "\n        give back name + \"!\"\n    " + close + "\n"
+    src = src + "    give back name\n" + close + "\n"
+    src = src + "task main() -> int " + open + "\n"
+    src = src + "    pilot text = greet(\"Sumika\", 2)\n"
+    src = src + "    give back text.length()\n" + close + "\n"
+    give back src
+}
+
+task mir_sealed_run() -> void {
+    pilot source = mir_sealed_source()
+    pilot stream = v4_lex_text(0, source)
+    pilot tree = v4_parse_stream(0, stream)
+    pilot hir = v4_hir_lower_tree(0, tree)
+    pilot resolve = v4_resolve_lower_hir(0, hir)
+    pilot ty = v4_ty_lower_resolve(0, resolve)
+    v4_mir_facts_seal(0)
+    say "mir-sealed-missing-file=" + word_from_bool(not v4_mir_facts_are_sealed(0) and v4_mir_facts_seal_id(0) == 0)
+
+    pilot mir = v4_mir_lower_ty(0, ty)
+    say "mir-sealed-lower-clean=" + word_from_bool(v4_ty_diag_count(ty) == 0 and v4_mir_diag_count(mir) == 0)
+    -- Without sealed TY facts under it, MIR stays unsealed.
+    v4_mir_facts_seal(mir)
+    say "mir-sealed-needs-ty=" + word_from_bool(not v4_mir_facts_are_sealed(mir))
+
+    pilot word_plan = v4_mir_word_plan_preflight(mir)
+    pilot control_plan = v4_mir_control_plan_preflight(mir)
+    pilot unsealed_borrow = v4_borrowck_check_mir(0, mir)
+    say "mir-sealed-unsealed-current=" + word_from_bool(v4_borrowck_result_is_current(unsealed_borrow, mir))
+
+    v4_ty_facts_seal(ty)
+    v4_mir_facts_seal(mir)
+    pilot first_seal = v4_mir_facts_seal_id(mir)
+    pilot cold: bool = v4_mir_word_plan_preflight(mir) == word_plan and v4_mir_control_plan_preflight(mir) == control_plan
+    pilot warm: bool = v4_mir_word_plan_preflight(mir) == word_plan and v4_mir_control_plan_preflight(mir) == control_plan
+    say "mir-sealed-same-answers=" + word_from_bool(first_seal > 0 and cold and warm and word_plan == "" and control_plan == "")
+    pilot sealed_borrow = v4_borrowck_check_mir(0, mir)
+    say "mir-sealed-borrow-current=" + word_from_bool(v4_borrowck_result_is_current(sealed_borrow, mir) and not v4_borrowck_result_is_current(unsealed_borrow, mir))
+
+    -- A new value ends the seal, and the borrow check made under it.
+    v4_mir_add_rvalue(mir, 0, v4_mir_rvalue_const_int, "6", "", 0 - 1, 0 - 1, V4_NO_SPAN, "int")
+    say "mir-sealed-change-ends-seal=" + word_from_bool(not v4_mir_facts_are_sealed(mir) and not v4_borrowck_result_is_current(sealed_borrow, mir))
+    v4_mir_facts_seal(mir)
+    say "mir-sealed-new-seal=" + word_from_bool(v4_mir_facts_seal_id(mir) > first_seal and not v4_borrowck_result_is_current(sealed_borrow, mir))
+    v4_ty_facts_unseal()
+    say "mir-sealed-ty-change-ends-seal=" + word_from_bool(not v4_mir_facts_are_sealed(mir))
+}
+
+mir_sealed_run()
