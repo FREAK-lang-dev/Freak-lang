@@ -22899,11 +22899,14 @@ def check_v4_native_std_time() -> None:
     """std::time through V4: V3.5's own contract file, unchanged, as a strict program."""
     sys.path.insert(0, str(ROOT / "tests"))
     import v3_std_time  # noqa: E402  (the shared output check)
+    # The largest program in this group (2,600 lines with std/time.fk). A stage 1
+    # compiler built without optimization needs minutes for it while the other
+    # checks share the runner, so its limit is wider than theirs.
     executable = RUNTIME_BUILD_ROOT / ("tier4_std_time" + (".exe" if sys.platform == "win32" else ".native"))
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
         [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(v3_std_time.CONTRACT), "-o", str(executable)],
-        label="V4 build command: std::time contract", timeout_seconds=300, memory_limit_mb=1024,
+        label="V4 build command: std::time contract", timeout_seconds=900, memory_limit_mb=1024,
     )
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the std::time contract:\n{built.stdout}{built.stderr}")
