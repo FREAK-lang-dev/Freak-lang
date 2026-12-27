@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 PROGRAM = 'task main() -> int {\n    say "PLACE_OK"\n    give back 5\n}\n'
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -74,7 +75,34 @@ done
 """
 
 
+# A file system without a no-replace rename, such as an older ZFS or 9p.
+NO_REPLACE = """#include <errno.h>
+#include <stdarg.h>
+#include <sys/syscall.h>
+#include <dlfcn.h>
+long syscall(long number, ...) {
+    long a[6];
+    va_list list;
+    va_start(list, number);
+    for (int i = 0; i < 6; i++) a[i] = va_arg(list, long);
+    va_end(list);
+    if (number == SYS_renameat2) { errno = EINVAL; return -1; }
+    long (*real)(long, ...) = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+    return real(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+"""
+
+
+def without_no_replace(env: dict[str, str], work: Path) -> dict[str, str]:
+    source, library = work / "no-replace.c", work / "no-replace.so"
+    source.write_text(NO_REPLACE, encoding="utf-8")
+    clang = env.get("FREAK_CLANG") or shutil.which("clang", path=env.get("PATH"))
+    subprocess.run([str(clang), "-D_GNU_SOURCE", "-shared", "-fPIC", str(source), "-o", str(library), "-ldl"], check=True)
+    return {**env, "LD_PRELOAD": str(library)}
+
+
 def swapped_stage(launcher: Path, env: dict[str, str], source: Path, work: Path) -> None:
+    work.mkdir()
     shared, private = work / "swapped", work / "private"
     shared.mkdir()
     share(shared)
@@ -142,8 +170,15 @@ def verify(launcher: Path, env: dict[str, str], work: Path) -> list[str]:
         unlink(home)
 
     if os.name != "nt":
-        swapped_stage(launcher, env, source, work)
+        swapped_stage(launcher, env, source, work / "swap")
         checks.append("freak-v4 build moves nothing from behind a swapped staging directory")
+    if sys.platform.startswith("linux"):
+        old = without_no_replace(env, work)
+        folder = work / "no-replace"
+        folder.mkdir()
+        builds("freak-v4 build on a file system without a no-replace rename", folder, env=old)
+        swapped_stage(launcher, old, source, work / "swap-no-replace")
+        checks.append("the same swap on a file system without a no-replace rename")
 
     if os.name == "nt":
         no_choice = {key: value for key, value in env.items() if key.upper() != "FREAK_CLANG"}
