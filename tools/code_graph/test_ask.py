@@ -92,7 +92,13 @@ class AskTest(unittest.TestCase):
         wait.assert_not_called()
 
     def test_running_setup_is_joined_not_started_twice(self):
+        marker = ensure.OUTPUT / ensure.COMPILING
         with patch.object(ask, "acquire", return_value=False):
+            ensure.OUTPUT.mkdir(parents=True)
+            marker.touch()
+            self.assertIsNone(self.set_up()[0])
+            self.assertTrue(marker.exists())  # It belongs to the running setup.
+            marker.unlink()
             python, setup, _ = self.set_up(step=lambda _: self.graph(self.root))
         self.assertEqual(python, ask.interpreter(ensure.OUTPUT))
         setup.assert_not_called()

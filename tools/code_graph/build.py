@@ -20,8 +20,11 @@ GRAPH = OUTPUT / "graph.txt"
 
 
 def build() -> tuple[Path, dict[str, Path]]:
+    import baseline
     import frontends
 
+    # Stamp the sources the tools are built from, even if an edit lands later.
+    indexer = baseline.indexer_digest()
     clang = shutil.which("clang")
     if not clang:
         raise SystemExit("clang is required")
@@ -32,10 +35,10 @@ def build() -> tuple[Path, dict[str, Path]]:
     source = "\n".join(p.read_text(encoding="utf-8") for p in sources)
     binary = frontends.compile_tool(clang, entry, "freak-graph", source, opt=2)
     workers = {"v35": frontends.build_v35(clang), "v4": frontends.build_v4(clang)}
-    return install(OUTPUT, binary, workers)
+    return install(OUTPUT, binary, workers, indexer)
 
 
-def install(output, binary, workers):
+def install(output, binary, workers, indexer=None):
     # The installed copy of this file has no baseline.py beside it.
     import baseline
 
@@ -54,7 +57,7 @@ def install(output, binary, workers):
             shutil.copy2(source, staged)
             staged.replace(target)
     # Published with the tools, so a checkout can tell whether they match it.
-    (output / baseline.INDEXER).write_text(baseline.indexer_digest() + "\n", encoding="ascii")
+    (output / baseline.INDEXER).write_text((indexer or baseline.indexer_digest()) + "\n", encoding="ascii")
     return output / binary.name, {key: output / worker.name for key, worker in workers.items()}
 
 
@@ -159,10 +162,11 @@ if __name__ == "__main__":
     import baseline
     if args.prebuilt:
         # The sources may have been edited while the dependencies installed.
-        if (args.prebuilt / baseline.INDEXER).read_text(encoding="ascii").strip() != baseline.indexer_digest():
+        indexer = (args.prebuilt / baseline.INDEXER).read_text(encoding="ascii").strip()
+        if indexer != baseline.indexer_digest():
             raise SystemExit("The indexer changed during setup")
         binary, v35, v4 = (args.prebuilt / name for name in baseline.BINARIES)
-        executable, workers = install(OUTPUT, binary, {"v35": v35, "v4": v4})
+        executable, workers = install(OUTPUT, binary, {"v35": v35, "v4": v4}, indexer)
     else:
         executable, workers = build()
     counts = {}

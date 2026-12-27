@@ -92,13 +92,11 @@ def set_up():
         stopped = setup is not None and setup.poll() is not None
         # The lock is also free for a moment while another question starts
         # setup. Starting a second one is harmless: it waits for the first.
-        idle = setup is None and free(lock)
+        idle = setup is None and claim(lock, compiling)
         # Check after the lock, because setup may just have finished.
         if python := ready():
             return python
         if idle:
-            # A setup that was killed leaves its marker behind.
-            compiling.unlink(missing_ok=True)
             setup = start_setup()
         if (stopped or compiling.exists() or not ensure.baseline.tools_available()
                 or time.monotonic() >= deadline):
@@ -114,9 +112,13 @@ def start_setup():
                      stdin=subprocess.DEVNULL, stdout=out, stderr=out, **options)
 
 
-def free(path):
+def claim(path, compiling):
+    """Return whether no setup is running, clearing the marker of one that was killed."""
     with path.open("a+b") as lock:
-        return acquire(lock)
+        if not acquire(lock):
+            return False
+        compiling.unlink(missing_ok=True)
+        return True
 
 
 def text_search(arguments):
