@@ -102,6 +102,88 @@ task v4_parse_closure_index_scale(size: int, real: bool) -> int {
     give back work
 }
 
+-- Count the actual span reads of the old ordinal walk as a control.
+task v4_parse_closure_offset_scan(tree: int, owner: int, offset: int) -> int {
+    pilot count = v4_parse_closure_count(tree, owner)
+    pilot found = 0 - 1
+    pilot found_start = 0 - 1
+    pilot i = 0
+    repeat until i >= count {
+        pilot span = v4_parse_node_span(tree, v4_parse_closure_node(tree, owner, i))
+        pilot start = v4_span_start(span)
+        if offset >= start and offset < v4_span_end(span) and start > found_start {
+            found = i
+            found_start = start
+        }
+        i += 1
+    }
+    give back found
+}
+
+-- Two positions inside each sibling followed by a one-position gap.
+task v4_parse_closure_offset_scale(size: int, limit: int) -> void {
+    pilot tree = v4_parse_tree_new(0, 0 - 1)
+    v4_parse_add_node(tree, v4_node_source_file, "0", V4_NO_SPAN, 0 - 1)
+    v4_parse_add_node(tree, v4_node_task, "owner", V4_NO_SPAN, 0)
+    pilot i = 0
+    repeat until i >= size {
+        v4_parse_add_node(tree, v4_node_closure, "copy", v4_span_new("0", 3 * i, 3 * i + 2), 1)
+        i += 1
+    }
+    pilot before = v4_parse_node_span_reads
+    if not v4_parse_closure_child_index_finalize(tree) { panic("closure publication failed") }
+    if v4_parse_node_span_reads - before > 2 * size { panic("closure publication revisited prefixes") }
+    pilot builds = v4_parse_closure_child_index_builds
+    pilot handles = v4_parse_closure_index_available_handles()
+    pilot offset = 0
+    repeat until offset >= size * 3 {
+        before = v4_parse_node_span_reads
+        pilot expected = v4_parse_closure_offset_scan(tree, 1, offset)
+        if v4_parse_node_span_reads - before != size { panic("closure scan lost a sibling") }
+        before = v4_parse_node_span_reads
+        if v4_parse_closure_at_offset(tree, 1, offset) != expected { panic("closure offset mismatch") }
+        if v4_parse_node_span_reads - before > limit { panic("closure offset exceeded probe bound") }
+        offset += 1
+    }
+    if v4_parse_closure_at_offset(tree, 1, 0 - 1) != 0 - 1 or v4_parse_closure_at_offset(tree, 1, offset) != 0 - 1 { panic("out of range closure") }
+    if v4_parse_closure_child_index_builds != builds or v4_parse_closure_index_available_handles() != handles { panic("closure lookup mutated storage") }
+    -- Move the first child beyond the last, keeping node count unchanged.
+    array_set(v4_parse_spans_handle(tree), 2, v4_span_new("0", offset, offset + 2))
+    v4_parse_note_tree_mutation(tree)
+    if v4_parse_closure_at_offset(tree, 1, offset) != 0 { panic("stale ordered closure row") }
+    if not v4_parse_closure_child_index_finalize(tree) or v4_parse_closure_at_offset(tree, 1, offset) != 0 { panic("unordered closure row") }
+}
+
+task v4_parse_closure_offset_recovery() -> void {
+    pilot tree = v4_parse_tree_new(0, 0 - 1)
+    v4_parse_add_node(tree, v4_node_source_file, "0", V4_NO_SPAN, 0 - 1)
+    v4_parse_add_node(tree, v4_node_task, "owner", V4_NO_SPAN, 0)
+    v4_parse_add_node(tree, v4_node_closure, "borrow", v4_span_new("0", 2, 20), 1)
+    v4_parse_add_node(tree, v4_node_closure, "copy", v4_span_new("0", 7, 11), 1)
+    v4_parse_add_node(tree, v4_node_closure_body, "expr", V4_NO_SPAN, 3)
+    v4_parse_add_node(tree, v4_node_closure, "move", v4_span_new("0", 7, 15), 1)
+    v4_parse_add_node(tree, v4_node_closure, "copy", v4_span_new("0", 0, 2), 1)
+    v4_parse_add_node(tree, v4_node_closure, "borrow", "bad", 1)
+    pilot builds = v4_parse_closure_child_index_builds
+    if v4_parse_closure_at_offset(tree, 1, 7) != 1 or v4_parse_closure_at_offset(tree, 1, 11) != 2 or v4_parse_closure_at_offset(tree, 1, 15) != 0 { panic("cold nesting and ties") }
+    if v4_parse_closure_child_index_builds != builds { panic("cold lookup rebuilt index") }
+    if not v4_parse_closure_child_index_finalize(tree) { panic("nested publication failed") }
+    if v4_parse_closure_node(tree, 1, 2) != 5 or v4_parse_closure_at_offset(tree, 1, 1) != 3 { panic("physical closure order changed") }
+    pilot offset = 0
+    repeat until offset > 20 {
+        if v4_parse_closure_at_offset(tree, 1, offset) != v4_parse_closure_offset_scan(tree, 1, offset) { panic("nested closure lookup mismatch") }
+        offset += 1
+    }
+    -- Replace a span without changing the owner or total node count.
+    v4_parse_restore_node_slot(tree, 3, v4_node_closure, "copy", v4_span_new("0", 21, 23), 1)
+    if v4_parse_closure_at_offset(tree, 1, 7) != 2 or v4_parse_closure_at_offset(tree, 1, 21) != 1 { panic("stale closure after overwrite") }
+    -- An overlay replaces just the edited child and republishes its owner.
+    pilot overlay = v4_parse_snapshot_header() + "\nnode|" + word_from_int(tree) + "|3|" + v4_parse_snapshot_escape(v4_node_closure) + "|copy|" + v4_parse_snapshot_escape(v4_span_new("0", 8, 10)) + "|1\nend|" + v4_parse_snapshot_format
+    pilot restored = v4_parse_snapshot_restore(overlay)
+    if not restored.starts_with("parse-snapshot-restore ok=1") or v4_parse_closure_child_index_row(tree, 1, v4_node_closure) < 0 { panic("closure snapshot mismatch") }
+    if v4_parse_closure_at_offset(tree, 1, 8) != 1 or v4_parse_closure_at_offset(tree, 1, 21) != 0 - 1 { panic("stale closure after restore") }
+}
+
 task v4_parse_closure_index_run() -> void {
     pilot invalid: bool = v4_parse_closure_child_index_row(0, 0, v4_node_closure) == 0 - 1 and v4_parse_closure_child_index_row(0 - 1, 0, v4_node_closure_param) == 0 - 1 and v4_parse_closure_child_index_handle(999999) == 0 - 1
     say "parse-closure-preinit-readonly=" + word_from_bool(invalid and v4_parse_ready == 0 and v4_parse_closure_child_indexes == 0 - 1 and v4_parse_closure_child_index_builds == 0)
@@ -184,6 +266,7 @@ task v4_parse_closure_index_run() -> void {
     -- Exhaust staging allocation with a retained stale child, then recover.
     held = v4_parse_closure_child_index_handle(tree)
     v4_parse_restore_node_slot(tree, 8, v4_node_closure_param, "changed", V4_NO_SPAN, 2)
+    v4_parse_restore_node_slot(tree, 7, v4_node_closure, "copy", v4_span_new("91", 5, 9), 1)
     pilot holders = array_new()
     pilot exhausted = false
     round = 0
@@ -196,6 +279,7 @@ task v4_parse_closure_index_run() -> void {
     }
     builds = v4_parse_closure_child_index_builds
     pilot denied: bool = not v4_parse_closure_child_index_finalize(tree)
+    if v4_parse_closure_at_offset(tree, 1, 8) != 0 or v4_parse_closure_at_offset(tree, 1, 9) != 0 - 1 { panic("exhausted closure lookup") }
     pilot fallback: bool = v4_parse_closure_count(tree, 2) == 0 and v4_parse_closure_param_count(tree, 2) == 1 and v4_parse_closure_param_node(tree, 2, 0) == 8
     say "parse-closure-exhausted-authoritative-readonly=" + word_from_bool(exhausted and denied and fallback and v4_parse_closure_child_index_builds == builds and v4_parse_closure_child_index_handle(tree) == held)
     round = 0
@@ -207,6 +291,9 @@ task v4_parse_closure_index_run() -> void {
     pilot stays_cold: bool = v4_parse_closure_param_count(tree, 2) == 1 and v4_parse_closure_child_index_builds == builds
     published = v4_parse_closure_child_index_finalize(tree)
     say "parse-closure-exhausted-explicit-recover=" + word_from_bool(stays_cold and published and array_len(held) == 0 and v4_parse_closure_index_all_equivalent(tree))
+
+    v4_parse_restore_node_slot(tree, 7, v4_node_error, "recovery", V4_NO_SPAN, 1)
+    if not v4_parse_closure_child_index_finalize(tree) { panic("closure recovery publication") }
 
     -- Real parser publication, malformed recovery and Parse wire identity.
     pilot source = "task first() -> void " + chr(123) + "\n pilot f = |x: int, x: int| => x\n" + chr(125) + "\n"
@@ -239,6 +326,10 @@ task v4_parse_closure_index_run() -> void {
     pilot untouched_after_header: word = array_get(untouched, 1)
     pilot unchanged_owner: bool = v4_parse_closure_child_index_handle(actual) == untouched and array_len(untouched) == untouched_length and v4_parse_tree_revision(actual) == untouched_revision and untouched_after_ready == untouched_ready and untouched_after_header == untouched_header and word_to_int(array_get(untouched, 2)) == untouched_nodes and word_to_int(array_get(untouched, 3)) == untouched_children and v4_parse_closure_child_index_builds == builds + 1
     say "parse-closure-node-overlay-owner-publication=" + word_from_bool(changed_owner and unchanged_owner)
+    -- At most log2(size) + 1 probes in either ordered row.
+    v4_parse_closure_offset_scale(128, 8)
+    v4_parse_closure_offset_scale(256, 9)
+    v4_parse_closure_offset_recovery()
 }
 
 v4_parse_closure_index_run()

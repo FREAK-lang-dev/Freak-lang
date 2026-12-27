@@ -733,22 +733,12 @@ task v4_hir_closure_param_span(hir_id: int, item_id: int, closure_id: int, param
     give back v4_expand_closure_param_span(tree_id, closure_node, param_id)
 }
 
--- The innermost closure whose span holds offset: closure spans nest, so a
--- nested closure starts after every closure that holds it.
+-- Return the innermost closure containing offset, or -1.
 task v4_hir_closure_at_offset(hir_id: int, item_id: int, offset: int) -> int {
-    pilot found = 0 - 1
-    pilot found_start = 0 - 1
-    pilot closure_id = 0
-    pilot closure_count = v4_hir_closure_count(hir_id, item_id)
-    repeat until closure_id >= closure_count {
-        pilot span = v4_hir_closure_span(hir_id, item_id, closure_id)
-        if offset >= v4_span_start(span) and offset < v4_span_end(span) and v4_span_start(span) > found_start {
-            found = closure_id
-            found_start = v4_span_start(span)
-        }
-        closure_id += 1
-    }
-    give back found
+    if item_id < 0 or item_id >= v4_hir_item_count(hir_id) { give back 0 - 1 }
+    pilot expansion_id = v4_hir_expansion_id(hir_id)
+    if not v4_expand_tree_exists(expansion_id) { give back 0 - 1 }
+    give back v4_expand_closure_at_offset(expansion_id, v4_hir_item_parse_node(hir_id, item_id), offset)
 }
 
 task v4_hir_item_decl_keyword(hir_id: int, item_id: int) -> word {
