@@ -63,10 +63,10 @@ task cli_template_payload_root() -> word {
 
 -- The payload itself may sit behind a package manager's link; everything
 -- under it, the template's own directory included, may not be one.
-task cli_template_source(payload: word, template_name: word) -> int {
+task cli_template_source(payload: word, generation: word, template_name: word) -> int {
     pilot resolved = fs::canonical_path(payload)
     if not fs::result_ok(resolved) { give back resolved }
-    pilot source = fs::open_dir_ticket(fs::result_word(resolved) + "/templates/v35/" + template_name)
+    pilot source = fs::open_dir_ticket(fs::result_word(resolved) + "/templates/" + generation + "/" + template_name)
     fs::result_release(resolved)
     give back source
 }
@@ -140,7 +140,8 @@ task cli_template_populate(source: int, stage: int, kind: word, name: word) -> b
     give back true
 }
 
-task cli_create_template(template_name: word, destination: word) -> bool {
+-- GENERATION is "v4" or "v35", the compiler the new project is written for.
+task cli_create_template(generation: word, template_name: word, destination: word) -> bool {
     cli_template_error = ""
     if template_name != "cli" and template_name != "lib" and template_name != "http" {
         cli_template_fail("template must be cli, lib, or http")
@@ -158,7 +159,7 @@ task cli_create_template(template_name: word, destination: word) -> bool {
     }
     pilot payload = cli_template_payload_root()
     if payload == "" { cli_template_fail("selected compiler payload has no canonical templates") give back false }
-    pilot source = cli_template_source(payload + "", template_name + "")
+    pilot source = cli_template_source(payload + "", generation + "", template_name + "")
     pilot mut complete = false
     if fs::result_ok(source) {
         pilot parent_name = cli_template_parent(destination)

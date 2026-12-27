@@ -385,7 +385,7 @@ validate_manifest_entry() {
     esac
     case "$source" in
         freakc/runtime/*) expected="runtime/${source#freakc/runtime/}" ;;
-        std/*|templates/v35/*) expected="$source" ;;
+        std/*|templates/v35/*|templates/v4/*) expected="$source" ;;
         third_party/llhttp/*) expected="runtime/$source" ;;
         src/compiler/v4/native-runtime.manifest) expected="runtime/v4-native.manifest" ;;
         *) err "Unsafe distribution source in manifest: $source" ;;
