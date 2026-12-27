@@ -1220,6 +1220,8 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
     pilot run_path = binary
     if cli_is_windows() {
         run_path = run_path.replace("/", "\\")
+        -- A bare name is looked up on PATH first, where `sort.exe` is Windows' own.
+        if not run_path.contains("\\") and not run_path.contains(":") { run_path = ".\\" + run_path }
     } else if not run_path.contains("/") {
         -- POSIX executable lookup does not search the current directory. A source passed
         -- as `hello.fk` produces `hello`, which must be launched as `./hello`.
