@@ -1072,6 +1072,21 @@ task cli_run_program(run_path: word, program_arg_start: int) -> int {
     give back run_code
 }
 
+-- The live view's frame around a program's own output.
+task cli_run_live_header(binary: word) -> void {
+    say ""
+    say "  " + C_BOLD + cli_fx_gradient(SYM_ARROW + SYM_ARROW + SYM_ARROW + " RUNNING", 0) + "  " + C_BWHITE + binary + C_RESET + C_DIM + "  (output below is the program's own)" + C_RESET
+    say "  " + cli_fx_gradient(cli_box_line(74), 0)
+}
+
+task cli_run_live_footer(run_code: int, run_elapsed: int, build_ms: int) -> void {
+    pilot total_ms = sw_elapsed_ms()
+    say "  " + cli_fx_gradient(cli_box_line(74), 0)
+    pilot verdict = C_BGREEN + SYM_CHECK + " " + C_RESET + C_BOLD + cli_fx_gradient("DONE", 0)
+    if run_code != 0 { verdict = C_BYELLOW + SYM_BOLT + " EXIT " + word_from_int(run_code) + C_RESET }
+    say "  " + verdict + C_DIM + "   program " + C_RESET + cli_view_ms(run_elapsed) + C_DIM + "  \xc2\xb7  build + checks " + C_RESET + cli_view_ms(build_ms) + C_DIM + "  \xc2\xb7  total " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+}
+
 -- The launch check refused. Say which side moved and, when the output did,
 -- how to keep concurrent builds apart.
 task cli_run_report_launch_conflict(src_file: word, binary: word, target: word, inputs_changed: bool) -> void {
@@ -1195,9 +1210,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
     cli_view_quiet_step_end(verify_lap, "Freshness check")
 
     if view_live {
-        say ""
-        say "  " + C_BOLD + cli_fx_gradient(SYM_ARROW + SYM_ARROW + SYM_ARROW + " RUNNING", 0) + "  " + C_BWHITE + binary + C_RESET + C_DIM + "  (output below is the program's own)" + C_RESET
-        say "  " + cli_fx_gradient(cli_box_line(74), 0)
+        cli_run_live_header(binary)
     } else {
         say cli_box_top(45)
         say cli_box_mid(" " + C_G5 + SYM_ARROW + " RUNNING" + C_RESET + "  " + C_BWHITE + binary + C_RESET, 45)
@@ -1218,11 +1231,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
     pilot run_elapsed = sw_end(run_lap)
     say ""
     if view_live {
-        pilot total_ms = sw_elapsed_ms()
-        say "  " + cli_fx_gradient(cli_box_line(74), 0)
-        pilot verdict = C_BGREEN + SYM_CHECK + " " + C_RESET + C_BOLD + cli_fx_gradient("DONE", 0)
-        if run_code != 0 { verdict = C_BYELLOW + SYM_BOLT + " EXIT " + word_from_int(run_code) + C_RESET }
-        say "  " + verdict + C_DIM + "   program " + C_RESET + cli_view_ms(run_elapsed) + C_DIM + "  \xc2\xb7  build + checks " + C_RESET + cli_view_ms(build_ms) + C_DIM + "  \xc2\xb7  total " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+        cli_run_live_footer(run_code, run_elapsed, build_ms)
     } else if run_code != 0 {
         pilot rc_str: word = word_from_int(run_code)
         say "  " + C_BYELLOW + SYM_BOLT + " EXIT" + C_RESET + C_DIM + " code " + rc_str + " (" + word_from_int(run_elapsed) + "ms)" + C_RESET

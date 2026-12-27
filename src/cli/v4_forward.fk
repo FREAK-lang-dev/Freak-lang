@@ -131,14 +131,12 @@ task cli_v4_run_command(command: int, label: word) -> int {
 }
 
 -- ===================================================================
--- freak build / run / check --v4: the V4 route
+-- freak build / run / check: the V4 route
 -- ===================================================================
--- The V3.5 pipeline stays the default until the parity rows of
--- src/compiler/v4/docs/release/RELEASE_CHECKLIST.md pass. --v4 sends one source file
--- through the bundled preview launcher instead, which verifies its engine
--- and runtime bytes, renders V4 diagnostics with source snippets, and links
--- with Clang. Only the flags below have V4 meaning today; every other V3
--- flag is refused by name rather than silently ignored.
+-- One source file or project goes to the bundled V4 launcher, which verifies
+-- its engine and runtime bytes, renders V4 diagnostics with source snippets,
+-- and links with Clang. Only the flags below have V4 meaning today; with
+-- --v4, every other V3 flag is refused by name rather than silently ignored.
 -- ===================================================================
 
 -- Default Clang level for V4 native links: the same as V3 `freak build`
@@ -146,14 +144,18 @@ task cli_v4_run_command(command: int, label: word) -> int {
 pilot CLI_V4_DEFAULT_OPT = "2"
 
 -- The compiler of `freak build|run|check|test` when the command names none.
--- V3.5 until the maintainer makes V4 the default; that switch is this one
--- line (plus `edition = "alternative-4"` in the `freak init` templates).
--- FREAK_DEFAULT_COMPILER=v4 or v3.5 overrides it, to try the switch early.
-pilot CLI_DEFAULT_COMPILER = "v3.5"
+-- V4 since 0.17.0 (maintainer, 2026-12-26). FREAK_DEFAULT_COMPILER=v3.5 or v4
+-- overrides it for a whole shell or CI job. An install without the V4 bundle
+-- uses V3.5 and says so.
+pilot CLI_DEFAULT_COMPILER = "v4"
 
 -- What a project and every package it uses must say in hangar.toml before V4
 -- builds them without being asked (bible 6.2).
 pilot CLI_V4_EDITION = "alternative-4"
+
+-- True when a single file goes to V4 because nobody named a compiler. Such a
+-- file may be V3.5 source, so a refusal also says how to get V3.5 back.
+pilot mut cli_v4_unasked_file = false
 
 -- "v4", "v3.5", "conflict" for both flags, or "" when neither is given.
 task cli_compiler_requested(start_idx: int, args_cnt: int, subcmd: word) -> word {
@@ -188,6 +190,7 @@ task cli_v4_takes_flag(flag: word) -> bool {
     if flag == "--lto" or flag == "--tlto" or flag == "--flto" or flag == "--size-sections" or flag == "--bootstrap-root" { give back true }
     if flag == "--O0" or flag == "--O1" or flag == "--O2" or flag == "--O3" { give back true }
     if flag == "--locked" or flag == "--offline" or flag == "--frozen" { give back true }
+    if flag == "--timings" or flag.starts_with("--timings=") { give back true }
     give back flag.starts_with("--output=") or flag.starts_with("--opt=") or flag.starts_with("--lto=") or flag.starts_with("--target=") or flag.starts_with("--manifest-path=") or flag.starts_with("--graph-snapshot=")
 }
 
@@ -214,12 +217,6 @@ task cli_graph_needs_v35() -> word {
 -- V3.5 and says why on stderr, so a program's own output stays as it was.
 task cli_v4_by_default(src_file: word, start_idx: int, args_cnt: int, subcmd: word) -> bool {
     if cli_compiler_default() != "v4" { give back false }
-    pilot mut source = src_file
-    pilot mut manifest = ""
-    pilot mut snapshot = ""
-    pilot mut locked = false
-    pilot mut offline = false
-    pilot mut frozen = false
     pilot mut index = start_idx
     repeat until index >= args_cnt {
         pilot flag = cli_arg(index)
@@ -227,29 +224,37 @@ task cli_v4_by_default(src_file: word, start_idx: int, args_cnt: int, subcmd: wo
         -- Asking for a V3.5 backend or option is asking for V3.5.
         if not cli_v4_takes_flag(flag) { give back false }
         if flag == "-o" or flag == "--output" { index += 1 }
-        if flag.starts_with("--manifest-path=") { manifest = cli_flag_value(flag, 16) }
-        if flag.starts_with("--graph-snapshot=") { snapshot = cli_flag_value(flag, 17) }
-        if flag == "--locked" { locked = true }
-        if flag == "--offline" { offline = true }
-        if flag == "--frozen" {
-            locked = true
-            offline = true
-            frozen = true
-        }
         index += 1
     }
-    pilot mut reason = ""
-    if cli_v4_launcher() == "" { reason = "this install has no V4 compiler" } else {
-        if source == "" { source = cli_project_entry(manifest) }
-        -- V3.5's route repeats the refusal in its own words.
-        if source == "" { give back false }
-        package_configure_source_options(manifest, snapshot, locked, offline, frozen)
-        if not package_prepare_project_sources(source) { give back false }
-        reason = cli_graph_needs_v35()
+    if cli_v4_launcher() == "" {
+        cli_note_v35("this install has no V4 compiler")
+        give back false
     }
-    if reason == "" { give back true }
-    cli_note_v35(reason)
-    give back false
+    -- A command both compilers refuse stops here, before the package graph is
+    -- prepared: V3.5's route says why. One that only V4 refuses goes on, since
+    -- the project may be V3.5's to build.
+    pilot accepted = cli_v4_read_flags(subcmd, src_file, start_idx, args_cnt)
+    if not accepted and cli_extract_flag(cli_parse_flags(start_idx, args_cnt, subcmd), 0) == "error" { give back false }
+    pilot mut source = cli_v4_source
+    if source == "" { source = cli_project_entry(cli_v4_manifest) }
+    -- V3.5's route repeats these two refusals in its own words.
+    if source == "" { give back false }
+    package_configure_source_options(cli_v4_manifest, cli_v4_graph_snapshot_flag, cli_v4_locked, cli_v4_offline, cli_v4_frozen)
+    if not package_prepare_project_sources(source) { give back false }
+    pilot reason = cli_graph_needs_v35()
+    if reason != "" {
+        cli_note_v35(reason)
+        give back false
+    }
+    cli_v4_unasked_file = package_graph_no_manifest
+    give back true
+}
+
+-- The edition a new project's hangar.toml declares: V4's when V4 will build
+-- it, else none, as before V4 was the default.
+task cli_new_project_edition() -> word {
+    if cli_compiler_default() == "v4" and cli_v4_launcher() != "" { give back CLI_V4_EDITION }
+    give back ""
 }
 
 task cli_note_v35(reason: word) -> void {
@@ -326,133 +331,167 @@ task cli_v4_prepare_graph(given_source: word) -> word {
     give back ""
 }
 
-task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) -> int {
-    pilot mut source = src_file
-    pilot mut output = ""
-    pilot mut opt = ""
-    pilot mut cross = ""
-    pilot mut emit_llvm = false
-    pilot mut bootstrap_root = false
-    pilot mut manifest = ""
-    pilot mut graph_snapshot = ""
-    pilot mut locked = false
-    pilot mut offline = false
-    pilot mut frozen = false
-    pilot mut lto = ""
-    pilot mut plus03 = false
-    pilot mut size_sections = false
-    pilot mut debug_lines = false
-    pilot mut program_arg_start = args_cnt
+-- What cli_v4_read_flags read from the command line, or why it refused it.
+pilot mut cli_v4_refusal = ""
+pilot mut cli_v4_source = ""
+pilot mut cli_v4_output = ""
+pilot mut cli_v4_opt = ""
+pilot mut cli_v4_cross = ""
+pilot mut cli_v4_emit_llvm = false
+pilot mut cli_v4_bootstrap_root = false
+pilot mut cli_v4_manifest = ""
+pilot mut cli_v4_graph_snapshot_flag = ""
+pilot mut cli_v4_locked = false
+pilot mut cli_v4_offline = false
+pilot mut cli_v4_frozen = false
+pilot mut cli_v4_lto = ""
+pilot mut cli_v4_plus03 = false
+pilot mut cli_v4_size_sections = false
+pilot mut cli_v4_debug_lines = false
+pilot mut cli_v4_program_arg_start = 0
+
+task cli_v4_refuse(message: word) -> bool {
+    cli_v4_refusal = message
+    give back false
+}
+
+-- Read and check every flag of a V4 build|run|check. Writes no package state,
+-- so a refused command leaves the project as it was.
+task cli_v4_read_flags(subcmd: word, src_file: word, flag_start: int, args_cnt: int) -> bool {
+    cli_v4_source = src_file
+    cli_v4_output = ""
+    cli_v4_opt = ""
+    cli_v4_cross = ""
+    cli_v4_emit_llvm = false
+    cli_v4_bootstrap_root = false
+    cli_v4_manifest = ""
+    cli_v4_graph_snapshot_flag = ""
+    cli_v4_locked = false
+    cli_v4_offline = false
+    cli_v4_frozen = false
+    cli_v4_lto = ""
+    cli_v4_plus03 = false
+    cli_v4_size_sections = false
+    cli_v4_debug_lines = false
+    cli_v4_program_arg_start = args_cnt
     pilot builds = subcmd == "build" or subcmd == "run"
     pilot mut index = flag_start
     repeat until index >= args_cnt {
         pilot flag = cli_arg(index)
         if subcmd == "run" and flag == "--" {
-            program_arg_start = index + 1
+            cli_v4_program_arg_start = index + 1
             break
         }
         if flag == "-o" or flag == "--output" or flag.starts_with("--output=") {
-            if not builds { give back cli_v4_route_fail("--output is only valid for build and run") }
+            if not builds { give back cli_v4_refuse("--output is only valid for build and run") }
             pilot mut requested = ""
             if flag.starts_with("--output=") { requested = cli_flag_value(flag, 9) } else {
                 index += 1
                 if index < args_cnt { requested = cli_arg(index) }
             }
-            if requested == "" or requested.starts_with("--") { give back cli_v4_route_fail("--output requires a file path") }
-            if output != "" and output != requested { give back cli_v4_route_fail("conflicting output paths") }
-            output = requested
+            if requested == "" or requested.starts_with("--") { give back cli_v4_refuse("--output requires a file path") }
+            if cli_v4_output != "" and cli_v4_output != requested { give back cli_v4_refuse("conflicting output paths") }
+            cli_v4_output = requested
         } else if flag.starts_with("--opt=") or flag == "--O0" or flag == "--O1" or flag == "--O2" or flag == "--O3" {
-            if not builds { give back cli_v4_route_fail("--opt is only valid for build and run") }
+            if not builds { give back cli_v4_refuse("--opt is only valid for build and run") }
             pilot mut level = cli_flag_value(flag, 3)
             if flag.starts_with("--opt=") { level = cli_flag_value(flag, 6) }
-            if level != "0" and level != "1" and level != "2" and level != "3" { give back cli_v4_route_fail("--opt must be exactly 0, 1, 2, or 3") }
-            if opt != "" and opt != level { give back cli_v4_route_fail("conflicting --opt flags") }
-            opt = level
+            if level != "0" and level != "1" and level != "2" and level != "3" { give back cli_v4_refuse("--opt must be exactly 0, 1, 2, or 3") }
+            if cli_v4_opt != "" and cli_v4_opt != level { give back cli_v4_refuse("conflicting --opt flags") }
+            cli_v4_opt = level
         } else if flag == "--lto" or flag == "--tlto" or flag == "--flto" or flag.starts_with("--lto=") {
             -- The V3 spellings: --lto and --tlto are thin, --flto is full.
-            if not builds { give back cli_v4_route_fail(flag + " is only valid for build and run") }
+            if not builds { give back cli_v4_refuse(flag + " is only valid for build and run") }
             pilot mut mode = "thin"
             if flag == "--flto" { mode = "full" }
             if flag.starts_with("--lto=") { mode = cli_flag_value(flag, 6) }
-            if mode != "thin" and mode != "full" and mode != "off" { give back cli_v4_route_fail("--lto must be thin, full, or off") }
-            if lto != "" and lto != mode { give back cli_v4_route_fail("conflicting --lto flags") }
-            lto = mode
+            if mode != "thin" and mode != "full" and mode != "off" { give back cli_v4_refuse("--lto must be thin, full, or off") }
+            if cli_v4_lto != "" and cli_v4_lto != mode { give back cli_v4_refuse("conflicting --lto flags") }
+            cli_v4_lto = mode
         } else if flag == "+03" {
-            if not builds { give back cli_v4_route_fail("+03 is only valid for build and run") }
-            plus03 = true
+            if not builds { give back cli_v4_refuse("+03 is only valid for build and run") }
+            cli_v4_plus03 = true
         } else if flag == "--size-sections" {
-            if not builds { give back cli_v4_route_fail("--size-sections is only valid for build and run") }
-            size_sections = true
+            if not builds { give back cli_v4_refuse("--size-sections is only valid for build and run") }
+            cli_v4_size_sections = true
         } else if flag == "-g" {
             -- DWARF line tables, as V3.5's LB10 writes for every build;
             -- the V4 route asks for them (the module is unchanged without).
-            if not builds { give back cli_v4_route_fail("-g is only valid for build and run") }
-            debug_lines = true
+            if not builds { give back cli_v4_refuse("-g is only valid for build and run") }
+            cli_v4_debug_lines = true
         } else if flag.starts_with("--target=") {
             pilot requested = cli_flag_value(flag, 9)
-            if requested == "" or not cli_cross_target_is_safe(requested) { give back cli_v4_route_fail("--target requires a safe target triple") }
+            if requested == "" or not cli_cross_target_is_safe(requested) { give back cli_v4_refuse("--target requires a safe target triple") }
             pilot resolved = cli_resolve_target_alias(requested)
-            if cross != "" and cross != resolved { give back cli_v4_route_fail("conflicting --target flags") }
-            cross = resolved
+            if cli_v4_cross != "" and cli_v4_cross != resolved { give back cli_v4_refuse("conflicting --target flags") }
+            cli_v4_cross = resolved
         } else if flag == "--emit-llvm" {
-            if subcmd != "build" { give back cli_v4_route_fail("--emit-llvm is only valid for freak build --v4") }
-            emit_llvm = true
+            if subcmd != "build" { give back cli_v4_refuse("--emit-llvm is only valid for freak build --v4") }
+            cli_v4_emit_llvm = true
+        } else if flag == "--timings" or flag.starts_with("--timings=") {
+            sw_mode = sw_flag_mode(flag)
+            if sw_mode == "error" { give back cli_v4_refuse("--timings must be --timings, --timings=table, --timings=json or --timings=off") }
         } else if flag == "--bootstrap-root" {
-            bootstrap_root = true
+            cli_v4_bootstrap_root = true
         } else if flag.starts_with("--manifest-path=") {
             pilot requested = cli_flag_value(flag, 16)
-            if requested == "" { give back cli_v4_route_fail("--manifest-path requires a file path") }
-            if manifest != "" and manifest != requested { give back cli_v4_route_fail("conflicting --manifest-path flags") }
-            manifest = requested
+            if requested == "" { give back cli_v4_refuse("--manifest-path requires a file path") }
+            if cli_v4_manifest != "" and cli_v4_manifest != requested { give back cli_v4_refuse("conflicting --manifest-path flags") }
+            cli_v4_manifest = requested
         } else if flag.starts_with("--graph-snapshot=") {
             -- freak test's child builds: the prepared graph the sources must
             -- still match (as the C and LLVM test builds check it).
             pilot requested = cli_flag_value(flag, 17)
-            if not builds or requested == "" { give back cli_v4_route_fail("--graph-snapshot requires a file path and a build") }
-            if graph_snapshot != "" and graph_snapshot != requested { give back cli_v4_route_fail("conflicting --graph-snapshot flags") }
-            graph_snapshot = requested
+            if not builds or requested == "" { give back cli_v4_refuse("--graph-snapshot requires a file path and a build") }
+            if cli_v4_graph_snapshot_flag != "" and cli_v4_graph_snapshot_flag != requested { give back cli_v4_refuse("conflicting --graph-snapshot flags") }
+            cli_v4_graph_snapshot_flag = requested
         } else if flag == "--locked" {
-            locked = true
+            cli_v4_locked = true
         } else if flag == "--offline" {
-            offline = true
+            cli_v4_offline = true
         } else if flag == "--frozen" {
             -- As cli_parse_flags: frozen is locked and offline too.
-            locked = true
-            offline = true
-            frozen = true
-        } else if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
-            source = flag
+            cli_v4_locked = true
+            cli_v4_offline = true
+            cli_v4_frozen = true
+        } else if cli_v4_source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
+            cli_v4_source = flag
         } else if flag != "--v4" {
-            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, -g, --target=TRIPLE, --emit-llvm, --manifest-path=PATH, --locked, --offline, --frozen and --bootstrap-root")
+            give back cli_v4_refuse(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, -g, --target=TRIPLE, --emit-llvm, --manifest-path=PATH, --locked, --offline, --frozen, --timings[=MODE] and --bootstrap-root")
         }
         index += 1
     }
     -- With --graph-snapshot (freak test's child builds) the manifest only
     -- selects the graph the snapshot is checked against.
-    if source != "" and manifest != "" and graph_snapshot == "" { give back cli_v4_route_fail("--manifest-path selects a project entry; pass a source file or a manifest, not both") }
-    if source == "" {
+    if cli_v4_source != "" and cli_v4_manifest != "" and cli_v4_graph_snapshot_flag == "" { give back cli_v4_refuse("--manifest-path selects a project entry; pass a source file or a manifest, not both") }
+    -- The V3 build profile rules (cli_parse_flags): +03 is -O3 with thin LTO.
+    if cli_v4_plus03 and cli_v4_opt != "" { give back cli_v4_refuse("+03 cannot be combined with --opt") }
+    if cli_v4_plus03 and cli_v4_lto == "off" { give back cli_v4_refuse("+03 cannot disable LTO") }
+    if cli_v4_plus03 {
+        cli_v4_opt = "3"
+        if cli_v4_lto == "" { cli_v4_lto = "thin" }
+    }
+    if cli_v4_lto == "" { cli_v4_lto = "off" }
+    if cli_v4_cross != "" and cli_v4_lto != "off" {
+        if cli_v4_plus03 { give back cli_v4_refuse("+03 is not supported with --target") }
+        give back cli_v4_refuse("LTO is not supported with --target; use --lto=off")
+    }
+    if cli_v4_size_sections and (process::platform_name() != "linux" or cli_v4_cross != "") { give back cli_v4_refuse("--size-sections requires a native Linux build") }
+    if cli_v4_size_sections and cli_v4_lto != "off" { give back cli_v4_refuse("--size-sections requires --lto=off") }
+    if cli_v4_emit_llvm and (cli_v4_opt != "" or cli_v4_lto != "off" or cli_v4_size_sections) { give back cli_v4_refuse("--opt, --lto, +03 and --size-sections select the native link; --emit-llvm writes the unoptimized V4 module") }
+    if subcmd == "run" and cli_v4_cross != "" { give back cli_v4_refuse("freak run --v4 executes host programs only; use freak build --v4 --emit-llvm --target=" + cli_v4_cross) }
+
+    give back true
+}
+
+task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) -> int {
+    if not cli_v4_read_flags(subcmd, src_file, flag_start, args_cnt) { give back cli_v4_route_fail(cli_v4_refusal) }
+    if cli_v4_source == "" {
         -- A project build: the entry hangar.toml declares, found as V3 finds
         -- it (cli_project_entry walks up from the working directory).
-        source = cli_project_entry(manifest)
-        if source == "" { give back cli_v4_route_fail("freak " + subcmd + " --v4 needs a source file or a project entry: " + cli_project_source_error) }
+        cli_v4_source = cli_project_entry(cli_v4_manifest)
+        if cli_v4_source == "" { give back cli_v4_route_fail("freak " + subcmd + " --v4 needs a source file or a project entry: " + cli_project_source_error) }
     }
-    -- The V3 build profile rules (cli_parse_flags): +03 is -O3 with thin LTO.
-    if plus03 and opt != "" { give back cli_v4_route_fail("+03 cannot be combined with --opt") }
-    if plus03 and lto == "off" { give back cli_v4_route_fail("+03 cannot disable LTO") }
-    if plus03 {
-        opt = "3"
-        if lto == "" { lto = "thin" }
-    }
-    if lto == "" { lto = "off" }
-    if cross != "" and lto != "off" {
-        if plus03 { give back cli_v4_route_fail("+03 is not supported with --target") }
-        give back cli_v4_route_fail("LTO is not supported with --target; use --lto=off")
-    }
-    if size_sections and (process::platform_name() != "linux" or cross != "") { give back cli_v4_route_fail("--size-sections requires a native Linux build") }
-    if size_sections and lto != "off" { give back cli_v4_route_fail("--size-sections requires --lto=off") }
-    if emit_llvm and (opt != "" or lto != "off" or size_sections) { give back cli_v4_route_fail("--opt, --lto, +03 and --size-sections select the native link; --emit-llvm writes the unoptimized V4 module") }
-    if subcmd == "run" and cross != "" { give back cli_v4_route_fail("freak run --v4 executes host programs only; use freak build --v4 --emit-llvm --target=" + cross) }
-
     pilot launcher = cli_v4_launcher()
     if launcher == "" {
         -- Same report as `freak v4` when this install has no V4 bundle.
@@ -461,58 +500,110 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     -- After every flag rule, so a refused command writes no package state.
     -- An immutable --graph-snapshot is verified against the current package
     -- tree (locked, offline, frozen), never refreshed.
-    package_configure_source_options(manifest, graph_snapshot, locked, offline, frozen)
-    pilot refused = cli_v4_prepare_graph(source)
+    package_configure_source_options(cli_v4_manifest, cli_v4_graph_snapshot_flag, cli_v4_locked, cli_v4_offline, cli_v4_frozen)
+    pilot refused = cli_v4_prepare_graph(cli_v4_source)
     if refused != "" {
-        if graph_snapshot != "" and hangar_graph_error != "" { give back cli_v4_route_fail("package graph snapshot check failed: " + hangar_graph_error) }
+        if cli_v4_graph_snapshot_flag != "" and hangar_graph_error != "" { give back cli_v4_route_fail("package graph snapshot check failed: " + hangar_graph_error) }
         give back cli_v4_route_fail(refused)
     }
     pilot build_source = cli_v4_graph_source
+    cli_view_begin(subcmd, cli_v4_source, 1)
     pilot command = process::command_new(launcher)
-    cli_v4_select_clang(command)
+    -- A native link needs Clang: the one V3.5 would use, and the same report
+    -- when there is none. FREAK_V4_BUILD_DRIVER (CI only) links without it.
+    if subcmd != "check" and not cli_v4_emit_llvm and process::env("FREAK_V4_BUILD_DRIVER") == "" {
+        pilot clang = cli_clang_preflight()
+        if clang == "" {
+            process::command_release(command)
+            sw_finish(false)
+            give back 1
+        }
+        process::command_env(command, "FREAK_CLANG", clang)
+    }
     pilot mut destination = ""
     if subcmd == "check" {
         process::command_arg(command, "check")
         process::command_arg(command, build_source)
     } else {
-        if output == "" {
-            output = cli_strip_fk(source)
+        if cli_v4_output == "" {
+            cli_v4_output = cli_strip_fk(cli_v4_source)
             -- The program's suffix follows the target it is linked for.
             -- The default program suffix follows the target, not the host.
-            if emit_llvm { output = output + ".ll" } else if cli_link_is_windows(cross) { output = output + ".exe" }
+            if cli_v4_emit_llvm { cli_v4_output = cli_v4_output + ".ll" } else if cli_link_is_windows(cli_v4_cross) { cli_v4_output = cli_v4_output + ".exe" }
         }
-        destination = cli_v4_absolute(output)
+        destination = cli_v4_absolute(cli_v4_output)
         if destination == "" {
             process::command_release(command)
             give back cli_v4_route_fail("cannot resolve the output directory")
         }
-        if emit_llvm { process::command_arg(command, "emit") } else { process::command_arg(command, "build") }
+        if cli_v4_emit_llvm { process::command_arg(command, "emit") } else { process::command_arg(command, "build") }
         process::command_arg(command, build_source)
         process::command_arg(command, "--output=" + destination)
-        if not emit_llvm {
-            if opt == "" { opt = CLI_V4_DEFAULT_OPT }
-            process::command_arg(command, "--opt=" + opt)
-            if lto != "off" { process::command_arg(command, "--lto=" + lto) }
-            if size_sections { process::command_arg(command, "--size-sections") }
+        if not cli_v4_emit_llvm {
+            if cli_v4_opt == "" { cli_v4_opt = CLI_V4_DEFAULT_OPT }
+            process::command_arg(command, "--opt=" + cli_v4_opt)
+            if cli_v4_lto != "off" { process::command_arg(command, "--lto=" + cli_v4_lto) }
+            if cli_v4_size_sections { process::command_arg(command, "--size-sections") }
         }
-        if debug_lines { process::command_arg(command, "-g") }
+        if cli_v4_debug_lines { process::command_arg(command, "-g") }
     }
-    if cross != "" { process::command_arg(command, "--target=" + cross) }
-    if bootstrap_root { process::command_arg(command, "--bootstrap-root") }
+    if cli_v4_cross != "" { process::command_arg(command, "--target=" + cli_v4_cross) }
+    if cli_v4_bootstrap_root { process::command_arg(command, "--bootstrap-root") }
     if cli_v4_graph_snapshot != "" {
         process::command_arg(command, "--graph=" + cli_v4_graph_snapshot)
         process::command_arg(command, "--project=" + cli_v4_graph_project)
     }
-    pilot status = process::command_run_inherit(command, 0)
+    if view_live { cli_view_header(subcmd, cli_v4_source, "V4 compiler, ownership checks on") }
+    pilot lap = cli_view_step_begin("V4 compiler", false)
+    pilot mut status = 0
+    if view_live {
+        -- The stage owns the screen while the compiler works; what it printed
+        -- follows once the stage is gone.
+        status = cli_view_run_command(command, "V4 compiler", 0, CLI_BUILD_CMD_OUTPUT_LIMIT, CLI_BUILD_CMD_OUTPUT_LIMIT)
+    } else { status = process::command_run_inherit(command, 0) }
     pilot mut code = 1
-    if status == 2 {
-        code = process::command_exit_code(command)
-    } else if status == 4 {
-        code = 128 + process::command_signal(command)
-    } else {
-        say "  x V4 PREVIEW LAUNCH FAILED " + process::command_error(command)
-    }
+    if status == 2 { code = process::command_exit_code(command) }
+    if status == 4 { code = 128 + process::command_signal(command) }
+    if view_live {
+        if code == 0 { cli_view_step_end(lap, "V4 compiler") } else { cli_view_step_fail(lap, "V4 compiler") }
+        pilot printed = process::command_stdout(command)
+        if printed != "" and (code != 0 or subcmd != "check") { say printed.trim() }
+        pilot problems = process::command_stderr(command)
+        if problems != "" { say_err(problems.trim()) }
+    } else { sw_end(lap) }
+    if status != 2 and status != 4 { say "  x V4 COMPILER LAUNCH FAILED " + process::command_error(command) }
     process::command_release(command)
+    if code != 0 or subcmd != "run" { cli_v4_report(subcmd, destination, code == 0) }
+    if code != 0 and cli_v4_unasked_file and fs::exists(cli_v4_source) {
+        say_err("note: V4 is the default compiler. --v3.5 builds this file with V3.5; docs/v4-migration.md lists what changed.")
+    }
     if code != 0 or subcmd != "run" { give back code }
-    give back cli_run_program(destination, program_arg_start)
+    if view_live { cli_run_live_header(destination) }
+    pilot build_ms = sw_elapsed_ms()
+    pilot run_lap = sw_begin("Program run")
+    code = cli_run_program(destination, cli_v4_program_arg_start)
+    pilot run_ms = sw_end(run_lap)
+    if view_live {
+        say ""
+        cli_run_live_footer(code, run_ms, build_ms)
+    }
+    sw_finish(code == 0)
+    give back code
+}
+
+-- The closing card of the live view, then --timings. Plain output keeps the
+-- compiler's own lines and nothing else.
+task cli_v4_report(subcmd: word, destination: word, passed: bool) -> void {
+    sw_stop(passed)
+    if view_live {
+        if not passed {
+            pilot mut title = "BUILD FAILED"
+            if subcmd == "check" { title = "CHECK FAILED" }
+            cli_view_failure_card(title, "stopped in V4 compiler")
+        } else if subcmd == "check" {
+            cli_view_success_card("CHECK PASSED", "", C_DIM + "no errors found" + C_RESET)
+        } else { cli_view_success_card("BUILD SUCCESSFUL", destination, "") }
+        say ""
+    }
+    sw_report()
 }
