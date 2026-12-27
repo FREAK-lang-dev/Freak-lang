@@ -86,27 +86,32 @@ def set_up():
     ensure.OUTPUT.mkdir(parents=True, exist_ok=True)
     setup = None
     lock = ensure.OUTPUT / "setup.lock"
-    if free(lock):
-        # The question that held the lock may just have finished the job.
-        if python := ready():
-            return python
-        (ensure.OUTPUT / ensure.COMPILING).unlink(missing_ok=True)
-        options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
-                   if os.name == "nt" else {"start_new_session": True})
-        with (ensure.OUTPUT / "setup.log").open("wb") as out:
-            setup = Popen([sys.executable, "-u", ensure.HERE / "ensure.py", "local"], cwd=ensure.ROOT,
-                          stdin=subprocess.DEVNULL, stdout=out, stderr=out, **options)
-    if not ensure.baseline.tools_available():
-        return None
+    compiling = ensure.OUTPUT / ensure.COMPILING
     deadline = time.monotonic() + DOWNLOAD_WAIT_SECONDS
-    while time.monotonic() < deadline and not (ensure.OUTPUT / ensure.COMPILING).exists():
-        running = setup.poll() is None if setup else not free(lock)
+    while True:
+        stopped = setup is not None and setup.poll() is not None
+        # The lock is also free for a moment while another question starts
+        # setup. Starting a second one is harmless: it waits for the first.
+        idle = setup is None and free(lock)
+        # Check after the lock, because setup may just have finished.
         if python := ready():
             return python
-        if not running:
-            break
+        if idle:
+            # A setup that was killed leaves its marker behind.
+            compiling.unlink(missing_ok=True)
+            setup = start_setup()
+        if (stopped or compiling.exists() or not ensure.baseline.tools_available()
+                or time.monotonic() >= deadline):
+            return None
         time.sleep(0.2)
-    return None
+
+
+def start_setup():
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+               if os.name == "nt" else {"start_new_session": True})
+    with (ensure.OUTPUT / "setup.log").open("ab") as out:
+        return Popen([sys.executable, "-u", ensure.HERE / "ensure.py", "local"], cwd=ensure.ROOT,
+                     stdin=subprocess.DEVNULL, stdout=out, stderr=out, **options)
 
 
 def free(path):

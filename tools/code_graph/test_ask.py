@@ -79,7 +79,7 @@ class AskTest(unittest.TestCase):
         self.assertIsNone(python)
         self.assertFalse(marker.exists())
         setup.assert_called_once()
-        wait.assert_not_called()
+        wait.assert_called_once()
         with patch.object(ask.time, "monotonic", side_effect=[0, 1, ask.DOWNLOAD_WAIT_SECONDS]):
             python, _, wait = self.set_up()
         self.assertIsNone(python)
@@ -96,6 +96,13 @@ class AskTest(unittest.TestCase):
             python, setup, _ = self.set_up(step=lambda _: self.graph(self.root))
         self.assertEqual(python, ask.interpreter(ensure.OUTPUT))
         setup.assert_not_called()
+
+    def test_starts_setup_if_the_other_question_never_did(self):
+        waits = [True, False]  # The graph appears during the second wait.
+        with patch.object(ask, "acquire", side_effect=[False, True]):
+            python, setup, _ = self.set_up(step=lambda _: self.graph(self.root) if waits.pop() else None)
+        self.assertEqual(python, ask.interpreter(ensure.OUTPUT))
+        setup.assert_called_once()
 
     def test_text_search_answers_until_the_graph_is_ready(self):
         with patch.object(ask, "set_up", return_value=None):
