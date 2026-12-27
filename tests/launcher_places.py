@@ -96,8 +96,10 @@ long syscall(long number, ...) {
 def without_no_replace(env: dict[str, str], work: Path) -> dict[str, str]:
     source, library = work / "no-replace.c", work / "no-replace.so"
     source.write_text(NO_REPLACE, encoding="utf-8")
-    clang = env.get("FREAK_CLANG") or shutil.which("clang", path=env.get("PATH"))
-    subprocess.run([str(clang), "-D_GNU_SOURCE", "-shared", "-fPIC", str(source), "-o", str(library), "-ldl"], check=True)
+    # Not FREAK_CLANG: a test may name a wrapper that takes freak's commands only.
+    compiler = shutil.which("clang") or shutil.which("cc")
+    assert compiler, "no C compiler on PATH"
+    subprocess.run([compiler, "-D_GNU_SOURCE", "-shared", "-fPIC", str(source), "-o", str(library), "-ldl"], check=True)
     return {**env, "LD_PRELOAD": str(library)}
 
 
