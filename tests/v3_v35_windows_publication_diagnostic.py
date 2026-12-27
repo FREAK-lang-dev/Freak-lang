@@ -197,7 +197,7 @@ static BOOL token_info(HANDLE token,TOKEN_INFORMATION_CLASS info,void *buffer,DW
 static DWORD security_info(HANDLE handle,SE_OBJECT_TYPE type,SECURITY_INFORMATION requested,PSID *owner,PSID *group,PACL *acl,PACL *sacl,PSECURITY_DESCRIPTOR *descriptor) {
     (void)handle;(void)type;(void)requested;(void)group;(void)sacl;event("security-info",current_side);
     if(fault("security-info",current_side)){last_error=909;return 109;}
-    *owner=fault("owner-null",current_side)?NULL:fault("owner-invalid",current_side)?&invalid:fault("owner-different",current_side)?&foreign:&caller;
+    *owner=fault("owner-null",current_side)?NULL:fault("owner-invalid",current_side)?&invalid:fault("owner-different",current_side)?&foreign:fault("owner-administrators",current_side)?&admin_sid:&caller;
     *acl=fault("acl-null",current_side)?NULL:effective_acl;*descriptor=malloc(1);require(*descriptor!=NULL,"descriptor allocation");descriptor_live++;return 0;
 }
 static BOOL well_known(WELL_KNOWN_SID_TYPE type,PSID domain,PSID sid,DWORD *size) {
@@ -272,7 +272,7 @@ int main(int argc,char **argv) {
         freak_fs_rename_relative_new_into_workspace_checked(1,"module.ll",2,"emitted.ll");
     require(!module_live && !reopened_live && !token_live && !descriptor_live,"all publication native owners released");
     bool accepted=!strcmp(scenario,"success") || !strcmp(scenario,"thread-present") || !strcmp(scenario,"by-id-success") || !strcmp(scenario,"by-id-both-success") || !strcmp(scenario,"by-id-acl-inherit-only") ||
-        (workspace && (!strcmp(scenario,"acl-null") || !strcmp(scenario,"acl-write") || !strcmp(scenario,"acl-unsupported") ||
+        (workspace && (!strcmp(scenario,"owner-administrators") || !strcmp(scenario,"acl-null") || !strcmp(scenario,"acl-write") || !strcmp(scenario,"acl-unsupported") ||
             !strcmp(scenario,"by-id-acl-null") || !strcmp(scenario,"by-id-acl-write") || !strcmp(scenario,"by-id-acl-unsupported")));
     require(tickets[result-1].ok==accepted && tickets[result-1].completed==accepted,"unchanged publication outcome");
     require(acquisitions[0]==1 && acquisitions[1]==1,"both parent acquisitions retained");
@@ -334,6 +334,7 @@ def main() -> int:
         'system-sid': ('system-sid',110,-1),
         'administrators-sid': ('administrators-sid',111,-1),
         'owner-different': ('acl-policy',0,0),
+        'owner-administrators': ('acl-policy',0,0),
         'owner-null': ('acl-policy',0,-1),
         'owner-invalid': ('acl-policy',0,-1),
         'caller-null': ('acl-policy',0,-1),
@@ -409,11 +410,13 @@ def main() -> int:
         assert with_record.stdout.startswith(b'1|passed|0|1\n') and without_record.stdout.startswith(b'1|not-examined|0|-1\n')
         records.append({'scenario':scenario,'success_API_trace_exact_with_or_without_diagnostic':True,'status':'pass'})
     # Workspace parents (the user's project folder) need only be owned by the
-    # caller: inherited "Authenticated Users: Modify" on D:\ is accepted, but
+    # caller or by Administrators, the owner of what an elevated terminal
+    # creates: inherited "Authenticated Users: Modify" on D:\ is accepted, but
     # a foreign or unknown owner and every native failure are still refused.
     workspace_helper = {
         'success': (1,'passed',0,1), 'acl-write': (1,'passed',0,1), 'acl-null': (1,'passed',0,1),
         'acl-unsupported': (1,'passed',0,1), 'by-id-acl-write': (1,'passed',0,1),
+        'owner-administrators': (1,'passed',0,1),
         'owner-different': (0,'owner-policy',0,0), 'owner-null': (0,'owner-policy',0,-1),
         'owner-invalid': (0,'owner-policy',0,-1), 'caller-null': (0,'owner-policy',0,-1),
         'security-info': (0,'security-info',109,-1), 'read-control-reopen': (0,'read-control-reopen',102,-1),
@@ -422,7 +425,7 @@ def main() -> int:
         result = run(scenario+'-workspace-helper',[str(binary),scenario,'source','workspace'])
         assert result.stdout.startswith(f'{accepted}|{phase}|{error}|{owner}\n'.encode()) and not result.stderr, (scenario,result.stdout)
         records.append({'scenario':scenario,'workspace_helper':True,'status':'pass'})
-    for scenario in ('acl-write','acl-null','acl-unsupported','by-id-acl-write'):
+    for scenario in ('acl-write','acl-null','acl-unsupported','by-id-acl-write','owner-administrators'):
         for side in ('source','destination'):
             result = run(scenario+'-workspace-'+side,[str(binary),scenario,'workspace-'+side])
             assert result.stdout.startswith(b'1|\n') and not result.stderr, (scenario,side,result.stdout)
@@ -437,7 +440,7 @@ def main() -> int:
             records.append({'scenario':scenario,'side':'workspace-'+side,'status':'pass'})
     # The non-project parent of a workspace rename (Hangar transaction history)
     # keeps the strict private policy: a broadened ACL there is still refused.
-    for scenario in ('acl-write','acl-null','owner-different'):
+    for scenario in ('acl-write','acl-null','owner-different','owner-administrators'):
         for side in ('source','destination'):
             result = run(scenario+'-strict-'+side,[str(binary),scenario,'strict-'+side])
             assert result.stdout.startswith(b'0|file publication requires an owned workspace parent and a safe owned private parent ') and not result.stderr, result.stdout
