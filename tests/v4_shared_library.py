@@ -137,10 +137,14 @@ def csharp(work: Path, folder: Path, required: bool) -> str:
         (project / "host.csproj").write_text(
             '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
             f"<TargetFramework>net{version}.0</TargetFramework></PropertyGroup></Project>\n", encoding="utf-8")
-        built = subprocess.run([dotnet, "build", "-v", "quiet", "-o", str(folder), str(project / "host.csproj")],
+        # The SDK leaves sources under the output folder out of the build, so
+        # that folder has to be inside the project, not around it.
+        output = project / "out"
+        built = subprocess.run([dotnet, "build", "-v", "quiet", "-o", str(output), str(project / "host.csproj")],
                                capture_output=True, text=True, timeout=300)
         assert built.returncode == 0, built.stdout + built.stderr
-        command, runtime = [dotnet, str(folder / "host.dll")], ".NET " + version
+        shutil.copy2(folder / library_name("plugin"), output)
+        command, runtime = [dotnet, str(output / "host.dll")], ".NET " + version
     else:
         assert not required, "--require-csharp: no mcs and mono, and no dotnet"
         return "C# host skipped: no Mono or .NET here"
