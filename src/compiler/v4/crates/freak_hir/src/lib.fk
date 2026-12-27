@@ -9710,6 +9710,39 @@ task v4_hir_expr_tier_matches(op: word, tier: int) -> bool {
     give back false
 }
 
+-- The loosest tier this token could be an operator of, or one past the last
+-- tier. Told by its first byte, so names and numbers cost one look.
+task v4_hir_expr_token_tier(val: word) -> int {
+    pilot initial = val.byte_at(0)
+    if initial == 111 and val == "or" { give back 1 }                   -- o
+    if initial == 97 and val == "and" { give back 2 }                   -- a
+    if initial == 85 or initial == 78 { give back 8 }                   -- U N: ULTRA, NAKAMA
+    if initial >= 60 and initial <= 62 or initial == 33 { give back 3 } -- < = > !
+    if initial == 124 {                                                 -- |
+        if val.length() == 1 { give back 4 }
+        give back 1
+    }
+    if initial == 94 { give back 5 }                                    -- ^
+    if initial == 38 { give back 6 }                                    -- &
+    if initial == 43 or initial == 45 { give back 8 }                   -- + -
+    if initial == 42 or initial == 47 or initial == 37 { give back 9 }  -- * / %
+    give back v4_hir_expr_tier_count + 1
+}
+
+-- The loosest tier with an operator token anywhere in the range. A tier loop
+-- starts here: v4_hir_expr_binary_at finds nothing in any looser tier. Most
+-- expressions are a name or a call, so most loops do not run at all.
+task v4_hir_expr_first_tier(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot loosest = v4_hir_expr_tier_count + 1
+    pilot idx = start_token
+    repeat until idx >= end_token or loosest == 1 {
+        pilot tier = v4_hir_expr_token_tier(v4_lex_token_syntax_value(stream_id, idx))
+        if tier < loosest { loosest = tier }
+        idx += 1
+    }
+    give back loosest
+}
+
 -- Token idx is the first `>` of a `>>` shift: the next token is a `>` that
 -- touches it (the lexer keeps `>>` as two tokens for nested type arguments).
 task v4_hir_expr_shift_at(stream_id: int, idx: int) -> bool {
@@ -9791,7 +9824,7 @@ task v4_hir_expr_binary_at(stream_id: int, start_token: int, end_token: int, tie
 }
 
 task v4_hir_expr_has_binary(stream_id: int, start_token: int, end_token: int) -> bool {
-    pilot tier = 1
+    pilot tier = v4_hir_expr_first_tier(stream_id, start_token, end_token)
     repeat until tier > v4_hir_expr_tier_count {
         if v4_hir_expr_binary_at(stream_id, start_token, end_token, tier) >= start_token {
             give back true
@@ -11027,7 +11060,7 @@ task v4_hir_expr_try_takes_all(stream: int, first: int, last: int) -> bool {
     pilot head = v4_lex_token_syntax_value(stream, first)
     if v4_hir_expr_is_unary(head) or head == "lend" or head == "|" { give back false }
     if v4_hir_expr_or_else_at(stream, first, last + 1) > first { give back false }
-    pilot tier = 1
+    pilot tier = v4_hir_expr_first_tier(stream, first, last + 1)
     repeat until tier > v4_hir_expr_tier_count {
         if v4_hir_expr_binary_at(stream, first, last + 1, tier) > first { give back false }
         tier += 1

@@ -66,6 +66,9 @@ pilot v4_codegen_llvm_record_index_text = ""
 pilot v4_codegen_llvm_record_index_ready: bool = false
 pilot v4_codegen_llvm_record_index_lines = 0 - 1
 pilot v4_codegen_llvm_record_index_names = 0 - 1
+-- Interned in line order, so a name's id is its line, unless a malformed
+-- table names one record twice.
+pilot v4_codegen_llvm_record_index_repeats: bool = false
 pilot v4_codegen_llvm_numeric_runtime_used = false
 pilot v4_codegen_llvm_zero_fill_used = false
 -- Element types whose list drop helper this module emits ("\n"-framed).
@@ -1871,11 +1874,15 @@ task v4_codegen_llvm_c_library_names() -> word {
     give back names
 }
 
-pilot v4_codegen_llvm_c_names: word = ""
+-- The names above in an intern table, built at the first question.
+pilot v4_codegen_llvm_c_names = 0 - 1
 
 task v4_codegen_llvm_is_c_library_name(name: word) -> bool {
-    if v4_codegen_llvm_c_names == "" { v4_codegen_llvm_c_names = v4_codegen_llvm_c_library_names() }
-    give back v4_codegen_llvm_c_names.contains(" " + name + " ")
+    if v4_codegen_llvm_c_names < 0 {
+        v4_codegen_llvm_c_names = v4_intern_table_new()
+        v4_intern_add_list(v4_codegen_llvm_c_names, v4_codegen_llvm_c_library_names())
+    }
+    give back v4_intern_find(v4_codegen_llvm_c_names, name) >= 0
 }
 
 -- The source entry remains a normal FREAK task. Only the generated C entry
@@ -3561,6 +3568,20 @@ task v4_codegen_llvm_sum_part_address(mir_id: int, type_text: word, address: wor
 
 -- Owned word leaves of an aggregate type, or -1 past 32 nesting levels.
 task v4_codegen_llvm_word_leaf_count(mir_id: int, type_text: word, depth: int) -> int {
+    -- A whole type is counted once per sealed file. A nested count depends on
+    -- its depth, and without the owned lowering lists and boxes do not count.
+    if depth == 0 and v4_codegen_llvm_active_owned_mir == mir_id {
+        pilot fact = v4_ty_facts_type_id(v4_mir_ty_id(mir_id), type_text)
+        pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_word_leaves)
+        if known != v4_ty_facts_unset { give back word_to_int(known) }
+        pilot leaves = v4_codegen_llvm_word_leaf_count_uncached(mir_id, type_text, 0)
+        v4_ty_facts_type_put(fact, v4_ty_facts_type_word_leaves, word_from_int(leaves))
+        give back leaves
+    }
+    give back v4_codegen_llvm_word_leaf_count_uncached(mir_id, type_text, depth)
+}
+
+task v4_codegen_llvm_word_leaf_count_uncached(mir_id: int, type_text: word, depth: int) -> int {
     if depth > 32 { give back 0 - 1 }
     if v4_ty_canonical_type(v4_mir_ty_id(mir_id), type_text) == v4_ty_word { give back 1 }
     if v4_ty_is_lend_type(type_text) { give back 0 }
@@ -4648,17 +4669,19 @@ task v4_codegen_llvm_record_index(records: word) -> int {
     if v4_codegen_llvm_record_index_ready and records == v4_codegen_llvm_record_index_text { give back v4_codegen_llvm_record_index_lines }
     if v4_codegen_llvm_record_index_ready {
         array_release(v4_codegen_llvm_record_index_lines)
-        array_release(v4_codegen_llvm_record_index_names)
+        v4_intern_table_release(v4_codegen_llvm_record_index_names)
     }
     v4_codegen_llvm_record_index_lines = array_new()
-    v4_codegen_llvm_record_index_names = array_new()
+    v4_codegen_llvm_record_index_names = v4_intern_table_new()
+    v4_codegen_llvm_record_index_repeats = false
     pilot start = 0
     repeat until start >= records.length() {
         pilot stop = v4_index_of_from(records, "\n", start)
         if stop < 0 { start = records.length() } else {
             pilot line = v4_slice(records, start, stop)
             array_push(v4_codegen_llvm_record_index_lines, line)
-            array_push(v4_codegen_llvm_record_index_names, v4_codegen_llvm_record_part(line, 0))
+            pilot name_id = v4_intern(v4_codegen_llvm_record_index_names, v4_codegen_llvm_record_part(line, 0))
+            if name_id + 1 != array_len(v4_codegen_llvm_record_index_lines) { v4_codegen_llvm_record_index_repeats = true }
             start = stop + 1
         }
     }
@@ -4670,10 +4693,13 @@ task v4_codegen_llvm_record_index(records: word) -> int {
 -- The record named name, or "".
 task v4_codegen_llvm_record_named(records: word, name: word) -> word {
     pilot lines = v4_codegen_llvm_record_index(records)
+    pilot name_id = v4_intern_find(v4_codegen_llvm_record_index_names, name)
+    if name_id < 0 { give back "" }
+    if not v4_codegen_llvm_record_index_repeats { give back array_get(lines, name_id) }
     pilot line_id = 0
     repeat until line_id >= array_len(lines) {
-        pilot candidate: word = array_get(v4_codegen_llvm_record_index_names, line_id)
-        if candidate == name { give back array_get(lines, line_id) }
+        pilot line: word = array_get(lines, line_id)
+        if v4_codegen_llvm_record_part(line, 0) == name { give back line }
         line_id += 1
     }
     give back ""
@@ -4753,25 +4779,21 @@ task v4_codegen_llvm_llvm_type_layout(records: word, text: word, target_spec: wo
     if not text.starts_with("%") { give back v4_codegen_llvm_llvm_type_layout_uncached(records, text, target_spec, depth) }
     if not v4_codegen_llvm_layout_memo_ready or target_spec != v4_codegen_llvm_layout_memo_target or records != v4_codegen_llvm_layout_memo_records {
         if v4_codegen_llvm_layout_memo_ready {
-            array_release(v4_codegen_llvm_layout_memo_names)
+            v4_intern_table_release(v4_codegen_llvm_layout_memo_names)
             array_release(v4_codegen_llvm_layout_memo_layouts)
         }
-        v4_codegen_llvm_layout_memo_names = array_new()
+        v4_codegen_llvm_layout_memo_names = v4_intern_table_new()
         v4_codegen_llvm_layout_memo_layouts = array_new()
         v4_codegen_llvm_layout_memo_target = target_spec
         v4_codegen_llvm_layout_memo_records = records
         v4_codegen_llvm_layout_memo_ready = true
     }
-    pilot memo_id = 0
-    repeat until memo_id >= array_len(v4_codegen_llvm_layout_memo_names) {
-        pilot memo_name: word = array_get(v4_codegen_llvm_layout_memo_names, memo_id)
-        if memo_name == text { give back array_get(v4_codegen_llvm_layout_memo_layouts, memo_id) }
-        memo_id += 1
-    }
+    pilot memo_id = v4_intern_find(v4_codegen_llvm_layout_memo_names, text)
+    if memo_id >= 0 { give back array_get(v4_codegen_llvm_layout_memo_layouts, memo_id) }
     pilot layout = v4_codegen_llvm_llvm_type_layout_uncached(records, text, target_spec, depth)
     if layout != "" {
-        array_push(v4_codegen_llvm_layout_memo_names, text)
-        array_push(v4_codegen_llvm_layout_memo_layouts, layout)
+        memo_id = v4_intern(v4_codegen_llvm_layout_memo_names, text)
+        if memo_id == array_len(v4_codegen_llvm_layout_memo_layouts) { array_push(v4_codegen_llvm_layout_memo_layouts, layout) }
     }
     give back layout
 }
@@ -4948,8 +4970,8 @@ task v4_codegen_llvm_abi_resolve(text: word, records: word, target_spec: word) -
 task v4_codegen_llvm_shape_layout_error(records: word, target_spec: word) -> word {
     pilot line_id = 0
     v4_codegen_llvm_record_index(records)
-    repeat until line_id >= array_len(v4_codegen_llvm_record_index_names) {
-        pilot name: word = array_get(v4_codegen_llvm_record_index_names, line_id)
+    repeat until line_id >= v4_intern_count(v4_codegen_llvm_record_index_names) {
+        pilot name: word = v4_intern_get(v4_codegen_llvm_record_index_names, line_id)
         if v4_codegen_llvm_llvm_type_layout(records, name, target_spec, 0) == "" { give back "native shape layout is not available for this target: " + name }
         line_id += 1
     }
@@ -6035,7 +6057,9 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         array_set(v4_codegen_llvm_native_errors, codegen_id, control_error)
         give back codegen_id
     }
+    pilot checked_seal = 0
     if owned_words {
+        checked_seal = v4_mir_facts_seal_id(mir_id)
         -- Structural preflight precedes recursive ownership queries. Restored
         -- operands cannot smuggle cycles or invalid local IDs into Meiya.
         v4_codegen_llvm_active_owned_mir = mir_id
@@ -6068,10 +6092,13 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     v4_codegen_llvm_lower_calls(codegen_id, mir_id)
     -- Seal every module fact together. MIR IDs may be reused on restore;
     -- emitted bodies must never mix with globals from a different MIR epoch.
+    -- The owned route ran the MIR and word checks above; they run again only
+    -- when the MIR they read is not still under the same seal.
     pilot native_error = ""
+    pilot recheck: bool = checked_seal == 0 or checked_seal != v4_mir_facts_seal_id(mir_id)
     if not owned_words { native_error = v4_codegen_llvm_native_word_error(mir_id) }
-    if native_error == "" { native_error = v4_codegen_llvm_native_mir_error(mir_id) }
-    if owned_words and native_error == "" { native_error = v4_codegen_llvm_owned_word_error(mir_id) }
+    if native_error == "" and recheck { native_error = v4_codegen_llvm_native_mir_error(mir_id) }
+    if owned_words and native_error == "" and recheck { native_error = v4_codegen_llvm_owned_word_error(mir_id) }
     if native_error == "" { native_error = v4_codegen_llvm_native_entry_error(mir_id) }
     if native_error == "" { native_error = v4_codegen_llvm_native_declaration_symbol_error(codegen_id) }
     -- A script initializer generates @main too, so it gets the same check.
@@ -7457,11 +7484,13 @@ task v4_codegen_llvm_place_referent_ty(mir_id: int, body_id: int, place_id: int)
 -- caller. Word `lend` parameters keep their handle; `lend mut` words and C
 -- boundaries stay fenced (v4_codegen_llvm_lend_param_error).
 task v4_codegen_llvm_local_is_lent_param(mir_id: int, body_id: int, local_id: int) -> bool {
-    if v4_codegen_llvm_active_owned_mir != mir_id or local_id < 0 or local_id >= v4_mir_body_callable_param_count(mir_id, body_id) { give back false }
-    if v4_mir_body_callable_abi(mir_id, body_id) != "" { give back false }
-    pilot mode = v4_mir_body_callable_param_mode(mir_id, body_id, local_id)
+    if v4_codegen_llvm_active_owned_mir != mir_id or local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) { give back false }
+    -- The local's own mode first: every argument is asked about, and only
+    -- borrowed ones need the signature.
+    pilot mode = v4_mir_local_mode(mir_id, body_id, local_id)
     if mode != v4_ty_param_mode_lend and mode != v4_ty_param_mode_lend_mut { give back false }
-    if v4_mir_local_mode(mir_id, body_id, local_id) != mode { give back false }
+    if local_id >= v4_mir_body_callable_param_count(mir_id, body_id) or v4_mir_body_callable_abi(mir_id, body_id) != "" { give back false }
+    if v4_mir_body_callable_param_mode(mir_id, body_id, local_id) != mode { give back false }
     pilot local_ty = v4_mir_local_ty(mir_id, body_id, local_id)
     give back v4_codegen_llvm_is_lendable_storage(mir_id, local_ty) or (local_ty == v4_ty_word and mode == v4_ty_param_mode_lend_mut)
 }

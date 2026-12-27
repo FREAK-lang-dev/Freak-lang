@@ -1,0 +1,10 @@
+-- V3.5's std prelude next to a glob, in bootstrap root mode
+-- (build_v4.py --bootstrap-root):
+-- 1. The glob binds the helper's launched int_to_hex, so the call is the
+--    helper's and std::convert, which declares one too, is not joined.
+-- 2. The helper's private std_abs is not bound by the glob, so std_abs(...)
+--    still joins std::math through the prelude.
+use helper::*
+
+say int_to_hex(1)
+say std_abs(0 - 5)

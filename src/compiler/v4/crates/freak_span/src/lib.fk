@@ -15,6 +15,16 @@ task v4_span_new(file_id: word, start_byte: int, end_byte: int) -> word {
     give back file_id + "@" + word_from_int(start_byte) + ":" + word_from_int(end_byte)
 }
 
+-- The character code at a position that length() and v4_slice count, or -1
+-- outside the text, without making a word for it. V3.5 counts bytes and V4
+-- counts characters, so a V4-built compiler may read by byte only where the
+-- two agree: in text that is all ASCII.
+task v4_code_at(text: word, pos: int) -> int {
+    if text.length() == text.byte_length() { give back text.byte_at(pos) }
+    if pos < 0 or pos >= text.length() { give back 0 - 1 }
+    give back text.char_at(pos).code()
+}
+
 task v4_slice(text: word, start_pos: int, end_pos: int) -> word {
     pilot start = start_pos
     if start < 0 {
@@ -33,6 +43,17 @@ task v4_slice(text: word, start_pos: int, end_pos: int) -> word {
 task v4_index_of_from(text: word, needle: word, start_pos: int) -> int {
     pilot i = start_pos
     pilot len = text.length()
+    -- One-byte needles (every separator of a span or record) compare bytes, so
+    -- the scan makes no word per position. Only ASCII text counts positions
+    -- in bytes on every compiler (see v4_code_at).
+    pilot wanted = needle.byte_at(0)
+    if wanted >= 0 and needle.byte_at(1) < 0 and len == text.byte_length() {
+        repeat until i >= len {
+            if text.byte_at(i) == wanted { give back i }
+            i += 1
+        }
+        give back 0 - 1
+    }
     repeat until i >= len {
         if text.char_at(i) == needle {
             give back i
@@ -42,18 +63,15 @@ task v4_index_of_from(text: word, needle: word, start_pos: int) -> int {
     give back 0 - 1
 }
 
+-- The value of an ASCII digit byte, or -1.
+task v4_decimal_digit_byte(code: int) -> int {
+    if code < 48 or code > 57 { give back 0 - 1 }
+    give back code - 48
+}
+
 task v4_decimal_digit(ch: word) -> int {
-    if ch == "0" { give back 0 }
-    if ch == "1" { give back 1 }
-    if ch == "2" { give back 2 }
-    if ch == "3" { give back 3 }
-    if ch == "4" { give back 4 }
-    if ch == "5" { give back 5 }
-    if ch == "6" { give back 6 }
-    if ch == "7" { give back 7 }
-    if ch == "8" { give back 8 }
-    if ch == "9" { give back 9 }
-    give back 0 - 1
+    if ch.byte_at(1) >= 0 { give back 0 - 1 }
+    give back v4_decimal_digit_byte(ch.byte_at(0))
 }
 
 task v4_nonnegative_int_range(text: word, start_pos: int, end_pos: int) -> int {
@@ -71,7 +89,7 @@ task v4_nonnegative_int_range(text: word, start_pos: int, end_pos: int) -> int {
     pilot value = 0
     pilot i = start
     repeat until i >= limit {
-        pilot digit = v4_decimal_digit(text.char_at(i))
+        pilot digit = v4_decimal_digit_byte(v4_code_at(text, i))
         if digit < 0 {
             give back 0 - 1
         }
@@ -136,7 +154,7 @@ task v4_line_count(text: word) -> int {
     pilot lines = 1
     pilot i = 0
     repeat until i >= text.length() {
-        if text.char_at(i) == "\n" {
+        if v4_code_at(text, i) == 10 {
             lines += 1
         }
         i += 1
@@ -151,7 +169,7 @@ task v4_line_start(text: word, wanted_line: int) -> int {
     pilot line = 1
     pilot i = 0
     repeat until i >= text.length() {
-        if text.char_at(i) == "\n" {
+        if v4_code_at(text, i) == 10 {
             line += 1
             if line == wanted_line {
                 give back i + 1
@@ -170,7 +188,7 @@ task v4_offset_line(text: word, offset: int) -> int {
         limit = text.length()
     }
     repeat until i >= limit {
-        if text.char_at(i) == "\n" {
+        if v4_code_at(text, i) == 10 {
             line += 1
         }
         i += 1
@@ -186,7 +204,7 @@ task v4_offset_col(text: word, offset: int) -> int {
         limit = text.length()
     }
     repeat until i >= limit {
-        if text.char_at(i) == "\n" {
+        if v4_code_at(text, i) == 10 {
             line_start = i + 1
         }
         i += 1

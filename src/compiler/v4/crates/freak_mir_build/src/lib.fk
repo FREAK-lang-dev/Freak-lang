@@ -7660,7 +7660,7 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
         give back associated_method_rvalue
     }
 
-    pilot tier = 1
+    pilot tier = v4_hir_expr_first_tier(stream_id, first, last + 1)
     repeat until tier > v4_hir_expr_tier_count {
         pilot op_token = v4_hir_expr_binary_at(stream_id, first, last + 1, tier)
         pilot op_width = 1

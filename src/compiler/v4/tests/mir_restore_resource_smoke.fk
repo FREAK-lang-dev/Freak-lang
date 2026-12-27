@@ -207,6 +207,10 @@ task v4_restore_resource_run() -> void {
     v4_restore_resource_assert(v4_codegen_llvm_module_text(fresh, target) == module_a and v4_codegen_llvm_module_text(sealed, target) == module_a, "fresh sealing and immutable A survive restore")
     v4_restore_resource_release_finished_codegen(fresh)
     v4_restore_resource_assert(v4_codegen_llvm_module_text(sealed, target) == module_a, "finished comparison cleanup keeps sealed A")
+    -- Lowering keeps its C library name table for the whole process. No more
+    -- lowering follows, so its handle goes back to this tight budget.
+    v4_intern_table_release(v4_codegen_llvm_c_names)
+    v4_codegen_llvm_c_names = 0 - 1
     pilot omitted = v4_mir_file_new(v4_mir_file_id(mir), v4_mir_ty_id(mir))
     pilot omitted_names = v4_mir_names_handle(omitted)
     pilot omitted_index = v4_mir_body_lookup_index_handle(omitted)

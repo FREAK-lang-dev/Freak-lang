@@ -1,0 +1,9 @@
+-- Helper module of std_prelude_glob/main.fk. Its launched int_to_hex is the
+-- entry's through the glob; its private std_abs is not.
+launch task int_to_hex(n: int) -> int {
+    give back 42
+}
+
+task std_abs(x: int) -> int {
+    give back 7
+}

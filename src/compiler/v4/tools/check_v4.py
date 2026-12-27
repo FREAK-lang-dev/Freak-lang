@@ -1291,6 +1291,43 @@ EXECUTABLE_SMOKES = [
         ],
     },
     {
+        "name": "Intern tables and row arenas",
+        "fixture": "intern_arena_smoke.fk",
+        "expect_mode": "line",
+        "expect_unique": True,
+        "expect": [
+            "intern-empty=true",
+            "intern-ordered-ids=true",
+            "intern-same-word-same-id=true",
+            "intern-find-does-not-add=true",
+            "intern-growth-keeps-ids=true",
+            "intern-unknown-id=true",
+            "intern-list=true",
+            "intern-tables-are-separate=true",
+            "arena-reserve=true",
+            "arena-cells=true",
+            "arena-growth-keeps-rows=true",
+            "arena-reserve-never-shrinks=true",
+        ],
+    },
+    {
+        "name": "MIR sealed facts",
+        "fixture": "mir_sealed_facts_smoke.fk",
+        "expect_mode": "line",
+        "expect_unique": True,
+        "expect": [
+            "mir-sealed-missing-file=true",
+            "mir-sealed-lower-clean=true",
+            "mir-sealed-needs-ty=true",
+            "mir-sealed-unsealed-current=true",
+            "mir-sealed-same-answers=true",
+            "mir-sealed-borrow-current=true",
+            "mir-sealed-change-ends-seal=true",
+            "mir-sealed-new-seal=true",
+            "mir-sealed-ty-change-ends-seal=true",
+        ],
+    },
+    {
         "name": "TY sealed facts",
         "fixture": "ty_sealed_facts_smoke.fk",
         "expect_mode": "line",
@@ -20242,6 +20279,8 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # (an alias, a selection); a helper's private task does not, and a
     # call inside an interpolation hole joins too.
     ("std_prelude_imports", "std_prelude_imports/main.fk", "42\n5\n9\ngcd 2 and {literal(1)}\n{value: bool_to_word(true)} stays text\n1\n", 0, "bootstrap"),
+    # A glob binds the names its module launches, and only those.
+    ("std_prelude_glob", "std_prelude_glob/main.fk", "42\n5\n", 0, "bootstrap"),
     # Interpolation holes alone: a tab before `(` still reads as a call, and
     # a `{value: ...}` body is text, the same split MIR lowers.
     ("std_prelude_holes", "std_prelude_holes.fk", "hex ff\n{value: std_abs(1)} stays text\n", 0, "bootstrap"),
