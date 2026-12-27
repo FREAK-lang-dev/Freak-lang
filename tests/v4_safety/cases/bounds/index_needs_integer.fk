@@ -1,5 +1,5 @@
 -- expect: reject mir
--- error: index expression must be numeric
+-- error: index must be int or uint
 
 task main() -> int {
     pilot xs: [int; 2] = [1, 2]

@@ -2640,6 +2640,14 @@ task v4_mir_binary_result_type(mir_id: int, op_kind: word, left_ty: word, right_
     give back v4_ty_binary_result(op_kind, left_ty, right_ty)
 }
 
+-- A literal compared with a uint is a uint. As an int it would convert the
+-- other side instead, and a value above int's range cannot follow.
+task v4_mir_literal_joins_uint(mir_id: int, body_id: int, literal: int, other: int) -> void {
+    if v4_mir_rvalue_ty(mir_id, body_id, other) != v4_ty_uint or v4_mir_rvalue_ty(mir_id, body_id, literal) != v4_ty_int { give back }
+    if v4_mir_rvalue_kind(mir_id, body_id, literal) != v4_mir_rvalue_const_int { give back }
+    if v4_ty_integer_text_fits(v4_ty_uint, v4_mir_rvalue_text(mir_id, body_id, literal)) { v4_mir_set_rvalue_ty(mir_id, body_id, literal, v4_ty_uint) }
+}
+
 task v4_mir_unary_result_type(mir_id: int, op_kind: word, operand_ty: word) -> word {
     if v4_ty_is_known(operand_ty) {
         pilot method_ref = v4_mir_unary_operator_overload_ref(mir_id, operand_ty, op_kind)
@@ -7230,9 +7238,7 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
         } else if v4_ty_is_known(base_ty) {
             v4_mir_add_type_error(mir_id, expr_span, "index of a temporary needs a fixed array", base_ty + " " + temporary_origin + " cannot be indexed in place; store it in a pilot first")
         }
-        if v4_ty_is_known(index_ty) and not v4_ty_is_numeric(index_ty) {
-            v4_mir_add_type_error(mir_id, expr_span, "index expression must be numeric", "got " + index_ty)
-        }
+        if v4_ty_is_known(index_ty) and not v4_ty_is_index(index_ty) { v4_mir_report_index_type(mir_id, expr_span, index_ty) }
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_project_index, base, index, expr_span, element_ty)
     }
     pilot dot_token = v4_hir_form_last_dot(stream_id, first, last + 1)
@@ -7658,6 +7664,10 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
             }
             pilot word_binary = v4_mir_try_lower_word_binary(mir_id, body_id, left_id, right_id, op_kind, expr_text, expr_span)
             if word_binary >= 0 { give back word_binary }
+            if result_ty == v4_ty_bool {
+                v4_mir_literal_joins_uint(mir_id, body_id, left_id, right_id)
+                v4_mir_literal_joins_uint(mir_id, body_id, right_id, left_id)
+            }
             give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, expr_text, op_kind, left_id, right_id, expr_span, result_ty)
         }
         tier += 1
@@ -7682,6 +7692,13 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
         pilot operand_ty = v4_mir_rvalue_ty(mir_id, body_id, operand_id)
         pilot result_ty = v4_mir_unary_result_type(mir_id, unary_kind, operand_ty)
         v4_mir_check_unary_type(mir_id, expr_span, unary_kind, operand_ty)
+        -- A negated literal stays an int until the place that wants it
+        -- converts it; when that place is unsigned the conversion can only
+        -- fail, so say it now.
+        if unary_kind == v4_mir_unary_neg and v4_mir_rvalue_kind(mir_id, body_id, operand_id) == v4_mir_rvalue_const_int and v4_ty_is_integer(expected_ty) and expected_ty != operand_ty {
+            pilot negated = "-" + v4_mir_rvalue_text(mir_id, body_id, operand_id)
+            if not v4_ty_integer_text_fits(expected_ty, negated) { v4_mir_report_constant_range(mir_id, expr_span, negated, expected_ty) }
+        }
         pilot expr_text = v4_hir_form_text(stream_id, first, last + 1)
         pilot overload_rvalue = v4_mir_try_lower_unary_operator_overload(mir_id, body_id, operand_id, expr_text, expr_span, unary_kind, operand_ty)
         if overload_rvalue >= 0 {
@@ -7967,8 +7984,8 @@ task v4_mir_lower_index_place(mir_id: int, body_id: int, stream_id: int, base_pl
             if not v4_ty_types_compatible(map_key_ty, index_ty) {
                 v4_mir_add_type_error(mir_id, place_span, "map key type mismatch", indexed_ty + " wants key " + map_key_ty + " but got " + index_ty)
             }
-        } else if not v4_ty_is_numeric(index_ty) {
-            v4_mir_add_type_error(mir_id, place_span, "index expression must be numeric", "got " + index_ty)
+        } else if not v4_ty_is_index(index_ty) {
+            v4_mir_report_index_type(mir_id, place_span, index_ty)
         }
     }
     give back v4_mir_add_place(mir_id, body_id, v4_mir_place_index, place_text, base_place, "", index_rvalue, place_span, element_ty)
@@ -12823,6 +12840,46 @@ task v4_mir_build_report_unread_source(mir_id: int) -> void {
     if reported == 0 and v4_mir_build_cascade_span != "" { v4_mir_add_type_error(mir_id, v4_mir_build_cascade_span, v4_mir_build_cascade_message, v4_mir_build_cascade_help) }
 }
 
+-- An index is int or uint. A float would drop its fraction in silence.
+task v4_mir_report_index_type(mir_id: int, span: word, index_ty: word) -> void {
+    pilot advice = "got " + index_ty
+    if v4_ty_is_numeric(index_ty) { advice = advice + "; convert it with .to_int() first" }
+    v4_mir_add_type_error(mir_id, span, "index must be int or uint", advice)
+}
+
+task v4_mir_report_constant_range(mir_id: int, span: word, text: word, ty: word) -> void {
+    v4_mir_add_type_error(mir_id, span, "integer literal out of range", text + " does not fit " + ty)
+}
+
+-- A constant that does not fit its type, and the negation of a constant of
+-- an unsigned type. Types are final here: a literal takes the type of the
+-- place that wants it while its body is lowered.
+task v4_mir_build_check_constant_ranges(mir_id: int) -> void {
+    pilot body = 0
+    repeat until body >= v4_mir_body_count(mir_id) {
+        if not v4_mir_body_is_generic_template(mir_id, body) {
+            pilot value = 0
+            repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
+                pilot kind = v4_mir_rvalue_kind(mir_id, body, value)
+                pilot value_ty = v4_mir_rvalue_ty(mir_id, body, value)
+                pilot text = ""
+                if kind == v4_mir_rvalue_const_int { text = v4_mir_rvalue_text(mir_id, body, value) }
+                if kind == v4_mir_rvalue_unary and v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_neg {
+                    pilot operand = v4_mir_rvalue_lhs(mir_id, body, value)
+                    if v4_mir_rvalue_kind(mir_id, body, operand) == v4_mir_rvalue_const_int {
+                        text = "-" + v4_mir_rvalue_text(mir_id, body, operand)
+                        -- An operand that is out of range already said so.
+                        if not v4_ty_integer_text_fits(value_ty, v4_mir_rvalue_text(mir_id, body, operand)) { text = "" }
+                    }
+                }
+                if text != "" and not v4_ty_integer_text_fits(value_ty, text) { v4_mir_report_constant_range(mir_id, v4_mir_rvalue_span(mir_id, body, value), text, value_ty) }
+                value += 1
+            }
+        }
+        body += 1
+    }
+}
+
 task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     v4_mir_init()
     v4_mir_build_init()
@@ -12887,6 +12944,7 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     -- Root initializers may request instances too, so drain after them.
     v4_mir_build_lower_generic_instances(mir_id, stream_id)
     v4_mir_build_report_unread_source(mir_id)
+    v4_mir_build_check_constant_ranges(mir_id)
     v4_mir_finalize_lookup_indexes(mir_id)
     v4_mir_build_seal_dyn_facts(mir_id)
     v4_mir_build_saw_dyn = false
