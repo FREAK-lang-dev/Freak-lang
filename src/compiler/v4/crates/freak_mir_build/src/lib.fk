@@ -13230,7 +13230,7 @@ task v4_mir_oni_summon_entry(mir: int, body: int, stream: int, first: int, last:
     pilot raw = v4_hir_expr_head(stream, first)
     -- One pair of double quotes around plain text: the literal's text starts
     -- one character into it.
-    pilot quoted = v4_hir_expr_literal_kind(stream, first, last) == "word" and v4_span_end(span) - v4_span_start(span) == raw.length() + 2
+    pilot quoted: bool = v4_hir_expr_literal_kind(stream, first, last) == "word" and v4_span_end(span) - v4_span_start(span) == raw.length() + 2
     if not quoted or raw.contains("\\") or raw.contains(chr(123)) {
         v4_mir_add_type_error(mir, span, "oni::summon needs a task name", "write the name as a plain string literal in double quotes, like oni::summon(\"worker\", 0)")
         give back 0 - 1
