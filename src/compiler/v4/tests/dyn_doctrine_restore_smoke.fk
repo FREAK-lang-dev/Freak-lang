@@ -83,8 +83,8 @@ task v4_dyn_restore_run() -> void {
 
     -- A MIR component restore drops the slot's facts. The next check
     -- must lower and seal again before it reaches Meiya.
-    pilot result = v4_mir_snapshot_restore(v4_mir_snapshot())
-    say "dyn-restore-ok=" + word_from_bool(result.starts_with("mir-snapshot-restore ok=1"))
+    pilot restore_status = v4_mir_snapshot_restore(v4_mir_snapshot())
+    say "dyn-restore-ok=" + word_from_bool(restore_status.starts_with("mir-snapshot-restore ok=1"))
     pilot borrow_result = v4_borrowck_text_cached(path, text)
     pilot borrow_mir = v4_borrowck_mir_id(borrow_result)
     say "dyn-restore-borrow-diagnostics=" + word_from_int(v4_borrowck_diag_count(borrow_result))
