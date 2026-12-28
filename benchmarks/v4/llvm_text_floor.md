@@ -27,7 +27,7 @@ matchers and does not bound the cost of near misses.
 
 Use two trusted checkouts. Set `OLD` to the baseline root and `IR` to a
 saved module. For the measured module, run
-`python3 -u v4_scale_bench.py --work /tmp/llvm-loops --shapes loops --sizes 64 --check`
+`python3 -u v4_scale_bench.py --build-timeout 540 --work /tmp/llvm-loops --shapes loops --sizes 64 --check`
 at `53e6d2a0` with Clang 19.1.7 and use the resulting
 `loops_64_*/module.ll`. Run from the candidate root on an available CPU.
 
