@@ -10,3 +10,33 @@ say "first-token=" + v4_lex_token_type(v4_smoke_stream, 0)
 say "first-value=" + v4_lex_token_value(v4_smoke_stream, 0)
 say "token-at-12=" + v4_lex_token_type(v4_smoke_stream, v4_lex_token_at(v4_smoke_stream, 12))
 
+-- Nested headers close out of order. The blank line and CRLF count as
+-- separate newlines, and the implied brace after true splits the next ||.
+-- The next-line brace belongs to if false. The last if has no matching done.
+task v4_lex_smoke_done_headers() -> void {
+    pilot source = "task f()\r\n\n\tif true\n\t\t|| => 1\n\tdone else\n\t\tsay 2\n\tdone\n"
+    source = source + "\tif false\n\t{\n\tdone\n\tif true\ndone"
+    -- A fragment at offset 40 in file 7 shifts spans but keeps local lines.
+    pilot stream = v4_lex_text_at(7, source, 40)
+    if v4_lex_diag_count(stream) != 0 { panic("unexpected done diagnostic") }
+    pilot braces = ""
+    pilot bars = 0
+    pilot idx = 0
+    repeat until idx >= v4_lex_token_count(stream) {
+        pilot value = v4_lex_token_value(stream, idx)
+        if value == "{" {
+            braces = braces + v4_lex_token_span(stream, idx) + "/" + word_from_int(v4_lex_token_line(stream, idx)) + ":" + word_from_int(v4_lex_token_col(stream, idx)) + " "
+        }
+        if value == "|" { bars += 1 }
+        idx += 1
+    }
+    if braces != "7@49:49/1:10 7@59:59/3:9 7@80:80/5:11 7@106:107/9:2 " { panic("unexpected done braces " + braces) }
+    if bars != 2 { panic("empty closure after implied brace") }
+
+    -- No implied brace means the scratch stream is already final.
+    pilot before = v4_lex_stream_count()
+    pilot braced = v4_lex_text(7, "task g() {\ndone\n")
+    if braced != before or v4_lex_stream_count() != before + 1 { panic("extra done stream") }
+}
+
+v4_lex_smoke_done_headers()

@@ -781,20 +781,34 @@ task v4_lex_text_indent_at(text: word, line_start: int) -> int {
 }
 
 -- Walk the scratch tokens with a stack of open blocks: "E:<indent>" for an
--- explicit `{`, "C:<indent>:<offset>" for a header line without one (offset:
+-- explicit `{`, "C:<indent>:<slot>" for a candidate header (slot indexes
 -- its newline). A `}` closes the innermost explicit block and forgets the
 -- headers above it. A line-start `done` (lexed as `}` over the word done)
 -- closes the innermost header at its own indentation, or else the innermost
 -- explicit block; headers at another indentation above it were not blocks.
--- Answer ",offset," for every header a done closed.
 task v4_lex_done_header_opens(stream_id: int, text: word, base: int) -> word {
+    -- EOF's one-based line counts the newlines seen by both passes, even
+    -- when a string escape consumed a physical newline. Reserve one marker
+    -- per newline before the stack so nested headers can close out of order
+    -- without another array handle. Each marker is "." or an implied "{".
+    pilot count = v4_lex_token_count(stream_id)
+    if count == 0 { give back "" }
+    pilot newlines = v4_lex_token_line(stream_id, count - 1) - 1
+    if newlines <= 0 { give back "" }
     pilot stack = array_new()
     if stack < 0 { give back "" }
     pilot top = 0
-    pilot opens = ","
-    pilot count = v4_lex_token_count(stream_id)
+    repeat until top >= newlines {
+        array_push(stack, ".")
+        top += 1
+    }
+    if array_len(stack) != newlines {
+        array_release(stack)
+        give back ""
+    }
+    pilot has_opens = false
     pilot idx = 0
-    pilot line_start = 0
+    pilot indent = v4_lex_text_indent_at(text, 0)
     pilot line_head = ""
     pilot line_has_open = false
     pilot line_has_arrow = false
@@ -803,24 +817,24 @@ task v4_lex_done_header_opens(stream_id: int, text: word, base: int) -> word {
     repeat until idx >= count {
         pilot kind = v4_lex_token_type(stream_id, idx)
         pilot value = v4_lex_token_value(stream_id, idx)
-        pilot span = v4_lex_token_span(stream_id, idx)
-        pilot local_start = v4_span_start(span) - base
         pilot entry = ""
         if kind == v4_tok_trivia and value == "\n" {
             if line_head != "" and line_head != "for" and not line_has_open and not line_has_arrow and depth == 0 {
-                entry = "C:" + word_from_int(v4_lex_text_indent_at(text, line_start)) + ":" + word_from_int(local_start)
+                entry = "C:" + word_from_int(indent) + ":" + word_from_int(v4_lex_token_line(stream_id, idx) - 1)
             }
-            line_start = local_start + 1
+            pilot next_line = v4_span_start(v4_lex_token_span(stream_id, idx)) - base + 1
+            indent = v4_lex_text_indent_at(text, next_line)
             line_head = ""
             line_has_open = false
             line_has_arrow = false
             seen_code = false
         } else if kind != v4_tok_trivia and kind != v4_tok_eof {
-            pilot indent = v4_lex_text_indent_at(text, line_start)
             if kind == v4_tok_symbol and value == "}" {
+                pilot span = v4_lex_token_span(stream_id, idx)
+                -- The source span retains the four bytes of `done` or one of `}`.
                 pilot closer_is_done = v4_span_end(span) - v4_span_start(span) == 4
                 pilot closed = false
-                repeat until closed or top == 0 {
+                repeat until closed or top == newlines {
                     top -= 1
                     pilot open_entry: word = array_get(stack, top)
                     if open_entry.starts_with("E:") {
@@ -828,7 +842,9 @@ task v4_lex_done_header_opens(stream_id: int, text: word, base: int) -> word {
                     } else if closer_is_done {
                         pilot second = v4_index_of_from(open_entry, ":", 2)
                         if word_to_int(v4_slice(open_entry, 2, second)) == indent {
-                            opens = opens + v4_slice(open_entry, second + 1, open_entry.length()) + ","
+                            pilot slot = word_to_int(v4_slice(open_entry, second + 1, open_entry.length()))
+                            array_set(stack, slot, "{")
+                            has_opens = true
                             closed = true
                         }
                     }
@@ -837,7 +853,7 @@ task v4_lex_done_header_opens(stream_id: int, text: word, base: int) -> word {
                 if kind == v4_tok_symbol and value == "{" {
                     -- A brace starting the line under a header at the same
                     -- indentation is that header's own brace.
-                    if not seen_code and top > 0 {
+                    if not seen_code and top > newlines {
                         pilot under: word = array_get(stack, top - 1)
                         if under.starts_with("C:" + word_from_int(indent) + ":") { top -= 1 }
                     }
@@ -860,9 +876,17 @@ task v4_lex_done_header_opens(stream_id: int, text: word, base: int) -> word {
         }
         idx += 1
     }
-    array_release(stack)
-    if opens == "," { give back "" }
-    give back opens
+    if not has_opens {
+        array_release(stack)
+        give back ""
+    }
+    -- Drop even the popped entries so word_join consumes just the markers.
+    pilot stack_slot = newlines
+    repeat until stack_slot >= array_len(stack) {
+        array_set(stack, stack_slot, "")
+        stack_slot += 1
+    }
+    give back word_join(stack)
 }
 
 -- True when the last token that is not trivia ends a value or a block, so a
@@ -879,8 +903,8 @@ task v4_lex_last_token_ends_value(stream_id: int) -> bool {
     give back value == ")" or value == "]" or value == "?" or value == "}" or value == "me" or value == "nobody"
 }
 
--- One lexing pass. opens lists (",offset,") the newlines before which a
--- header's implied `{` goes; it is empty except in the second pass above.
+-- Only the second pass has newline markers. Index by line because adding
+-- an implied `{` can change how a subsequent `||` splits into tokens.
 task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
     v4_lex_init()
     pilot stream_id = v4_lex_stream_new(file_id)
@@ -896,7 +920,7 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
         pilot ch = v4_lex_char_at(text, pos)
 
         if v4_lex_is_newline(ch) {
-            if opens != "" and v4_lex_text_find(opens, "," + word_from_int(start_pos) + ",", 0) >= 0 {
+            if opens != "" and opens.char_at(start_line - 1) == "{" {
                 v4_lex_add_token(stream_id, v4_tok_symbol, "{", v4_span_new(word_from_int(file_id), base + start_pos, base + start_pos), start_line, start_col)
             }
             pos += 1
