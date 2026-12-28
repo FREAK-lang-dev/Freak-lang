@@ -7285,26 +7285,116 @@ task v4_codegen_llvm_bounds_globals() -> word {
     give back out + "@freak.bounds.close = private unnamed_addr constant [2 x i8] c\")\\00\", align 1\n"
 }
 
--- Children evaluate in source order (ascending rvalue IDs); the struct is
--- then assembled in declaration order, which is how MIR stores them.
-task v4_codegen_llvm_collect_construct_lines(parts: int, mir_id: int, body_id: int, rvalue_id: int, target: word) -> void {
-    pilot count = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id)
-    pilot emitted = 0
+-- MIR stores aggregate children in declaration order. Their increasing
+-- rvalue IDs determine evaluation order, including for named fields with
+-- side effects. Never emit anything until we know the entire order.
+task v4_codegen_llvm_children_ordered(args: word) -> bool {
+    pilot start_pos = 0
     pilot last = 0 - 1
-    repeat until emitted >= count {
-        pilot next = 0 - 1
-        pilot arg = 0
-        repeat until arg >= count {
-            pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg)
-            if child > last and (next < 0 or child < next) { next = child }
-            arg += 1
-        }
-        if next < 0 { emitted = count } else {
-            v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, next, v4_codegen_llvm_temp_value(body_id, next), false)
-            last = next
-            emitted += 1
-        }
+    repeat until start_pos >= args.length() {
+        pilot end_pos = v4_mir_call_args_payload_end(args, start_pos)
+        pilot child = v4_mir_call_args_payload_read(args, start_pos, end_pos)
+        if child < last { give back false }
+        last = child
+        start_pos = end_pos + 1
     }
+    give back true
+}
+
+-- Only reordered constructors need scratch. Sort the actual IDs, never
+-- allocate by the largest ID or assume that nested children are contiguous.
+task v4_codegen_llvm_child_sift(ids: int, root: int, size: int) -> void {
+    pilot at = root
+    repeat until at >= size / 2 {
+        pilot larger = 2 * at + 1
+        if larger + 1 < size and word_to_int(array_get(ids, larger + 1)) > word_to_int(array_get(ids, larger)) { larger += 1 }
+        pilot value: word = array_get(ids, at)
+        if word_to_int(value) >= word_to_int(array_get(ids, larger)) { give back }
+        array_set(ids, at, array_get(ids, larger))
+        array_set(ids, larger, value)
+        at = larger
+    }
+}
+
+task v4_codegen_llvm_child_order(args: word) -> word {
+    pilot ids = array_new()
+    if ids < 0 { give back "" }
+    pilot start_pos = 0
+    pilot count = 0
+    repeat until start_pos >= args.length() {
+        pilot end_pos = v4_mir_call_args_payload_end(args, start_pos)
+        array_push(ids, v4_slice(args, start_pos, end_pos))
+        count += 1
+        if array_len(ids) != count { array_release(ids); give back "" }
+        start_pos = end_pos + 1
+    }
+    pilot root = count / 2
+    repeat until root <= 0 {
+        root -= 1
+        v4_codegen_llvm_child_sift(ids, root, count)
+    }
+    repeat until count <= 1 {
+        count -= 1
+        pilot top: word = array_get(ids, 0)
+        array_set(ids, 0, array_get(ids, count))
+        array_set(ids, count, top)
+        v4_codegen_llvm_child_sift(ids, 0, count)
+    }
+    -- word_join consumes the optional handle before any recursive
+    -- emission. Even a single remaining handle may be needed for calls.
+    pilot index = 1
+    repeat until index >= array_len(ids) {
+        pilot id: word = array_get(ids, index)
+        array_set(ids, index, "," + id)
+        index += 1
+    }
+    give back word_join(ids)
+}
+
+-- When scratch is exhausted, keep the same minimum-after-last rule with
+-- one forward pass per distinct child, never a prefix scan per lookup.
+task v4_codegen_llvm_next_child(args: word, last: int) -> int {
+    pilot start_pos = 0
+    pilot next = 0 - 1
+    repeat until start_pos >= args.length() {
+        pilot end_pos = v4_mir_call_args_payload_end(args, start_pos)
+        pilot child = v4_mir_call_args_payload_read(args, start_pos, end_pos)
+        if child > last and (next < 0 or child < next) { next = child }
+        start_pos = end_pos + 1
+    }
+    give back next
+}
+
+task v4_codegen_llvm_collect_construct_children(parts: int, mir_id: int, body_id: int, args: word, count: int) -> void {
+    pilot order = args
+    if count > 1 and not v4_codegen_llvm_children_ordered(args) {
+        order = v4_codegen_llvm_child_order(args)
+    }
+    pilot index = 0
+    pilot start_pos = 0
+    pilot last = 0 - 1
+    repeat until index >= count {
+        pilot child = 0 - 1
+        if order != "" {
+            pilot end_pos = v4_mir_call_args_payload_end(order, start_pos)
+            child = v4_mir_call_args_payload_read(order, start_pos, end_pos)
+            start_pos = end_pos + 1
+        } else {
+            child = v4_codegen_llvm_next_child(args, last)
+            if child < 0 { give back }
+        }
+        if child > last {
+            v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, child, v4_codegen_llvm_temp_value(body_id, child), false)
+            last = child
+        }
+        index += 1
+    }
+}
+
+task v4_codegen_llvm_collect_construct_lines(parts: int, mir_id: int, body_id: int, rvalue_id: int, target: word) -> void {
+    pilot args = v4_mir_rvalue_args_payload(mir_id, body_id, rvalue_id)
+    pilot count = v4_mir_call_args_payload_count(args)
+    v4_codegen_llvm_collect_construct_children(parts, mir_id, body_id, args, count)
     pilot aggregate_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     if v4_codegen_llvm_route_construct_case(mir_id, body_id, rvalue_id) >= 0 {
         v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_route_construct_lines(mir_id, body_id, rvalue_id, target))
@@ -7319,11 +7409,16 @@ task v4_codegen_llvm_collect_construct_lines(parts: int, mir_id: int, body_id: i
     pilot previous = "undef"
     pilot slot = 0
     pilot clones: bool = v4_codegen_llvm_is_clone_fill(mir_id, body_id, rvalue_id)
+    pilot start_pos = 0
+    pilot child = 0 - 1
     repeat until slot >= slots {
         -- A repeat fill [v; N] has one child and reuses its value; an owned
         -- one moves into slot 0 and is cloned into the rest (bible 1.15).
-        pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
-        if count == slots { child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, slot) }
+        if count == slots or slot == 0 {
+            pilot end_pos = v4_mir_call_args_payload_end(args, start_pos)
+            child = v4_mir_call_args_payload_read(args, start_pos, end_pos)
+            start_pos = end_pos + 1
+        }
         pilot slot_ty = v4_codegen_llvm_aggregate_slot_type(mir_id, aggregate_ty, slot)
         pilot cast = "%agg." + word_from_int(body_id) + "." + word_from_int(rvalue_id) + "." + word_from_int(slot) + ".cast"
         if count == slots or slot == 0 {
@@ -7464,9 +7559,13 @@ task v4_codegen_llvm_aggregate_literal_error(mir_id: int, body_id: int, rvalue_i
     }
     if kind == v4_mir_rvalue_array and slots > v4_codegen_llvm_literal_slot_limit and not v4_codegen_llvm_aggregate_literal_is_zero(mir_id, body_id, rvalue_id) { give back "native array literals with more than 4096 slots are not yet supported (except zero fills): " + type_text }
     if fill and slots > 1 and not v4_codegen_llvm_is_clone_fill(mir_id, body_id, rvalue_id) and not v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), v4_ty_fixed_array_element_type(type_text)) { give back "native repeat fills through a Cloneable impl are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
+    pilot args = v4_mir_rvalue_args_payload(mir_id, body_id, rvalue_id)
+    pilot start_pos = 0
     pilot slot = 0
     repeat until slot >= count {
-        pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, slot)
+        pilot end_pos = v4_mir_call_args_payload_end(args, start_pos)
+        pilot child = v4_mir_call_args_payload_read(args, start_pos, end_pos)
+        start_pos = end_pos + 1
         pilot error = v4_codegen_llvm_native_conversion_error(v4_mir_rvalue_ty(mir_id, body_id, child), v4_codegen_llvm_aggregate_slot_type(mir_id, type_text, slot))
         if error != "" { give back error }
         slot += 1

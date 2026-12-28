@@ -7708,6 +7708,28 @@ task v4_borrowck_drop_table_has_exit_state(mir_id: int, body_id: int, slot: int,
     give back found == 1 or found == 3
 }
 
+-- Every path starts at block zero. If all recorded blocks leave one
+-- state, and either entry establishes it or the local already has it,
+-- every reachable exit has exactly that state. Entries are in block
+-- order and contain the last effect in each block. Return -1 for a
+-- path-dependent answer, including a write that can be bypassed.
+task v4_borrowck_drop_table_constant_exit(head: int, initially_initialized: bool) -> int {
+    pilot state = "0"
+    if initially_initialized { state = "1" }
+    if head >= 0 and word_to_int(array_get(v4_borrowck_drop_table_entry_blocks, head)) == 0 {
+        state = array_get(v4_borrowck_drop_table_entry_states, head)
+    }
+    pilot entry = head
+    repeat until entry < 0 {
+        pilot recorded: word = array_get(v4_borrowck_drop_table_entry_states, entry)
+        if recorded != state { give back 0 - 1 }
+        entry = word_to_int(array_get(v4_borrowck_drop_table_entry_next, entry))
+    }
+    if not v4_borrowck_drop_table_exit_reachable { give back 0 }
+    if state == "1" { give back 2 }
+    give back 1
+}
+
 -- Which exit states the walk reaches: 2 for initialized, 1 for moved, summed.
 -- wanted is 1 or 0 to stop at that state, or 2 to look for both; each answer
 -- equals the single-state walk, since the (block, state) queue is the same and
@@ -7715,11 +7737,10 @@ task v4_borrowck_drop_table_has_exit_state(mir_id: int, body_id: int, slot: int,
 task v4_borrowck_drop_table_exit_states(mir_id: int, body_id: int, slot: int, initially_initialized: bool, wanted: int) -> int {
     pilot head = 0 - 1
     if slot >= 0 { head = word_to_int(array_get(v4_borrowck_drop_table_slot_heads, slot)) }
-    if head < 0 {
+    pilot known = v4_borrowck_drop_table_constant_exit(head, initially_initialized)
+    if known >= 0 {
         v4_borrowck_drop_table_skipped_walks += 1
-        if not v4_borrowck_drop_table_exit_reachable { give back 0 }
-        if initially_initialized { give back 2 }
-        give back 1
+        give back known
     }
     v4_borrowck_drop_table_walks += 1
     pilot block_states = v4_borrowck_drop_table_block_states
@@ -8156,11 +8177,19 @@ task v4_borrowck_explicit_loan_reaches_access(mir_id: int, body_id: int, active_
 task v4_borrowck_check_exclusive_loans(borrow_id: int, result_id: int, mir_id: int, body_id: int) -> int {
     pilot conflicts = 0
     pilot path_count = v4_borrowck_result_path_count(borrow_id, result_id)
+    -- Every conflicting pair requires a mutable loan. In a read-only
+    -- body the pair scan would only rediscover this for each loan.
+    pilot first_mut = 0
+    repeat until first_mut >= path_count or v4_borrowck_path_kind(borrow_id, result_id, first_mut) == v4_borrowck_path_loan_mut {
+        first_mut += 1
+    }
+    if first_mut >= path_count { give back 0 }
     pilot first_idx = 0
     repeat until first_idx >= path_count {
         pilot first_kind = v4_borrowck_path_kind(borrow_id, result_id, first_idx)
         if v4_borrowck_path_is_loan_kind(first_kind) {
             pilot second_idx = first_idx + 1
+            if second_idx < first_mut { second_idx = first_mut }
             repeat until second_idx >= path_count {
                 pilot second_kind = v4_borrowck_path_kind(borrow_id, result_id, second_idx)
                 if v4_borrowck_path_is_loan_kind(second_kind) and (first_kind == v4_borrowck_path_loan_mut or second_kind == v4_borrowck_path_loan_mut) {

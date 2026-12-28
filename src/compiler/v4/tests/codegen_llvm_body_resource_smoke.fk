@@ -4,7 +4,7 @@ task v4_llvm_body_resource_assert(condition: bool, label: word) -> void {
 }
 
 task v4_llvm_body_resource_run() -> void {
-    pilot stream = v4_lex_text(0, "task long() -> int {\n" + " give back 0\n" + "}\n")
+    pilot stream = v4_lex_text(0, "task long() -> int {\n" + " give back 0\n" + "}\ntask take_one(n: int) -> int " + "{" + " give back n " + "}" + "\n")
     pilot tree = v4_parse_stream(0, stream)
     pilot hir = v4_hir_lower_tree(0, tree)
     pilot resolve = v4_resolve_lower_hir(0, hir)
@@ -45,6 +45,49 @@ task v4_llvm_body_resource_run() -> void {
     -- A fragment join borrows its elements and releases its scratch array.
     pilot again = v4_codegen_llvm_body_line_from_mir(mir, body)
     v4_llvm_body_resource_assert(again == text, "repeat exact")
+    -- Non-contiguous IDs, numeric ordering, and a repeated child. The
+    -- sorted, reordered and no-scratch readers must emit each ID once.
+    pilot children = v4_codegen_llvm_fragment_new()
+    v4_codegen_llvm_collect_construct_children(children, mir, body, "1,2,10,99,111", 5)
+    pilot add = " = call i64 @freak_v4_int_add_inline(i64 1, i64 1)\n"
+    pilot expected = "  %rv.0.1" + add + "  %rv.0.2" + add + "  %rv.0.10" + add + "  %rv.0.99" + add + "  %rv.0.111" + add
+    v4_llvm_body_resource_assert(v4_codegen_llvm_fragment_finish(children) == expected, "ordered children")
+    pilot shuffled = "10,111,2,99,10,1"
+    children = v4_codegen_llvm_fragment_new()
+    v4_codegen_llvm_collect_construct_children(children, mir, body, shuffled, 6)
+    v4_llvm_body_resource_assert(v4_codegen_llvm_fragment_finish(children) == expected, "reordered children")
+    children = v4_codegen_llvm_fragment_new()
+    -- A reordered call needs its own argument collector. Reserving the
+    -- last free handle across evaluation would silently lose the argument.
+    pilot call_value = v4_mir_add_rvalue(mir, body, v4_mir_rvalue_call, "take_one(1)", "take_one", 0 - 1, 0 - 1, V4_NO_SPAN, v4_ty_int)
+    v4_mir_build_set_call_args(mir, body, call_value, word_from_int(one))
+    pilot call_args = word_from_int(call_value) + ",1"
+    pilot calls = v4_codegen_llvm_fragment_new()
+    v4_codegen_llvm_collect_construct_children(calls, mir, body, call_args, 2)
+    pilot call_expected = v4_codegen_llvm_fragment_finish(calls)
+    v4_llvm_body_resource_assert(call_expected.contains("@take_one(i64 1)"), "call argument")
+    calls = v4_codegen_llvm_fragment_new()
+    pilot holders = array_new()
+    pilot handle = array_new()
+    -- check_v4.py limits this C fixture to 1024 live arrays.
+    repeat until handle < 0 or array_len(holders) >= 1024 {
+        array_push(holders, word_from_int(handle))
+        handle = array_new()
+    }
+    v4_codegen_llvm_collect_construct_children(children, mir, body, shuffled, 6)
+    v4_llvm_body_resource_assert(handle < 0, "expected live-array ceiling")
+    pilot held = array_len(holders)
+    v4_llvm_body_resource_assert(held > 0, "handle for nested call")
+    held -= 1
+    array_release(word_to_int(array_get(holders, held)))
+    v4_codegen_llvm_collect_construct_children(calls, mir, body, call_args, 2)
+    v4_llvm_body_resource_assert(v4_codegen_llvm_fragment_error == "" and v4_codegen_llvm_fragment_finish(calls) == call_expected, "one free handle for nested call")
+    repeat until held <= 0 {
+        held -= 1
+        array_release(word_to_int(array_get(holders, held)))
+    }
+    array_release(holders)
+    v4_llvm_body_resource_assert(v4_codegen_llvm_fragment_finish(children) == expected, "no child order scratch")
     say "llvm-body-resource statements=12000 depth=2048 exact=true first-return=true"
 }
 
