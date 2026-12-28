@@ -20,24 +20,30 @@ import re
 
 MIN_LLVM_MAJOR = 15
 
-# Syntax newer than MIN_LLVM_MAJOR, as (pattern, first major, description).
-# Patterns run on module text with string constants, quoted names and
-# comments removed, so a word or name that spells one never matches.
-NEWER_SYNTAX: tuple[tuple[str, int, str], ...] = (
-    (r"\bmemory\(", 16, "memory(...) effects attribute"),
-    (r"\bnofpclass\(", 16, "nofpclass attribute"),
-    (r"\bzext\s+nneg\b", 18, "zext nneg"),
-    (r"\bor\s+disjoint\b", 18, "or disjoint"),
-    (r"\bwritable\b", 18, "writable attribute"),
-    (r"\bdead_on_unwind\b", 18, "dead_on_unwind attribute"),
-    (r"\buitofp\s+nneg\b", 19, "uitofp nneg"),
-    (r"\btrunc\s+(?:nuw|nsw)\b", 19, "trunc nuw/nsw"),
-    (r"\bgetelementptr\s+(?:inbounds\s+)?(?:nusw|nuw)\b", 19, "getelementptr nusw/nuw"),
-    (r"\brange\(", 19, "range(...) attribute"),
-    (r"\binitializes\(", 19, "initializes(...) attribute"),
-    (r"\bsplat\s*\(", 19, "splat (...) constant"),
-    (r"\bicmp\s+samesign\b", 20, "icmp samesign"),
-    (r"\bcaptures\(", 21, "captures(...) attribute"),
+
+def _rule(literals: tuple[str, ...], pattern: str, major: int, description: str):
+    """Build the exact matcher from the same literals used for the fast check."""
+    alternatives = "|".join(map(re.escape, literals))
+    return literals, re.compile(pattern.format(f"(?:{alternatives})")), major, description
+
+
+# Each pattern must contain one of its literals. On clean modules we can
+# usually skip the more expensive word-boundary and whitespace searches.
+NEWER_SYNTAX = (
+    _rule(("memory(",), r"\b{}", 16, "memory(...) effects attribute"),
+    _rule(("nofpclass(",), r"\b{}", 16, "nofpclass attribute"),
+    _rule(("nneg",), r"\bzext\s+{}\b", 18, "zext nneg"),
+    _rule(("disjoint",), r"\bor\s+{}\b", 18, "or disjoint"),
+    _rule(("writable",), r"\b{}\b", 18, "writable attribute"),
+    _rule(("dead_on_unwind",), r"\b{}\b", 18, "dead_on_unwind attribute"),
+    _rule(("nneg",), r"\buitofp\s+{}\b", 19, "uitofp nneg"),
+    _rule(("nuw", "nsw"), r"\btrunc\s+{}\b", 19, "trunc nuw/nsw"),
+    _rule(("nusw", "nuw"), r"\bgetelementptr\s+(?:inbounds\s+)?{}\b", 19, "getelementptr nusw/nuw"),
+    _rule(("range(",), r"\b{}", 19, "range(...) attribute"),
+    _rule(("initializes(",), r"\b{}", 19, "initializes(...) attribute"),
+    _rule(("splat",), r"\b{}\s*\(", 19, "splat (...) constant"),
+    _rule(("samesign",), r"\bicmp\s+{}\b", 20, "icmp samesign"),
+    _rule(("captures(",), r"\b{}", 21, "captures(...) attribute"),
 )
 
 # Typed pointers: a type followed by `*`. LLVM 17 removed them.
@@ -56,10 +62,10 @@ def text_floor_problems(module: str) -> list[str]:
     """Every construct that would break a Clang at MIN_LLVM_MAJOR or newer."""
     text = scrub(module)
     problems: list[str] = []
-    for pattern, major, description in NEWER_SYNTAX:
-        if re.search(pattern, text):
+    for literals, pattern, major, description in NEWER_SYNTAX:
+        if any(literal in text for literal in literals) and pattern.search(text):
             problems.append(f"{description} needs LLVM {major}, the floor is {MIN_LLVM_MAJOR}")
-    if TYPED_POINTER.search(text):
+    if "*" in text and TYPED_POINTER.search(text):
         problems.append("typed pointer type; LLVM 17 and later accept only opaque ptr")
     return problems
 
