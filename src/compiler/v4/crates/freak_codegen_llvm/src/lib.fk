@@ -104,12 +104,12 @@ pilot v4_codegen_llvm_fragment_error = ""
 pilot v4_codegen_llvm_active_owned_mir = 0 - 1
 -- main's exit release lines, placed while Runtime MIR is sealed.
 pilot v4_codegen_llvm_global_fini = ""
--- Per-request owned dyn memos: whether a type holds a dyn box (type text
--- to "1"/"0") and whether the module uses owned dyn at all (-1 unknown).
--- Every value's type is asked, so each distinct type is walked once.
-pilot v4_codegen_llvm_dyn_memo_ready: bool = false
-pilot v4_codegen_llvm_dyn_memo_types = 0 - 1
-pilot v4_codegen_llvm_dyn_memo_answers = 0 - 1
+-- Per-request owned dyn memos. Each exact type text belongs to the
+-- positive or negative set. The module query starts unknown (-1).
+pilot v4_codegen_llvm_dyn_memo_yes = 0 - 1
+pilot v4_codegen_llvm_dyn_memo_no = 0 - 1
+pilot v4_codegen_llvm_dyn_memo_yes_count = 0
+pilot v4_codegen_llvm_dyn_memo_no_count = 0
 pilot v4_codegen_llvm_dyn_uses_memo = 0 - 1
 -- Runtime symbols the emitted dyn code called, recorded as it is generated
 -- (bodies, vtable drop entries, list and Shared helpers), so module
@@ -10414,23 +10414,25 @@ task v4_codegen_llvm_is_owned_dyn(mir_id: int, type_text: word) -> bool {
 task v4_codegen_llvm_type_holds_dyn(mir_id: int, type_text: word, depth: int) -> bool {
     if depth > 32 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
     if depth > 0 or mir_id < 0 or v4_codegen_llvm_active_owned_mir != mir_id { give back v4_codegen_llvm_type_holds_walk(mir_id, type_text, depth, v4_codegen_llvm_holds_dyn_leaf) }
-    if not v4_codegen_llvm_dyn_memo_ready {
-        v4_codegen_llvm_dyn_memo_types = array_new()
-        v4_codegen_llvm_dyn_memo_answers = array_new()
-        v4_codegen_llvm_dyn_memo_ready = true
-    }
-    pilot memo_id = 0
-    repeat until memo_id >= array_len(v4_codegen_llvm_dyn_memo_types) {
-        pilot memo_type: word = array_get(v4_codegen_llvm_dyn_memo_types, memo_id)
-        if memo_type == type_text {
-            pilot memo_answer: word = array_get(v4_codegen_llvm_dyn_memo_answers, memo_id)
-            give back memo_answer == "1"
-        }
-        memo_id += 1
-    }
+    if v4_codegen_llvm_symbol_index_contains(v4_codegen_llvm_dyn_memo_no, type_text) { give back false }
+    if v4_codegen_llvm_symbol_index_contains(v4_codegen_llvm_dyn_memo_yes, type_text) { give back true }
     pilot holds = v4_codegen_llvm_type_holds_walk(mir_id, type_text, 0, v4_codegen_llvm_holds_dyn_leaf)
-    array_push(v4_codegen_llvm_dyn_memo_types, type_text)
-    if holds { array_push(v4_codegen_llvm_dyn_memo_answers, "1") } else { array_push(v4_codegen_llvm_dyn_memo_answers, "0") }
+    -- Fragment admission will report failed queue allocation or append.
+    -- An incomplete walk cannot establish a reusable answer.
+    if v4_codegen_llvm_fragment_error != "" { give back holds }
+    if holds {
+        pilot added = v4_codegen_llvm_symbol_set_add(v4_codegen_llvm_dyn_memo_yes, v4_codegen_llvm_dyn_memo_yes_count, type_text)
+        if added >= 0 {
+            v4_codegen_llvm_dyn_memo_yes = added
+            v4_codegen_llvm_dyn_memo_yes_count += 1
+        }
+    } else {
+        pilot added = v4_codegen_llvm_symbol_set_add(v4_codegen_llvm_dyn_memo_no, v4_codegen_llvm_dyn_memo_no_count, type_text)
+        if added >= 0 {
+            v4_codegen_llvm_dyn_memo_no = added
+            v4_codegen_llvm_dyn_memo_no_count += 1
+        }
+    }
     give back holds
 }
 
@@ -10449,11 +10451,12 @@ task v4_codegen_llvm_type_drops_in_memory(mir_id: int, type_text: word) -> bool 
 }
 
 task v4_codegen_llvm_dyn_memo_reset() -> void {
-    if v4_codegen_llvm_dyn_memo_ready {
-        array_release(v4_codegen_llvm_dyn_memo_types)
-        array_release(v4_codegen_llvm_dyn_memo_answers)
-    }
-    v4_codegen_llvm_dyn_memo_ready = false
+    if v4_codegen_llvm_dyn_memo_yes >= 0 { array_release(v4_codegen_llvm_dyn_memo_yes) }
+    if v4_codegen_llvm_dyn_memo_no >= 0 { array_release(v4_codegen_llvm_dyn_memo_no) }
+    v4_codegen_llvm_dyn_memo_yes = 0 - 1
+    v4_codegen_llvm_dyn_memo_no = 0 - 1
+    v4_codegen_llvm_dyn_memo_yes_count = 0
+    v4_codegen_llvm_dyn_memo_no_count = 0
     v4_codegen_llvm_dyn_uses_memo = 0 - 1
     v4_codegen_llvm_dyn_alloc_used = false
     v4_codegen_llvm_dyn_release_used = false
@@ -10461,55 +10464,77 @@ task v4_codegen_llvm_dyn_memo_reset() -> void {
     v4_codegen_llvm_dyn_present_used = false
 }
 
--- Breadth first, so each type is expanded once and at its smallest depth:
--- a type holding lists of itself (`shape Branch { left: List<Branch>,
--- right: List<Branch> }`) is walked in linear time, and a dyn leaf within
--- the depth cap is still found by its shortest path. Visited types sit in
--- a hashed symbol index that doubles as it fills.
+-- With no scratch handle left for a hash table, the already visited
+-- prefix of the breadth-first queue is an exact (linear) set. In particular
+-- a recursive shape cannot keep expanding when the optional index is full.
+task v4_codegen_llvm_type_visited(queue: int, limit: int, key: word) -> bool {
+    pilot i = 0
+    repeat until i >= limit {
+        pilot previous: word = array_get(queue, i)
+        if previous == key { give back true }
+        i += 1
+    }
+    give back false
+}
+
+-- One queue retains every level. The saved end excludes children appended
+-- during the current level, so a type is expanded at its smallest depth.
 task v4_codegen_llvm_type_holds_walk(mir_id: int, type_text: word, depth: int, leaf: word) -> bool {
-    pilot frontier = array_new()
-    array_push(frontier, type_text)
-    pilot seen_keys = array_new()
-    pilot seen = v4_codegen_llvm_body_symbol_index_empty_new(8)
+    pilot queue = v4_codegen_llvm_fragment_new()
+    if queue < 0 { give back false }
+    v4_codegen_llvm_fragment_push(queue, type_text)
+    pilot seen = 0 - 1
+    pilot seen_count = 0
+    pilot indexed: bool = true
     pilot level = depth
+    pilot item = 0
     pilot found: bool = false
-    repeat until found or level > 32 or array_len(frontier) == 0 {
-        pilot next = array_new()
-        pilot item = 0
-        repeat until found or item >= array_len(frontier) {
-            pilot current: word = array_get(frontier, item)
-            if not v4_codegen_llvm_symbol_index_contains(seen, current) {
-                array_push(seen_keys, current)
-                seen = v4_codegen_llvm_symbol_set_reserve(seen, seen_keys)
-                if seen >= 0 { v4_codegen_llvm_symbol_index_insert(seen, current) }
-                found = v4_codegen_llvm_type_leaf_or_children(mir_id, current, next, leaf)
+    repeat until found or level > 32 or item >= array_len(queue) {
+        pilot limit = array_len(queue)
+        repeat until found or item >= limit {
+            pilot current: word = array_get(queue, item)
+            pilot visited: bool = false
+            if indexed {
+                visited = v4_codegen_llvm_symbol_index_contains(seen, current)
+                if not visited {
+                    pilot added = v4_codegen_llvm_symbol_set_add(seen, seen_count, current)
+                    if added >= 0 {
+                        seen = added
+                        seen_count += 1
+                    } else { indexed = false }
+                }
+            } else {
+                visited = v4_codegen_llvm_type_visited(queue, item, current)
             }
+            if not visited { found = v4_codegen_llvm_type_leaf_or_children(mir_id, current, queue, leaf) }
             item += 1
         }
-        array_release(frontier)
-        frontier = next
         level += 1
     }
-    array_release(frontier)
-    array_release(seen_keys)
+    array_release(queue)
     if seen >= 0 { array_release(seen) }
     give back found
 }
 
--- Keep a symbol index at most half full: past that, rebuild it twice as
--- large from every key. A failed rebuild leaves no index, and the walk
--- then expands repeats again, still bounded by its depth cap.
-task v4_codegen_llvm_symbol_set_reserve(index: int, keys: int) -> int {
-    pilot count = array_len(keys)
-    if index >= 0 and count * 2 < array_len(index) { give back index }
-    if index >= 0 { array_release(index) }
-    pilot grown = v4_codegen_llvm_body_symbol_index_empty_new(count)
+-- Add a known miss to a type set, keeping it at most half full. Rehash
+-- from the occupied buckets so each set needs only one live array. On
+-- failure return -1 and leave the old set intact for the caller to keep.
+task v4_codegen_llvm_symbol_set_add(index: int, count: int, key: word) -> int {
+    if index >= 0 and count * 2 < array_len(index) {
+        if v4_codegen_llvm_symbol_index_insert(index, key) { give back index }
+        give back 0 - 1
+    }
+    pilot grown = v4_codegen_llvm_body_symbol_index_empty_new(count + 1)
     if grown < 0 { give back 0 - 1 }
-    pilot key = 0
-    repeat until key >= count {
-        pilot text: word = array_get(keys, key)
-        v4_codegen_llvm_symbol_index_insert(grown, text)
-        key += 1
+    if not v4_codegen_llvm_symbol_index_insert(grown, key) { array_release(grown); give back 0 - 1 }
+    if index >= 0 {
+        pilot bucket = 0
+        repeat until bucket >= array_len(index) {
+            pilot held: word = array_get(index, bucket)
+            if held != "" and not v4_codegen_llvm_symbol_index_insert(grown, held) { array_release(grown); give back 0 - 1 }
+            bucket += 1
+        }
+        array_release(index)
     }
     give back grown
 }
@@ -10531,26 +10556,26 @@ task v4_codegen_llvm_type_leaf_or_children(mir_id: int, type_text: word, next: i
     -- A handle owns one counted reference, never the erased value itself.
     if v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back not wants_dyn }
     if v4_codegen_llvm_is_list(mir_id, type_text) {
-        array_push(next, v4_codegen_llvm_list_element(mir_id, type_text))
+        v4_codegen_llvm_fragment_push(next, v4_codegen_llvm_list_element(mir_id, type_text))
         give back false
     }
     pilot part = v4_codegen_llvm_sum_part_count(mir_id, type_text)
     if part > 0 {
         repeat until part <= 0 {
-            array_push(next, v4_codegen_llvm_sum_part_type(mir_id, type_text, part))
+            v4_codegen_llvm_fragment_push(next, v4_codegen_llvm_sum_part_type(mir_id, type_text, part))
             part -= 1
         }
         give back false
     }
     pilot kind = v4_codegen_llvm_aggregate_kind(mir_id, type_text)
     if kind == "array" {
-        array_push(next, v4_ty_fixed_array_element_type(type_text))
+        v4_codegen_llvm_fragment_push(next, v4_ty_fixed_array_element_type(type_text))
         give back false
     }
     if kind != "" {
         pilot slot = 0
         repeat until slot >= v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) {
-            array_push(next, v4_codegen_llvm_aggregate_slot_type(mir_id, type_text, slot))
+            v4_codegen_llvm_fragment_push(next, v4_codegen_llvm_aggregate_slot_type(mir_id, type_text, slot))
             slot += 1
         }
         give back false
@@ -10561,7 +10586,7 @@ task v4_codegen_llvm_type_leaf_or_children(mir_id: int, type_text: word, next: i
     repeat until case_id >= v4_ty_route_case_count(v4_mir_ty_id(mir_id), v4_codegen_llvm_route_sig(mir_id, sig)) {
         pilot field = 0
         repeat until field >= v4_codegen_llvm_route_field_count(mir_id, sig, case_id) {
-            array_push(next, v4_codegen_llvm_route_field_type(mir_id, sig, case_id, field))
+            v4_codegen_llvm_fragment_push(next, v4_codegen_llvm_route_field_type(mir_id, sig, case_id, field))
             field += 1
         }
         case_id += 1
@@ -10621,7 +10646,12 @@ task v4_codegen_llvm_mir_uses_owned_dyn(mir_id: int) -> bool {
     if v4_codegen_llvm_active_owned_mir != mir_id { give back false }
     if v4_codegen_llvm_dyn_uses_memo < 0 {
         v4_codegen_llvm_dyn_uses_memo = 0
-        if v4_codegen_llvm_mir_uses_owned_dyn_scan(mir_id) { v4_codegen_llvm_dyn_uses_memo = 1 }
+        pilot uses_dyn = v4_codegen_llvm_mir_uses_owned_dyn_scan(mir_id)
+        if v4_codegen_llvm_fragment_error != "" {
+            v4_codegen_llvm_dyn_uses_memo = 0 - 1
+            give back uses_dyn
+        }
+        if uses_dyn { v4_codegen_llvm_dyn_uses_memo = 1 }
     }
     give back v4_codegen_llvm_dyn_uses_memo == 1
 }

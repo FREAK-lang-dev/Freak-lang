@@ -28,24 +28,73 @@ task v4_dyn_restore_source() -> word {
     give back src
 }
 
-pilot v4_dyn_restore_text = v4_dyn_restore_source()
-pilot v4_dyn_restore_mir = v4_mir_text_cached("dyn-doctrine-restore.fk", v4_dyn_restore_text)
-pilot v4_dyn_restore_facts = v4_mir_dyn_facts_digest(v4_dyn_restore_mir)
-pilot v4_dyn_restore_cells = v4_mir_dyn_fact_cell_count()
-say "dyn-restore-mir-diagnostics=" + word_from_int(v4_mir_diag_count(v4_dyn_restore_mir))
-say "dyn-restore-sealed=" + word_from_bool(v4_dyn_restore_facts != "")
+-- Forty distinct array lengths exercise several doublings in both sets.
+-- The second pass must find every key and leave the counts unchanged.
+task v4_dyn_restore_check_memo(mir: int) -> void {
+    v4_codegen_llvm_active_owned_mir = mir
+    pilot lengths = 40
+    pilot round = 0
+    repeat until round >= 2 {
+        pilot length = 1
+        repeat until length > lengths {
+            pilot suffix = ";" + word_from_int(length) + "]"
+            if not v4_codegen_llvm_type_holds_dyn(mir, "[dyn Widget" + suffix, 0) { panic("lost dyn array") }
+            if v4_codegen_llvm_type_holds_dyn(mir, "[int" + suffix, 0) { panic("unexpected dyn array") }
+            if round == 0 and length * 2 == array_len(v4_codegen_llvm_dyn_memo_yes) {
+                -- Rejecting an empty key during growth must retain the old set.
+                pilot prior = v4_codegen_llvm_dyn_memo_yes
+                if v4_codegen_llvm_symbol_set_add(prior, length, "") >= 0 or not v4_codegen_llvm_symbol_index_contains(prior, "[dyn Widget;1]") { panic("failed growth lost old keys") }
+            }
+            length += 1
+        }
+        if v4_codegen_llvm_dyn_memo_yes_count != lengths or v4_codegen_llvm_dyn_memo_no_count != lengths { panic("dyn memo lost a hit") }
+        round += 1
+    }
+    -- Depth-limited and borrowed walks bypass the top-level memo. At
+    -- depth one, 31 nested arrays put the leaf at the inclusive limit.
+    pilot nested = "dyn Widget"
+    pilot layers = 31
+    repeat until layers == 0 {
+        nested = "[" + nested + ";1]"
+        layers -= 1
+    }
+    if not v4_codegen_llvm_type_holds_dyn(mir, nested, 1) { panic("lost dyn at depth cap") }
+    if v4_codegen_llvm_type_holds_dyn(mir, nested, 2) { panic("found dyn beyond depth cap") }
+    if v4_codegen_llvm_type_holds_dyn(mir, "lend dyn Widget", 0) { panic("loan owns a dyn") }
+    v4_codegen_llvm_active_owned_mir = 0 - 1
+    if v4_codegen_llvm_type_holds_dyn(mir, "int", 0) { panic("unexpected dyn in int") }
+    if v4_codegen_llvm_dyn_memo_yes_count != lengths or v4_codegen_llvm_dyn_memo_no_count != lengths { panic("cached a bypass") }
+}
 
--- A MIR component restore drops the slot's facts; the next check must lower
--- and seal again rather than reach Meiya without them.
-pilot v4_dyn_restore_result = v4_mir_snapshot_restore(v4_mir_snapshot())
-say "dyn-restore-ok=" + word_from_bool(v4_dyn_restore_result.starts_with("mir-snapshot-restore ok=1"))
-pilot v4_dyn_restore_borrow = v4_borrowck_text_cached("dyn-doctrine-restore.fk", v4_dyn_restore_text)
-pilot v4_dyn_restore_borrow_mir = v4_borrowck_mir_id(v4_dyn_restore_borrow)
-pilot v4_dyn_restore_borrow_diags = v4_borrowck_diag_count(v4_dyn_restore_borrow)
-say "dyn-restore-borrow-diagnostics=" + word_from_int(v4_dyn_restore_borrow_diags)
-pilot v4_dyn_restore_resealed: bool = v4_mir_dyn_vtable_count(v4_dyn_restore_borrow_mir) == 1 and v4_mir_dyn_facts_digest(v4_dyn_restore_borrow_mir) != ""
--- The reseal reuses the cells the restore tombstoned.
-pilot v4_dyn_restore_cells_after = v4_mir_dyn_fact_cell_count()
-say "dyn-restore-relowered=" + word_from_bool(v4_dyn_restore_borrow_mir != v4_dyn_restore_mir)
-say "dyn-restore-erasure-sealed=" + word_from_bool(v4_dyn_restore_resealed)
-say "dyn-restore-cells-reused=" + word_from_bool(v4_dyn_restore_cells_after == v4_dyn_restore_cells)
+-- The bootstrap initializes top-level pilots before it runs top-level
+-- statements. Keep warmup, restore and the new request in one task.
+task v4_dyn_restore_run() -> void {
+    pilot path = "dyn-doctrine-restore.fk"
+    pilot text = v4_dyn_restore_source()
+    pilot mir = v4_mir_text_cached(path, text)
+    pilot facts = v4_mir_dyn_facts_digest(mir)
+    pilot cells = v4_mir_dyn_fact_cell_count()
+    say "dyn-restore-mir-diagnostics=" + word_from_int(v4_mir_diag_count(mir))
+    say "dyn-restore-sealed=" + word_from_bool(facts != "")
+
+    v4_dyn_restore_check_memo(mir)
+    pilot old_yes = v4_codegen_llvm_dyn_memo_yes
+    pilot old_no = v4_codegen_llvm_dyn_memo_no
+
+    -- A MIR component restore drops the slot's facts. The next check
+    -- must lower and seal again before it reaches Meiya.
+    pilot restore_status = v4_mir_snapshot_restore(v4_mir_snapshot())
+    say "dyn-restore-ok=" + word_from_bool(restore_status.starts_with("mir-snapshot-restore ok=1"))
+    pilot borrow_result = v4_borrowck_text_cached(path, text)
+    pilot borrow_mir = v4_borrowck_mir_id(borrow_result)
+    say "dyn-restore-borrow-diagnostics=" + word_from_int(v4_borrowck_diag_count(borrow_result))
+    pilot resealed: bool = v4_mir_dyn_vtable_count(borrow_mir) == 1 and v4_mir_dyn_facts_digest(borrow_mir) != ""
+    say "dyn-restore-relowered=" + word_from_bool(borrow_mir != mir)
+    say "dyn-restore-erasure-sealed=" + word_from_bool(resealed)
+    say "dyn-restore-cells-reused=" + word_from_bool(v4_mir_dyn_fact_cell_count() == cells)
+
+    pilot fresh = v4_codegen_llvm_lower_owned_mir(v4_mir_file_id(borrow_mir), borrow_mir)
+    if fresh < 0 or array_len(old_yes) != 0 or array_len(old_no) != 0 { panic("dyn memo survived a new codegen request") }
+}
+
+v4_dyn_restore_run()
