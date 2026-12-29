@@ -3,10 +3,7 @@
 # --open` renders it together with the merged fragments and open PRs.
 # Move an item out of here when its PR merges with a fragment.
 
-version = "0.17.0"
-
-[[in_progress]]
-title = "V4 replaces V3.5 as the default compiler"
+version = "0.17.1"
 
 [[in_progress]]
 title = "std::fs: watch folders for changes"

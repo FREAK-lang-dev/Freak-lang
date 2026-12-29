@@ -7,9 +7,103 @@ record.
 
 Entries come from `changelog.d/` fragments (see
 [`changelog.d/README.md`](changelog.d/README.md)) and are assembled by
-`tools/changelog.py build` at release time. *V3.5* means the default
-compiler behind `freak build` / `freak run`; *V4* means the Project 00-Unit
-compiler that ships as the bundled `freak v4` preview.
+`tools/changelog.py build` at release time. *V4* means the Project 00-Unit
+compiler, the default behind `freak build` / `freak run` since 0.17.0 and a
+bundled preview before that; *V3.5* means the compiler that was the default
+until then.
+
+## 0.17.0 "Takemikazuchi"
+
+Released for New Year 2027. Announcement: [docs/releases/v0.17.0.md](docs/releases/v0.17.0.md).
+
+### V4 / Project 00-Unit
+
+- FREAK calls itself memory-safe again, and this time V4 checks it: code outside `trust me` blocks and outside C cannot use freed memory, free twice, read out of bounds or read a variable that has no value. The README says what backs this up. Builds with `--v3.5` do not get it. ([#649](https://github.com/FREAK-lang-dev/Freak-lang/pull/649))
+- `freak build --v4` works in every folder you can write, as V3.5 does: a second Windows drive (`D:\`), a folder another account owns (a container's bind mount), a shared folder, and a folder reached through a link (`/tmp` on macOS). It used to refuse them with "file publication requires safe owned destination". It also works when *FREAK* itself was started through a link, as Scoop does. ([#636](https://github.com/FREAK-lang-dev/Freak-lang/pull/636), [#620](https://github.com/FREAK-lang-dev/Freak-lang/issues/620))
+- *V4* is the default compiler. Projects that aren't marked for it, or that use a package that isn't, still build with *V3.5*, and a one-line note says why. `--v3.5` and `--v4` choose for one command. `freak init` and `hangar init` start new projects on V4, V4 builds show the same live build view as V3.5, and `--timings` works with both. ([#647](https://github.com/FREAK-lang-dev/Freak-lang/pull/647))
+- *V4* refuses to read a variable that has no value yet. `pilot a: int` declares it, and every path has to store a value before the first read, lend or capture; the error points at the read. Declaring now and storing later also builds, where it used to stop with "native rvalue not yet supported: Unknown". ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648))
+- *V4* reads names such as `max`, `result`, `arc` and `me` on the left of an operator, so `max + 1` works; it used to be refused as `Unknown`. ([#610](https://github.com/FREAK-lang-dev/Freak-lang/pull/610))
+- *V4* refuses numbers that can't fit while compiling: `300` for a `tiny`, `-1` for a `uint`, `9223372036854775808` for an `int`, and values worked out from constants. A list index has to be `int` or `uint`. A number compared with a `uint` counts as a `uint`, so `wide > 5` works above `int`'s range. ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648), [#249](https://github.com/FREAK-lang-dev/Freak-lang/issues/249))
+- *V4*'s checker refuses a list or map whose elements hold loans, such as `List<(lend mut Ship, int)>`, and says so at the declaration. `freak check` and the editor used to accept it, and only the build stopped. ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648))
+- V4 has V3.5's `oni` green tasks: `oni::summon` and the other `oni::` calls,
+  with `time::sleep`, `tcp::socket_*` and `http_server::next_request` parking
+  inside an oni. See [docs/oni.md](https://github.com/FREAK-lang-dev/Freak-lang/blob/main/docs/oni.md). ([#633](https://github.com/FREAK-lang-dev/Freak-lang/pull/633))
+- *V4* crashes now say what went wrong and where. An index out of range, a failed number operation or conversion, a missing map key, a word request past the end and `panic(...)` all print the file, line, source, values and task, for example `Array: scores`, `Index: 3`, `Valid indices: 0..2`. ([#610](https://github.com/FREAK-lang-dev/Freak-lang/pull/610), [#352](https://github.com/FREAK-lang-dev/Freak-lang/issues/352))
+- Every *V4* panic ends the program with status 101, whatever went wrong, so a script or service manager can tell a FREAK panic from an ordinary failure. `build_v4.py --panic abort` still aborts instead. ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648), [#250](https://github.com/FREAK-lang-dev/Freak-lang/issues/250))
+- `freak build file.fk --shared` builds a shared library: a DLL on Windows, a `.so` on Linux. Every `launch task` marked `@extern_callback("C")` can be called by its own name from C, C# or a Unity script. macOS `.dylib` files are not covered yet. See `docs/shared-libraries.md`. ([#638](https://github.com/FREAK-lang-dev/Freak-lang/pull/638))
+- *V4* reports broken syntax where it is: a missing `}`, `)` or `]`, a missing right side, `xs[]`, `a ? b : c`, `i++` and `let x = 3` each get their own error and line. A missing final `}` no longer compiles. One mistake now gives one error, without the extra "say value has no supported display contract". ([#610](https://github.com/FREAK-lang-dev/Freak-lang/pull/610))
+- *V4* asks for `trust me` around every call into C, as the bible says: C code is outside the ownership checker, so the program has to say why the call is safe. Any honor level will do, and declaring or naming a C task still needs nothing. `freak audit-trust` now lists the C calls inside each block, any C calls outside one, and the blocks of V4 files it used to skip. ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648))
+- V4 now names a `when` or `check` arm spelled with `=>` instead of `->`.
+  Before, such a `when` compiled with no diagnostic and silently matched
+  nothing, `_` included. Closures (`|x| => x + 1`) keep their `=>`. ([#631](https://github.com/FREAK-lang-dev/Freak-lang/pull/631))
+- On Windows, `freak build --v4` hands Clang plain `C:/...` paths. With the stock LLVM and a separate MinGW installed, the linker could not open the `//?/C:/...` form. ([#636](https://github.com/FREAK-lang-dev/Freak-lang/pull/636), [#621](https://github.com/FREAK-lang-dev/Freak-lang/issues/621))
+- *V4* understands closures without parameters: `|| => n + 1` and `mut || { count += 1 }`, with the same capture checks as every other closure. They used to stop with "V4 cannot read this expression". ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648))
+
+### Runtime
+
+- The V3.5 runtime API moves from `freak-v3-runtime-api-11` to
+  `freak-v3-runtime-api-12`: compiled programs call new helpers for lists of
+  numbers and booleans. FREAK source and the ABI (`freak-v3-abi-1`) don't change, and
+  standard library bundles that ask for level 11 still work. ([#634](https://github.com/FREAK-lang-dev/Freak-lang/pull/634))
+- On Windows, `process::command_new("name")` searches `PATH` for `name.exe`, as it does on Linux and macOS. `freak` now finds a Clang that is only on `PATH`. Relative `PATH` entries and batch files are not searched. A name with `.exe` that no entry has still means the current folder, as before. ([#636](https://github.com/FREAK-lang-dev/Freak-lang/pull/636), [#622](https://github.com/FREAK-lang-dev/Freak-lang/issues/622))
+
+### Standard library
+
+- `std::time` has dates, time zones, durations and stopwatches, shaped after C#'s
+  `DateTime`, `TimeSpan`, `TimeZoneInfo` and `Stopwatch`:
+  `datetime_from_ms(ms).in_zone("Europe/Bucharest").format("dddd, dd MMMM yyyy HH:mm")`.
+  Works on V3.5 and V4 on every platform, with the time zone database compiled in;
+  the [guide](https://github.com/FREAK-lang-dev/Freak-lang/blob/main/docs/std-time.md) has a C# phrasebook. ([#630](https://github.com/FREAK-lang-dev/Freak-lang/pull/630))
+
+### Hangar
+
+- Two freak commands in the same project no longer collide: `freak run` right
+  after an editor started a background check used to stop with "graph
+  preparation is active or private cache lock is unavailable". The second
+  command now waits its turn, up to 15 seconds. ([#627](https://github.com/FREAK-lang-dev/Freak-lang/pull/627))
+- On Windows, `freak` and `hangar` work in a project that was made in an Administrator terminal. Windows makes the Administrators group the owner of such a folder, and *FREAK* refused to write `hangar.toml` and `hangar.lock` there. ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648), [#645](https://github.com/FREAK-lang-dev/Freak-lang/issues/645))
+
+### CLI and developer tooling
+
+- `build_cli.bat` builds `freak` from a source checkout on Windows again. It stopped at its first source file with "The system cannot find the file specified". ([#637](https://github.com/FREAK-lang-dev/Freak-lang/pull/637))
+- `freak build`, `run`, `check` and `test` take `--v3.5`, the counterpart of `--v4`. ([#636](https://github.com/FREAK-lang-dev/Freak-lang/pull/636))
+- `freak uninstall` removes FREAK completely with one command: the install, its
+  build cache, the Hangar sign-in and the PATH entries. It lists everything and
+  asks first (`--dry-run` only lists), hands Homebrew, Scoop and WinGet copies to
+  their manager, and never deletes your projects. ([#625](https://github.com/FREAK-lang-dev/Freak-lang/pull/625))
+- On Linux, `freak build` works below a folder you may enter but not list, such as Homebrew's build sandbox. It used to stop with "cannot inspect source's enclosing project directory". ([#636](https://github.com/FREAK-lang-dev/Freak-lang/pull/636))
+
+### Editor integration
+
+- The VS Code, Zed, Lite XL and Vim/Neovim plugins now come only from the
+  [freak-editors releases](https://github.com/FREAK-lang-dev/freak-editors/releases/latest).
+  FREAK releases used to attach a second copy under a different version number. ([#628](https://github.com/FREAK-lang-dev/Freak-lang/pull/628))
+
+### Performance
+
+- `std::http_server` does less work per request, and answers to pipelined requests
+  go out together. Measured: On one core, 1.5x the requests a second without pipelining and 11x with 16 requests in flight per connection ([benchmarks/v35/stack_push.md](https://github.com/FREAK-lang-dev/Freak-lang/blob/main/benchmarks/v35/stack_push.md)). ([#634](https://github.com/FREAK-lang-dev/Freak-lang/pull/634))
+- JSON documents parse, walk and serialize much faster and use far less memory.
+  Results, errors and limits are unchanged. Measured: Parsing 65x to 416x faster on string-heavy documents and 3.2x on numbers, with peak memory down from 155-934 MB to 16 MB ([benchmarks/v35/stack_push.md](https://github.com/FREAK-lang-dev/Freak-lang/blob/main/benchmarks/v35/stack_push.md)). ([#634](https://github.com/FREAK-lang-dev/Freak-lang/pull/634))
+- Short words, lists of numbers and booleans, and turning integers into words are
+  faster in V3.5. `List<bool>` now takes one byte per element instead of eight. The
+  short-word part is Linux x86-64 only. Measured: 4.3x on filling and dropping lists of short words with half the memory, 1.95x on boolean masks, 1.2x to 1.4x on short words and byte buffers ([benchmarks/v35/stack_push.md](https://github.com/FREAK-lang-dev/Freak-lang/blob/main/benchmarks/v35/stack_push.md)). ([#634](https://github.com/FREAK-lang-dev/Freak-lang/pull/634))
+
+### Bug fixes
+
+- V4 no longer refuses `time::now_ms() - started` (a `module::call()` followed by
+  an operator and a name) as an unknown route constructor. ([#633](https://github.com/FREAK-lang-dev/Freak-lang/pull/633))
+
+### Compatibility and migration
+
+- The editor plugins are no longer attached to FREAK releases; download them from the freak-editors releases. ([#628](https://github.com/FREAK-lang-dev/Freak-lang/pull/628))
+- V3.5 now requires the runtime with API marker `freak-v3-runtime-api-12` (was `freak-v3-runtime-api-11`). Upgrade the whole install; `freak doctor` flags a mismatch. ([#634](https://github.com/FREAK-lang-dev/Freak-lang/pull/634))
+- `freak build`, `run`, `check` and `test` use *V4* for single files and for projects whose packages all say `edition = "alternative-4"`. A V3.5 script with statements outside `task main()` needs `--v3.5`, or a `task main()`. `FREAK_DEFAULT_COMPILER=v3.5` keeps V3.5 for a whole shell or CI job. See the [migration guide](docs/v4-migration.md). ([#647](https://github.com/FREAK-lang-dev/Freak-lang/pull/647))
+- A whole number that doesn't fit its type, such as `pilot t: tiny = 300`, and an index that is not `int` or `uint` are now compile errors. They used to fail when the program ran, or not build at all. ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648), [#249](https://github.com/FREAK-lang-dev/Freak-lang/issues/249))
+- `pop()` on an empty list now panics with `pop from an empty list` instead of `index -1 out of bounds (len 0)`. ([#610](https://github.com/FREAK-lang-dev/Freak-lang/pull/610), [#352](https://github.com/FREAK-lang-dev/Freak-lang/issues/352))
+- Overflow, division by zero, failed conversions and bad text requests exit 101 (they used 1 or 134), and so does every panic of a program from `freak build --v4` (it used 134). ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648), [#250](https://github.com/FREAK-lang-dev/Freak-lang/issues/250))
+- Calling a task declared in an `extern` block, or a C function pointer, outside `trust me` is now a compile error in V4. Put the call in `trust me "why it is safe" { ... }`. V3.5 and packages written for it are unchanged. ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648))
+- A `when` or `check` arm written `pattern => result` is now an error in V4; write `pattern -> result`. It used to compile and match nothing. ([#631](https://github.com/FREAK-lang-dev/Freak-lang/pull/631))
 
 ## 0.16.2 "Afterburner"
 
