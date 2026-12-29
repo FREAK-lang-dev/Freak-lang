@@ -37,6 +37,9 @@ Released for New Year 2027. Announcement: [docs/releases/v0.17.0.md](docs/releas
   Before, such a `when` compiled with no diagnostic and silently matched
   nothing, `_` included. Closures (`|x| => x + 1`) keep their `=>`. ([#631](https://github.com/FREAK-lang-dev/Freak-lang/pull/631))
 - On Windows, `freak build --v4` hands Clang plain `C:/...` paths. With the stock LLVM and a separate MinGW installed, the linker could not open the `//?/C:/...` form. ([#636](https://github.com/FREAK-lang-dev/Freak-lang/pull/636), [#621](https://github.com/FREAK-lang-dev/Freak-lang/issues/621))
+- *V4* reads `<` and `>` inside call arguments and shape fields as comparisons, so `pick(x < y, 7)` and `Hit { hit: x < y, n: 7 }` build. A shape literal inside a call can also stand in an `if` or `while` condition. ([#664](https://github.com/FREAK-lang-dev/Freak-lang/pull/664), [#273](https://github.com/FREAK-lang-dev/Freak-lang/issues/273))
+- *V4* builds `fib.push(fib[i - 1] + fib[i - 2])` and `seen.set("b", seen.length())`: the argument is finished before the list or map changes. A shape, tuple or list literal that holds no loan no longer keeps what its fields read on loan. ([#664](https://github.com/FREAK-lang-dev/Freak-lang/pull/664))
+- *V4* no longer says that a tuple nested in a tuple contains itself. ([#664](https://github.com/FREAK-lang-dev/Freak-lang/pull/664))
 - *V4* understands closures without parameters: `|| => n + 1` and `mut || { count += 1 }`, with the same capture checks as every other closure. They used to stop with "V4 cannot read this expression". ([#648](https://github.com/FREAK-lang-dev/Freak-lang/pull/648))
 
 ### Runtime
