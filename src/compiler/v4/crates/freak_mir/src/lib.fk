@@ -3070,10 +3070,12 @@ task v4_mir_generic_instance_signature(name: word, display: word) -> word {
 task v4_mir_generic_def_env_at(def: word) -> int {
     if not def.starts_with(v4_mir_generic_def_prefix) { give back 0 - 1 }
     pilot mark = v4_mir_generic_def_env_mark
+    pilot width = mark.length()
+    pilot last = def.length() - width
     pilot idx = v4_mir_generic_def_prefix.length()
-    repeat until idx + mark.length() > def.length() {
+    repeat until idx > last {
         if def.char_at(idx) == " " {
-            if v4_slice(def, idx, idx + mark.length()) == mark { give back idx }
+            if v4_slice(def, idx, idx + width) == mark { give back idx }
         }
         idx += 1
     }
@@ -3084,33 +3086,43 @@ task v4_mir_def_is_generic_instance(def: word) -> bool {
     give back v4_mir_generic_def_env_at(def) > v4_mir_generic_def_prefix.length()
 }
 
-task v4_mir_generic_def_base(def: word) -> word {
-    pilot at = v4_mir_generic_def_env_at(def)
+-- Only split at a checked marker. A callable query can use both halves
+-- without scanning the same definition again.
+task v4_mir_generic_def_base_at(def: word, at: int) -> word {
     if at <= v4_mir_generic_def_prefix.length() { give back "" }
     give back v4_slice(def, v4_mir_generic_def_prefix.length(), at)
 }
 
-task v4_mir_generic_def_env(def: word) -> word {
-    pilot at = v4_mir_generic_def_env_at(def)
+task v4_mir_generic_def_env_after(def: word, at: int) -> word {
     if at <= v4_mir_generic_def_prefix.length() { give back "" }
     give back v4_slice(def, at + v4_mir_generic_def_env_mark.length(), def.length())
 }
 
+task v4_mir_generic_def_base(def: word) -> word {
+    give back v4_mir_generic_def_base_at(def, v4_mir_generic_def_env_at(def))
+}
+
+task v4_mir_generic_def_env(def: word) -> word {
+    give back v4_mir_generic_def_env_after(def, v4_mir_generic_def_env_at(def))
+}
+
+task v4_mir_checked_body_def(mir_id: int, body_id: int) -> word {
+    if not v4_mir_file_exists(mir_id) or body_id < 0 or body_id >= v4_mir_body_count(mir_id) { give back "" }
+    give back v4_mir_body_def(mir_id, body_id)
+}
+
 task v4_mir_body_is_generic_instance(mir_id: int, body_id: int) -> bool {
-    if not v4_mir_file_exists(mir_id) or body_id < 0 or body_id >= v4_mir_body_count(mir_id) { give back false }
-    give back v4_mir_def_is_generic_instance(v4_mir_body_def(mir_id, body_id))
+    give back v4_mir_def_is_generic_instance(v4_mir_checked_body_def(mir_id, body_id))
 }
 
 -- The def of the generic task an instance body was made from, or "".
 task v4_mir_body_generic_def(mir_id: int, body_id: int) -> word {
-    if not v4_mir_body_is_generic_instance(mir_id, body_id) { give back "" }
-    give back v4_mir_generic_def_base(v4_mir_body_def(mir_id, body_id))
+    give back v4_mir_generic_def_base(v4_mir_checked_body_def(mir_id, body_id))
 }
 
 -- The substitution an instance body was lowered under, or "".
 task v4_mir_body_generic_env(mir_id: int, body_id: int) -> word {
-    if not v4_mir_body_is_generic_instance(mir_id, body_id) { give back "" }
-    give back v4_mir_generic_def_env(v4_mir_body_def(mir_id, body_id))
+    give back v4_mir_generic_def_env(v4_mir_checked_body_def(mir_id, body_id))
 }
 
 -- The TY task a call op names: an ordinary task by name, or for an instance
@@ -3156,21 +3168,22 @@ task v4_mir_task_call_def(ty_id: int, op: word) -> word {
 -- An instance reads its generic task's or generic impl method's return type
 -- with the env applied (Box<int>::opt gives back maybe<int>).
 task v4_mir_callable_return_type_for_def(ty_id: int, def: word) -> word {
-    if not v4_mir_def_is_generic_instance(def) { give back v4_ty_callable_return_type_for_def(ty_id, def) }
-    pilot generic_return = v4_ty_callable_return_type_for_def(ty_id, v4_mir_generic_def_base(def))
+    pilot at = v4_mir_generic_def_env_at(def)
+    if at <= v4_mir_generic_def_prefix.length() { give back v4_ty_callable_return_type_for_def(ty_id, def) }
+    pilot generic_return = v4_ty_callable_return_type_for_def(ty_id, v4_mir_generic_def_base_at(def, at))
     if generic_return == v4_ty_unknown { give back v4_ty_unknown }
-    give back v4_ty_canonical_type(ty_id, v4_ty_apply_generic_env(generic_return, v4_mir_generic_def_env(def)))
+    give back v4_ty_canonical_type(ty_id, v4_ty_apply_generic_env(generic_return, v4_mir_generic_def_env_after(def, at)))
 }
 
 task v4_mir_callable_param_count_for_def(ty_id: int, def: word) -> int {
-    if not v4_mir_def_is_generic_instance(def) { give back v4_ty_callable_param_count_for_def(ty_id, def) }
-    give back v4_ty_callable_param_count_for_def(ty_id, v4_mir_generic_def_base(def))
+    give back v4_ty_callable_param_count_for_def(ty_id, v4_mir_callable_def_base(def))
 }
 
 -- The source def of a callable: an instance's generic def, or the def.
 task v4_mir_callable_def_base(def: word) -> word {
-    if v4_mir_def_is_generic_instance(def) { give back v4_mir_generic_def_base(def) }
-    give back def
+    pilot at = v4_mir_generic_def_env_at(def)
+    if at <= v4_mir_generic_def_prefix.length() { give back def }
+    give back v4_mir_generic_def_base_at(def, at)
 }
 
 -- One formal of a callable, a task or an impl method, by its def: an instance
@@ -3190,12 +3203,14 @@ task v4_mir_callable_param_mode_for_def(ty_id: int, def: word, param_id: int) ->
 }
 
 task v4_mir_callable_param_type_for_def(ty_id: int, def: word, param_id: int) -> word {
-    pilot base = v4_mir_callable_def_base(def)
+    pilot at = v4_mir_generic_def_env_at(def)
+    pilot base = def
+    if at > v4_mir_generic_def_prefix.length() { base = v4_mir_generic_def_base_at(def, at) }
     pilot sig_id = v4_ty_lookup_signature(ty_id, base)
     pilot formal: word = v4_ty_unknown
     if sig_id >= 0 { formal = v4_ty_signature_param_type(ty_id, sig_id, param_id) } else { formal = v4_ty_impl_method_param_type(ty_id, v4_ty_impl_method_index_for_def(ty_id, base, 0), v4_ty_impl_method_index_for_def(ty_id, base, 1), param_id) }
-    if not v4_mir_def_is_generic_instance(def) or not v4_ty_is_known(formal) { give back formal }
-    give back v4_ty_canonical_type(ty_id, v4_ty_apply_generic_env(formal, v4_mir_generic_def_env(def)))
+    if at <= v4_mir_generic_def_prefix.length() or not v4_ty_is_known(formal) { give back formal }
+    give back v4_ty_canonical_type(ty_id, v4_ty_apply_generic_env(formal, v4_mir_generic_def_env_after(def, at)))
 }
 
 -- The body a method call op names: `Ship.power` and `Ship::make` are both
@@ -3246,8 +3261,7 @@ task v4_mir_static_call_def(ty_id: int, op: word) -> word {
 }
 
 task v4_mir_callable_source_span_for_def(ty_id: int, def: word) -> word {
-    if not v4_mir_def_is_generic_instance(def) { give back v4_ty_callable_source_span_for_def(ty_id, def) }
-    give back v4_ty_callable_source_span_for_def(ty_id, v4_mir_generic_def_base(def))
+    give back v4_ty_callable_source_span_for_def(ty_id, v4_mir_callable_def_base(def))
 }
 
 -- The generic TY signature of an instance body, or -1.
