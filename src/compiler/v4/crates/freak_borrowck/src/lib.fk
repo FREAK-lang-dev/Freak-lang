@@ -5809,11 +5809,14 @@ task v4_borrowck_rvalue_is_fresh_binary(mir_id: int, body_id: int, rvalue_id: in
     give back v4_ty_is_known(result_ty) and not v4_ty_is_lend_type(result_ty)
 }
 
--- A shape, tuple, list or array literal whose type has no room for a loan or
--- a capturing closure (`P { n: "x", k: v.length() }`) is built from finished
--- values, so what its fields read is free again when the statement ends.
-task v4_borrowck_rvalue_is_loan_free_aggregate(mir_id: int, body_id: int, rvalue_id: int) -> bool {
-    if rvalue_id < 0 or not v4_mir_rvalue_is_aggregate_kind(v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)) { give back false }
+-- A shape, tuple, list or array literal, `some`, `ok`, `err`, a unary
+-- operator or an `or else` whose type has no room for a loan or a capturing
+-- closure (`P { n: "x", k: v.length() }`, `some(v.clone())`) gives a finished
+-- value, so what its parts read is free again when the statement ends.
+task v4_borrowck_rvalue_is_loan_free_build(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 { give back false }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind != v4_mir_rvalue_some and kind != v4_mir_rvalue_ok and kind != v4_mir_rvalue_err and kind != v4_mir_rvalue_unary and kind != v4_mir_rvalue_or_else and not v4_mir_rvalue_is_aggregate_kind(kind) { give back false }
     give back v4_borrowck_value_is_loan_free(mir_id, body_id, rvalue_id)
 }
 
@@ -7123,7 +7126,7 @@ task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stm
     }
     pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
     if holder == "" {
-        give back not v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, loan_rvalue) and not v4_borrowck_rvalue_is_loan_free_aggregate(mir_id, body_id, loan_rvalue)
+        give back not v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, loan_rvalue) and not v4_borrowck_rvalue_is_loan_free_build(mir_id, body_id, loan_rvalue)
     }
     if holder == "@temporary" {
         give back false

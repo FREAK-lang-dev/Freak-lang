@@ -1,11 +1,14 @@
--- A shape, tuple or list literal built from finished values keeps no loan of
--- what its fields read, so the owner can change again.
+-- A literal, `some`, unary or `or else` value built from finished values keeps
+-- no loan of what its parts read, so the owner can change again.
 -- bible: 4.2
 -- expect: run
 -- stdout: abz
 -- stdout: 2
 -- stdout: true
 -- stdout: abxz
+-- stdout: -2
+-- stdout: 4
+-- stdout: ab
 
 shape P { n: word, k: int }
 
@@ -14,10 +17,18 @@ task main() -> int {
     pilot p = P { n: a.clone(), k: a.length() }
     pilot t = (a.length() < 3, 4)
     pilot l = [a + "x", "c"]
+    pilot m: maybe<word> = some(a.clone())
+    pilot n = -a.length()
+    pilot mut seen: Map<word, int> = Map::new()
+    pilot k = seen.get("a") or else 4
+    seen = Map::new()
     a = "z"
     say p.n + a
     say p.k
     say t.0
     say l[0] + a
+    say n
+    say k
+    say m or else "none"
     give back 0
 }
