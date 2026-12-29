@@ -1,0 +1,15 @@
+-- set stores after its key and value are finished, so both may read the map.
+-- bible: 4.2
+-- expect: run
+-- stdout: 2
+-- stdout: 6
+
+task main() -> int {
+    pilot mut seen: Map<word, int> = Map::new()
+    seen.set("a", 1)
+    seen.set("b", seen.length() + 1)
+    seen.set("a", (seen.get("a") or else 0) + 5)
+    say seen["b"]
+    say seen["a"]
+    give back 0
+}

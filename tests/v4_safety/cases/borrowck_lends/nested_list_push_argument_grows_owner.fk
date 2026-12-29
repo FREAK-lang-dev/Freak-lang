@@ -1,0 +1,16 @@
+-- Growing the outer list would move the inner list that push writes to.
+-- bible: 4.2
+-- expect: reject borrowck
+-- error: Meiya refuses overlapping mutable lends
+
+task grow(lend mut xs: List<List<int>>) -> int {
+    repeat 50 times { xs.push([1]) }
+    give back 1
+}
+
+task main() -> int {
+    pilot mut xs = [[4]]
+    xs[0].push(grow(lend mut xs))
+    say xs.length()
+    give back 0
+}
