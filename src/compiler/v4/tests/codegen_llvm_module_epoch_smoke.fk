@@ -11,7 +11,7 @@ task v4_llvm_epoch_edit(payload: word, nul: bool) -> word {
         pilot line = v4_mir_snapshot_line(payload, line_id)
         if v4_mir_snapshot_field_raw(line, 0) == "mir-rvalue" {
             pilot kind = v4_mir_snapshot_field(line, 4)
-            if kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_const_int {
+            if kind == v4_mir_rvalue_const_word or (kind == v4_mir_rvalue_const_int and v4_mir_snapshot_field(line, 5) == "41") {
                 pilot value = "42"
                 if kind == v4_mir_rvalue_const_word {
                     value = "after"
@@ -58,6 +58,7 @@ task v4_llvm_epoch_run() -> void {
     pilot fresh = v4_codegen_llvm_lower_mir(0, mir)
     pilot after = v4_codegen_llvm_module_text(fresh, target)
     v4_llvm_epoch_assert(before != after and before.contains("ret i64 41") and after.contains("ret i64 42"), "fresh scalar return")
+    v4_llvm_epoch_assert(after.contains("ret i64 7") and not after.contains("ret i64 41"), "helper unchanged and main updated")
     v4_llvm_epoch_assert(before.contains("c\"before\\00\"") and after.contains("c\"after\\00\""), "fresh literal globals")
     say "llvm-module-epoch clean=true restore=true old-exact=true fresh-changed=true"
     say "llvm-module-epoch globals=true returns=true"
