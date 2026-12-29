@@ -11,10 +11,10 @@
 -- the next patch as a prerelease, so a main build never claims a release it is
 -- not. The tagged release workflow stamps it to FREAK_VERSION
 -- (`tools/release_version.py stamp --tag vX.Y.Z`) before compiling.
-pilot FREAK_VERSION = "0.16.2"
-pilot FREAK_BUILD_VERSION = "0.16.3-dev"
+pilot FREAK_VERSION = "0.17.0"
+pilot FREAK_BUILD_VERSION = "0.17.1-dev"
 pilot FREAKC_VERSION = FREAK_BUILD_VERSION
-pilot FREAKC_CODENAME = "Afterburner"
+pilot FREAKC_CODENAME = "Takemikazuchi"
 pilot FREAK_V3_ABI = "freak-v3-abi-1"
 pilot FREAK_V3_RUNTIME_API = "freak-v3-runtime-api-12"
 pilot FREAK_V3_STD_API = "freak-v3-std-api-1"

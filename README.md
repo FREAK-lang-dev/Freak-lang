@@ -6,7 +6,7 @@
 and not enough sleep, but somehow it compiles.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-pink?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/v0.16.2-Afterburner--red?style=flat-square)](https://github.com/FREAK-lang-dev/Freak-lang/releases/latest)
+[![Version](https://img.shields.io/badge/v0.17.0-Takemikazuchi--red?style=flat-square)](https://github.com/FREAK-lang-dev/Freak-lang/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/FREAK-lang-dev/Freak-lang/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/FREAK-lang-dev/Freak-lang/actions)
 [![Status](https://img.shields.io/badge/status-self--hosting-brightgreen?style=flat-square)](#)
 [![Vibes](https://img.shields.io/badge/vibes-MONO__NO__AWARE-blueviolet?style=flat-square)](#)
@@ -69,7 +69,7 @@ Hello, world!
 Your mission has begun.
 ```
 
-Release **0.16.2 "Afterburner"**: read the [release notes](docs/releases/v0.16.2.md) and the [changelog](CHANGELOG.md#0162-afterburner). Upgrading? Read [Before you upgrade](docs/releases/v0.16.2.md#before-you-upgrade). Coming from 0.14.2? Read the [0.15.0 breaking changes](docs/releases/v0.15.0.md#breaking-changes) first.
+Release **0.17.0 "Takemikazuchi"**: read the [release notes](docs/releases/v0.17.0.md) and the [changelog](CHANGELOG.md#0170-takemikazuchi). Upgrading? Read [Before you upgrade](docs/releases/v0.17.0.md#before-you-upgrade). Coming from 0.14.2? Read the [0.15.0 breaking changes](docs/releases/v0.15.0.md#breaking-changes) first.
 
 ### FREAK™ Product Certifications
 
@@ -382,15 +382,16 @@ Output:
 8000000
 ```
 
-### New in v0.16.2
+### New in v0.17.0
 
-- Release archives ship FREAK's C runtime already compiled. Ordinary native builds link those objects when they match the selected toolchain; musl, cross, LTO, and `--size-sections` builds compile the runtime from source.
-- `std::http_server` parses requests in one pass and answers pipelined requests in batches.
-- `freak` and `hangar` animate while they work; `--reduced-motion` and `--no-animation` keep the plain output.
-- The bundled V4 compiler is built from the release commit. `freak build --v4` uses the same `hangar.lock` and package store as `freak build`.
-- Hangar is its own command: run `hangar` instead of `freak hangar`.
+- V4 is the default compiler. Projects and packages that aren't marked for it keep building with V3.5, and `--v3.5` picks the old compiler for one command.
+- Code built with V4 is memory-safe outside `trust me` blocks and outside C.
+- V4 has `oni` green tasks, and `freak build --shared` makes DLLs and `.so` files.
+- `std::time` has dates, time zones, durations and stopwatches.
+- V3.5 programs parse JSON and answer web requests faster.
+- `freak uninstall` removes FREAK completely.
 
-Full notes: [docs/releases/v0.16.2.md](docs/releases/v0.16.2.md). Older highlights remain in the [changelog](CHANGELOG.md).
+Full notes: [docs/releases/v0.17.0.md](docs/releases/v0.17.0.md). Older highlights remain in the [changelog](CHANGELOG.md).
 
 ---
 

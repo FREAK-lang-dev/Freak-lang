@@ -5,7 +5,7 @@
 -- ===================================================================
 
 pilot CLI_VERSION = FREAK_BUILD_VERSION
-pilot CLI_CODENAME = "Afterburner"
+pilot CLI_CODENAME = "Takemikazuchi"
 
 -- ── ANSI Reset & Styles ──────────────────────────────
 pilot C_RESET   = "\x1b[0m"

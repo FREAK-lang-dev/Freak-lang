@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: FREAK.freak
+PackageVersion: 0.17.0
+PackageLocale: en-US
+Publisher: FREAK-lang-dev
+PublisherUrl: https://github.com/FREAK-lang-dev
+PublisherSupportUrl: https://github.com/FREAK-lang-dev/Freak-lang/issues
+PackageName: FREAK
+PackageUrl: https://github.com/FREAK-lang-dev/Freak-lang
+License: MIT
+LicenseUrl: https://github.com/FREAK-lang-dev/Freak-lang/blob/main/LICENSE
+Copyright: Copyright (c) FREAK-lang-dev
+ShortDescription: A compiled, statically typed, memory-safe systems programming language with anime aesthetics.
+Description: |-
+  FREAK is a compiled, statically typed, memory-safe systems programming language with
+  syntax and aesthetics inspired by anime and visual novels. It compiles to native
+  binaries through LLVM. Includes the Hangar package manager.
+
+  Features:
+  - Self-hosted V4 compiler behind the freak command, with V3.5 included
+  - LLVM IR backend with cross-compilation support
+  - Hangar package manager (hangar.toml)
+  - Standard library: std::fs, std::math, std::json, std::http, std::process, std::ui, and more
+  - Tasks, shapes, impl methods, path interpolation, and literal-value when matching
+  - Anime-inspired pilot, task, give back, and when vocabulary
+Moniker: freak
+Tags:
+  - compiler
+  - language
+  - programming-language
+  - systems-programming
+  - anime
+  - llvm
+ReleaseNotes: |-
+  v0.17.0 "Takemikazuchi"
+  See https://github.com/FREAK-lang-dev/Freak-lang/releases/tag/v0.17.0 for full release notes.
+ReleaseNotesUrl: https://github.com/FREAK-lang-dev/Freak-lang/releases/tag/v0.17.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
