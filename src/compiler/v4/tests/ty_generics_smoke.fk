@@ -108,3 +108,31 @@ say "generic-instance-base=" + v4_ty_generic_base_name(v4_ty_generic_instance)
 say "generic-instance-args=" + word_from_int(v4_ty_generic_arg_count(v4_ty_generic_instance))
 say "generic-instance-arg0=" + v4_ty_generic_arg(v4_ty_generic_instance, 0)
 say "generic-instance-arg1=" + v4_ty_generic_arg(v4_ty_generic_instance, 1)
+
+-- Match opening, closing and text queries at the same item boundary.
+task v4_ty_check_generic_header(source: word, has_open: bool, expected: word) {
+    pilot stream = v4_lex_text(0, source)
+    pilot limit = v4_lex_token_count(stream)
+    pilot first = v4_ty_item_generic_open_token_from_tokens(stream, 0, limit)
+    pilot last = v4_ty_item_generic_close_token_from_tokens(stream, 0, limit)
+    if has_open {
+        if first < 0 or v4_lex_token_value(stream, first) != "<" { panic("missing generic opener") }
+    } else if first >= 0 { panic("unexpected generic opener") }
+    if expected == "" {
+        if last >= 0 { panic("unexpected generic closer") }
+    } else {
+        if last <= first or v4_lex_token_value(stream, last) != ">" { panic("missing generic closer") }
+        if v4_ty_item_generic_close_token_from_tokens(stream, 0, last) >= 0 { panic("crossed item boundary") }
+    }
+    if v4_ty_item_generic_text_from_tokens(stream, 0, limit) != expected { panic("wrong generic header text") }
+}
+
+v4_ty_check_generic_header("task wrap <T: Outer<Inner>, U>(x: List<T>)", true, "<T:Outer<Inner>,U>")
+v4_ty_check_generic_header("task plain(x: List<int>)", false, "")
+v4_ty_check_generic_header("task plain\ntask next<T>()", false, "")
+v4_ty_check_generic_header("task broken<T", true, "")
+v4_ty_check_generic_header("task empty<>()", true, "<>")
+if v4_ty_item_generic_close_token_from_tokens(0 - 1, 0, 1) >= 0 { panic("invalid stream has generic closer") }
+if v4_ty_signature_generic_segment_start(v4_ty_generics_ty, v4_ty_pair_sig, 2) >= 0 { panic("unexpected third generic") }
+if v4_ty_signature_generic_segment_end(v4_ty_generics_ty, v4_ty_pair_sig, 2) >= 0 { panic("unexpected third generic end") }
+if v4_ty_signature_generic_text(v4_ty_generics_ty, v4_ty_pair_sig) != "<A,B>" { panic("wrong pair generics") }

@@ -4903,26 +4903,33 @@ task v4_ty_item_name_token_from_tokens(stream_id: int, start_token: int, end_tok
     give back name_token
 }
 
-task v4_ty_item_generic_open_token_from_tokens(stream_id: int, start_token: int, end_token: int) -> int {
-    pilot name_token = v4_ty_item_name_token_from_tokens(stream_id, start_token, end_token)
-    pilot header_end = v4_hir_item_header_end(stream_id, start_token, end_token)
-    if name_token < 0 or header_end <= name_token {
-        give back 0 - 1
-    }
+-- Keep both delimiters inside the same HIR header, including during recovery.
+task v4_ty_item_generic_open_in_header(stream_id: int, start_token: int, header_end: int) -> int {
+    pilot name_token = v4_ty_item_name_token_from_tokens(stream_id, start_token, header_end)
+    if name_token < 0 { give back 0 - 1 }
     give back v4_hir_form_generics_open(stream_id, name_token + 1, header_end)
 }
 
+task v4_ty_item_generic_close_in_header(stream_id: int, open_token: int, header_end: int) -> int {
+    if open_token < 0 { give back 0 - 1 }
+    give back v4_hir_form_angle_close(stream_id, open_token, header_end)
+}
+
+task v4_ty_item_generic_open_token_from_tokens(stream_id: int, start_token: int, end_token: int) -> int {
+    pilot header_end = v4_hir_item_header_end(stream_id, start_token, end_token)
+    give back v4_ty_item_generic_open_in_header(stream_id, start_token, header_end)
+}
+
 task v4_ty_item_generic_close_token_from_tokens(stream_id: int, start_token: int, end_token: int) -> int {
-    pilot open_token = v4_ty_item_generic_open_token_from_tokens(stream_id, start_token, end_token)
-    if open_token < 0 {
-        give back 0 - 1
-    }
-    give back v4_hir_form_angle_close(stream_id, open_token, v4_hir_item_header_end(stream_id, start_token, end_token))
+    pilot header_end = v4_hir_item_header_end(stream_id, start_token, end_token)
+    pilot open_token = v4_ty_item_generic_open_in_header(stream_id, start_token, header_end)
+    give back v4_ty_item_generic_close_in_header(stream_id, open_token, header_end)
 }
 
 task v4_ty_item_generic_text_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
-    pilot open_token = v4_ty_item_generic_open_token_from_tokens(stream_id, start_token, end_token)
-    pilot close_token = v4_ty_item_generic_close_token_from_tokens(stream_id, start_token, end_token)
+    pilot header_end = v4_hir_item_header_end(stream_id, start_token, end_token)
+    pilot open_token = v4_ty_item_generic_open_in_header(stream_id, start_token, header_end)
+    pilot close_token = v4_ty_item_generic_close_in_header(stream_id, open_token, header_end)
     if open_token < 0 or close_token <= open_token {
         give back ""
     }
@@ -4968,8 +4975,10 @@ task v4_ty_signature_generic_count(ty_id: int, sig_id: int) -> int {
 
 task v4_ty_signature_generic_count_compute(ty_id: int, sig_id: int) -> int {
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
-    pilot open_token = v4_ty_signature_generic_open_token(ty_id, sig_id)
-    pilot close_token = v4_ty_signature_generic_close_token(ty_id, sig_id)
+    pilot start_token = v4_ty_signature_item_start_token(ty_id, sig_id)
+    pilot header_end = v4_hir_item_header_end(stream_id, start_token, v4_ty_signature_item_end_token(ty_id, sig_id))
+    pilot open_token = v4_ty_item_generic_open_in_header(stream_id, start_token, header_end)
+    pilot close_token = v4_ty_item_generic_close_in_header(stream_id, open_token, header_end)
     give back v4_hir_form_param_count(stream_id, open_token, close_token)
 }
 
@@ -5000,18 +5009,23 @@ task v4_ty_is_variadic_param_surface(type_text: word) -> bool {
     give back v4_ty_trim_spaces(type_text) == "..."
 }
 
-task v4_ty_signature_generic_segment_start(ty_id: int, sig_id: int, generic_id: int) -> int {
+task v4_ty_signature_generic_segment_token(ty_id: int, sig_id: int, generic_id: int, want_end: bool) -> int {
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
-    pilot open_token = v4_ty_signature_generic_open_token(ty_id, sig_id)
-    pilot close_token = v4_ty_signature_generic_close_token(ty_id, sig_id)
-    give back v4_hir_form_param_first(stream_id, open_token, close_token, generic_id)
+    pilot start_token = v4_ty_signature_item_start_token(ty_id, sig_id)
+    pilot header_end = v4_hir_item_header_end(stream_id, start_token, v4_ty_signature_item_end_token(ty_id, sig_id))
+    pilot open_token = v4_ty_item_generic_open_in_header(stream_id, start_token, header_end)
+    pilot close_token = v4_ty_item_generic_close_in_header(stream_id, open_token, header_end)
+    pilot first = v4_hir_form_param_first(stream_id, open_token, close_token, generic_id)
+    if want_end { give back v4_hir_form_param_end(stream_id, first, close_token) }
+    give back first
+}
+
+task v4_ty_signature_generic_segment_start(ty_id: int, sig_id: int, generic_id: int) -> int {
+    give back v4_ty_signature_generic_segment_token(ty_id, sig_id, generic_id, false)
 }
 
 task v4_ty_signature_generic_segment_end(ty_id: int, sig_id: int, generic_id: int) -> int {
-    pilot stream_id = v4_ty_signature_stream_id(ty_id)
-    pilot start_token = v4_ty_signature_generic_segment_start(ty_id, sig_id, generic_id)
-    pilot close_token = v4_ty_signature_generic_close_token(ty_id, sig_id)
-    give back v4_hir_form_param_end(stream_id, start_token, close_token)
+    give back v4_ty_signature_generic_segment_token(ty_id, sig_id, generic_id, true)
 }
 
 task v4_ty_signature_generic_segment_span(ty_id: int, sig_id: int, generic_id: int) -> word {
