@@ -9002,6 +9002,12 @@ task v4_hir_form_depth(depth: int, value: word) -> int {
     give back depth
 }
 
+-- Nesting depth inside a value, where `<` and `>` compare or shift.
+task v4_hir_form_value_depth(depth: int, value: word) -> int {
+    if value == "<" or value == ">" { give back depth }
+    give back v4_hir_form_depth(depth, value)
+}
+
 -- The `}` that closes the `{` at open, or end when it is not before end.
 task v4_hir_form_brace_close(stream: int, open: int, end: int) -> int {
     pilot depth = 0
@@ -9026,17 +9032,10 @@ task v4_hir_form_item_after(stream: int, position: int, close: int) -> int {
     give back v4_hir_skip_trivia(stream, position + 1, close)
 }
 
--- Where the item that starts at item ends: its `,` or close.
+-- Where the item that starts at item ends: its `,` or close. A `<` nests only
+-- where it opens type arguments, so `pick(a < b, c)` has two items.
 task v4_hir_form_item_end(stream: int, item: int, close: int) -> int {
-    pilot depth = 0
-    pilot idx = item
-    repeat until idx >= close {
-        pilot value = v4_lex_token_syntax_value(stream, idx)
-        if depth == 0 and value == "," { give back idx }
-        depth = v4_hir_form_depth(depth, value)
-        idx += 1
-    }
-    give back close
+    give back v4_hir_form_element_end(stream, item, close)
 }
 
 -- Constructor forms: `Head { field: value, ... }`. The head names a shape or
@@ -9355,18 +9354,10 @@ task v4_hir_form_item_count(stream_id: int, open_token: int, close_token: int) -
     }
 
     pilot count = 1
-    pilot depth = 0
-    pilot idx = open_token + 1
-    repeat until idx >= close_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot val = v4_lex_token_syntax_value(stream_id, idx)
-            if depth == 0 and val == "," {
-                count += 1
-            } else {
-                depth = v4_hir_form_depth(depth, val)
-            }
-        }
-        idx += 1
+    pilot end = v4_hir_form_item_end(stream_id, first, close_token)
+    repeat until end >= close_token {
+        count += 1
+        end = v4_hir_form_item_end(stream_id, end + 1, close_token)
     }
     give back count
 }
@@ -9460,7 +9451,7 @@ task v4_hir_call_arg_colon(stream_id: int, start_token: int, end_token: int) -> 
             if depth == 0 and val == ":" {
                 give back idx
             }
-            depth = v4_hir_form_depth(depth, val)
+            depth = v4_hir_form_value_depth(depth, val)
         }
         idx += 1
     }
@@ -10818,7 +10809,19 @@ task v4_hir_form_scan_last(stream_id: int, start_token: int, end_token: int, wan
 }
 
 task v4_hir_form_body_open(stream_id: int, start_token: int, end_token: int) -> int {
-    give back v4_hir_form_scan_any(stream_id, start_token, end_token, "{")
+    -- A `{` inside `(...)` or `[...]` opens a shape literal of the header's
+    -- own expression: `if ready(Ship { hp: 1 }) {`.
+    pilot depth = 0
+    pilot idx = start_token
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot value = v4_lex_token_syntax_value(stream_id, idx)
+            if value == "{" and depth == 0 { give back idx }
+            depth = v4_hir_form_value_depth(depth, value)
+        }
+        idx += 1
+    }
+    give back 0 - 1
 }
 
 task v4_hir_form_arrow_body(stream_id: int, start_token: int, end_token: int) -> int {

@@ -1,0 +1,36 @@
+-- `<` and `>` compare inside call arguments, shape fields, list literals and
+-- headers; they open a type list only where a type can stand (issue 273).
+-- bible: 2.1
+-- expect: run
+-- stdout: 7
+-- stdout: -7
+-- stdout: 7
+-- stdout: true
+-- stdout: 7
+-- stdout: 1
+-- stdout: 2
+
+shape Hit { hit: bool, n: int }
+
+task pick(a: bool, b: int) -> int {
+    if a { give back b }
+    give back 0 - b
+}
+task score(h: Hit, bonus: int) -> int { give back h.n + bonus }
+
+task main() -> int {
+    pilot x = 3
+    pilot y = 5
+    say pick(x < y, 7)
+    say pick((x > y), 7)
+    pilot h = Hit { hit: x < y, n: 7 }
+    say h.n
+    say h.hit
+    say score(Hit { hit: x > y, n: y >> 1 }, 5)
+    pilot mut hits: List<Hit> = []
+    hits.push(Hit { hit: pick(x < y, 2) > 1, n: 1 })
+    say hits.length()
+    pilot flags = [x < y, y > x]
+    say flags.length()
+    give back 0
+}
