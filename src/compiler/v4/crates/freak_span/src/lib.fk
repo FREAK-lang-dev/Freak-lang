@@ -33,6 +33,17 @@ task v4_slice(text: word, start_pos: int, end_pos: int) -> word {
 task v4_index_of_from(text: word, needle: word, start_pos: int) -> int {
     pilot i = start_pos
     pilot len = text.length()
+    -- Native V4 indexes characters. Only read bytes when the positions
+    -- coincide and the entire needle fits in one byte. Keep the original
+    -- char_at behavior for negative starts and all other words.
+    if i >= 0 and len == text.byte_length() and needle.byte_length() == 1 {
+        pilot wanted = needle.byte_at(0)
+        repeat until i >= len {
+            if text.byte_at(i) == wanted { give back i }
+            i += 1
+        }
+        give back 0 - 1
+    }
     repeat until i >= len {
         if text.char_at(i) == needle {
             give back i
