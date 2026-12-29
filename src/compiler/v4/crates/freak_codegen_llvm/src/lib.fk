@@ -102,6 +102,8 @@ pilot v4_codegen_llvm_fragment_error = ""
 -- This transient mode is used only while sealing a fresh checked MIR plan.
 -- Module readers consume sealed text and never revisit this mutable context.
 pilot v4_codegen_llvm_active_owned_mir = 0 - 1
+-- Valid only during one lowering. Snapshot restore can reuse a MIR ID.
+pilot v4_codegen_llvm_all_bodies_mir = 0 - 1
 -- main's exit release lines, placed while Runtime MIR is sealed.
 pilot v4_codegen_llvm_global_fini = ""
 -- Per-request owned dyn memos: whether a type holds a dyn box (type text
@@ -1727,6 +1729,7 @@ task v4_codegen_llvm_signature_named_params(ty_id: int, sig_id: int) -> word {
 -- definition of its own: MIR lowers one instance body per substitution, and
 -- those bodies (not the template body, not its TY signature) are emitted.
 task v4_codegen_llvm_next_emitted_body(mir_id: int, body_id: int) -> int {
+    if mir_id >= 0 and mir_id == v4_codegen_llvm_all_bodies_mir { give back body_id }
     pilot body = body_id
     repeat until body >= v4_mir_body_count(mir_id) or not v4_mir_body_is_generic_template(mir_id, body) { body += 1 }
     give back body
@@ -2976,11 +2979,15 @@ task v4_codegen_llvm_lower_signatures(codegen_id: int, mir_id: int, ty_id: int) 
     }
 }
 
-task v4_codegen_llvm_lower_calls(codegen_id: int, mir_id: int) -> void {
+-- The ordered walk visits each MIR slot at most once. If it visits them
+-- all, later passes over this same module can use the entire body range.
+task v4_codegen_llvm_lower_calls(codegen_id: int, mir_id: int) -> bool {
+    pilot visited = 0
     pilot body_idx = 0
     pilot body_count = v4_mir_body_count(mir_id)
     body_idx = v4_codegen_llvm_next_emitted_body(mir_id, body_idx)
     repeat until body_idx >= body_count {
+        visited += 1
         pilot body_name = v4_mir_body_name(mir_id, body_idx)
         pilot rvalue_idx = 0
         pilot rvalue_count = v4_mir_body_rvalue_count(mir_id, body_idx)
@@ -3044,6 +3051,7 @@ task v4_codegen_llvm_lower_calls(codegen_id: int, mir_id: int) -> void {
         }
         body_idx = v4_codegen_llvm_next_emitted_body(mir_id, body_idx + 1)
     }
+    give back visited == body_count
 }
 
 task v4_codegen_llvm_body_header(mir_id: int, body_id: int) -> word {
@@ -6066,6 +6074,7 @@ task v4_codegen_llvm_lower_mir_mode(file_id: int, mir_id: int, owned_words: bool
 
 task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bool, policy: word) -> int {
     v4_codegen_llvm_init()
+    v4_codegen_llvm_all_bodies_mir = 0 - 1
     v4_codegen_llvm_numeric_runtime_used = false
     v4_codegen_llvm_zero_fill_used = false
     v4_codegen_llvm_list_drop_types = "\n"
@@ -6143,7 +6152,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     -- Before any symbol is spelled: exported tasks change theirs.
     pilot shared_error = v4_codegen_llvm_shared_collect(ty_id)
     v4_codegen_llvm_lower_signatures(codegen_id, mir_id, ty_id)
-    v4_codegen_llvm_lower_calls(codegen_id, mir_id)
+    if v4_codegen_llvm_lower_calls(codegen_id, mir_id) { v4_codegen_llvm_all_bodies_mir = mir_id }
     -- Seal every module fact together. MIR IDs may be reused on restore;
     -- emitted bodies must never mix with globals from a different MIR epoch.
     pilot native_error = shared_error
@@ -6262,6 +6271,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         if native_error == "" and v4_codegen_llvm_fragment_error != "" { native_error = v4_codegen_llvm_fragment_error }
         array_set(v4_codegen_llvm_native_errors, codegen_id, native_error)
     } else if owned_words { v4_mir_transform_release() }
+    v4_codegen_llvm_all_bodies_mir = 0 - 1
     v4_codegen_llvm_active_owned_mir = 0 - 1
     v4_codegen_llvm_active_word_borrow = 0 - 1
     give back codegen_id

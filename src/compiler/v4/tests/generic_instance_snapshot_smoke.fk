@@ -80,6 +80,7 @@ task v4_generic_snapshot_run() -> void {
     pilot borrowck = v4_borrowck_check_mir(0, mir)
     v4_generic_snapshot_assert(v4_lex_diag_count(stream) == 0 and v4_parse_diag_count(tree) == 0 and v4_hir_diag_count(hir) == 0 and v4_resolve_diag_count(resolve) == 0 and v4_ty_diag_count(ty) == 0 and v4_mir_diag_count(mir) == 0 and v4_borrowck_diag_count(borrowck) == 0, "clean frontend")
     pilot codegen = v4_codegen_llvm_lower_owned_mir_with_borrow(0, mir, "abort", borrowck)
+    v4_generic_snapshot_assert(v4_codegen_llvm_all_bodies_mir < 0, "owned body range released")
     v4_generic_snapshot_assert(v4_codegen_llvm_diag_count(codegen) == 0 and v4_codegen_llvm_native_module_error(codegen) == "", "native generic instance seal: " + v4_codegen_llvm_native_module_error(codegen))
     -- Compare the sealed order against the original per-body predicate.
     pilot slot = 0
