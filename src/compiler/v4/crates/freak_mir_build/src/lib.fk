@@ -8409,7 +8409,7 @@ task v4_mir_lower_repeat_until_stmt(mir_id: int, body_id: int, block_id: int, st
             v4_mir_build_add_scoped_stmt(mir_id, body_id, body_tail, v4_mir_stmt_assign, counter_name, counter_name + " - 1", stmt_span, dec_place, dec_rvalue)
         }
         v4_mir_seal_block_goto_if_live(mir_id, body_id, body_tail, condition_block)
-        if v4_mir_body_block_predecessor_count(mir_id, body_id, continue_block) > 0 and not v4_mir_block_has_return_stmt(mir_id, body_id, continue_block) {
+        if v4_mir_build_has_predecessor(mir_id, body_id, continue_block) and not v4_mir_block_has_return_stmt(mir_id, body_id, continue_block) {
             pilot continue_counter_use = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_use_local, counter_name, counter_identity, 0 - 1, 0 - 1, stmt_span, v4_ty_int)
             pilot continue_one = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "1", "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
             pilot continue_dec = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, counter_name + " - 1", "Sub", continue_counter_use, continue_one, stmt_span, v4_ty_int)
@@ -9856,7 +9856,7 @@ task v4_mir_lower_training_arc_stmt(mir_id: int, body_id: int, block_id: int, st
     v4_mir_seal_block_goto_if_live(mir_id, body_id, body_tail, increment_block)
     -- Both normal completion and continue consume one session. A returning or
     -- breaking body never acquires a new edge or an unreachable live epilogue.
-    if v4_mir_body_block_predecessor_count(mir_id, body_id, increment_block) > 0 {
+    if v4_mir_build_has_predecessor(mir_id, body_id, increment_block) {
         pilot increment_use = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_use_local, counter_name, "local#" + word_from_int(counter_local), -1, -1, stmt_span, v4_ty_int)
         pilot one = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "1", "", -1, -1, stmt_span, v4_ty_int)
         pilot increment = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, counter_name + " + 1", v4_mir_bin_add, increment_use, one, stmt_span, v4_ty_int)
@@ -12986,13 +12986,30 @@ task v4_mir_build_add_scoped_block(mir_id: int, body_id: int, terminator: word, 
     give back block_id
 }
 
+-- Construction only asks whether an edge exists. The most recently
+-- appended blocks usually include the tail we just sealed. Check physical
+-- slots in reverse, including slot zero, without caching a mutable CFG.
+task v4_mir_build_has_predecessor(mir_id: int, body_id: int, wanted: int) -> bool {
+    pilot slot = v4_mir_body_block_count(mir_id, body_id)
+    repeat until slot <= 0 {
+        slot -= 1
+        pilot record = v4_mir_body_block(mir_id, body_id, slot)
+        pilot term = v4_mir_block_terminator(record)
+        if term == v4_mir_term_goto or term == v4_mir_term_if {
+            if v4_mir_block_target(record) == wanted { give back true }
+            if term == v4_mir_term_if and v4_mir_block_else_target(record) == wanted { give back true }
+        }
+    }
+    give back false
+}
+
 -- Only a newly built completed conditional or exhaustive check join can
 -- acquire this private marker after every incoming edge has been sealed.
 -- Arm returns, terminal calls and loop jumps have already sealed their edges.
 -- Keep checking later source through the diagnostic continuation, then remove
 -- it with checked construction compaction before MIR validation/publication.
 task v4_mir_build_close_check_join(mir_id: int, body_id: int, after_block: int) -> int {
-    if v4_mir_body_block_predecessor_count(mir_id, body_id, after_block) == 0 {
+    if not v4_mir_build_has_predecessor(mir_id, body_id, after_block) {
         v4_mir_set_body_block(mir_id, body_id, after_block, v4_mir_block_new_full(after_block, v4_mir_term_unreachable, -1, -1, "$closed-check-continuation"))
     }
     give back after_block
@@ -13042,12 +13059,10 @@ task v4_mir_build_dispatch_join_has_path(mir_id: int, body_id: int, dispatch_blo
 }
 
 task v4_mir_build_close_dispatch_join(mir_id: int, body_id: int, dispatch_block: int, after_block: int) -> int {
-    if v4_mir_body_block_predecessor_count(mir_id, body_id, after_block) == 0 {
-        give back v4_mir_build_close_check_join(mir_id, body_id, after_block)
+    if v4_mir_build_has_predecessor(mir_id, body_id, after_block) {
+        if v4_mir_build_dispatch_join_has_path(mir_id, body_id, dispatch_block, after_block) { give back after_block }
     }
-    if not v4_mir_build_dispatch_join_has_path(mir_id, body_id, dispatch_block, after_block) {
-        v4_mir_set_body_block(mir_id, body_id, after_block, v4_mir_block_new_full(after_block, v4_mir_term_unreachable, -1, -1, "$closed-check-continuation"))
-    }
+    v4_mir_set_body_block(mir_id, body_id, after_block, v4_mir_block_new_full(after_block, v4_mir_term_unreachable, -1, -1, "$closed-check-continuation"))
     give back after_block
 }
 

@@ -45,7 +45,9 @@ task mir_predecessor_counts_match(mir: int, body: int) -> bool {
     pilot same: bool = array_len(counts) == v4_mir_body_block_count(mir, body)
     pilot block = 0
     repeat until block >= array_len(counts) {
-        same = same and word_to_int(array_get(counts, block)) == v4_mir_body_block_predecessor_count(mir, body, block)
+        pilot exact = v4_mir_body_block_predecessor_count(mir, body, block)
+        same = same and word_to_int(array_get(counts, block)) == exact
+        same = same and v4_mir_build_has_predecessor(mir, body, block) == (exact > 0)
         block += 1
     }
     array_release(counts)
@@ -184,6 +186,10 @@ task mir_predecessor_scale(mir: int, body: int, count: int) -> void {
     v4_mir_validate_body_cfg(mir, body, V4_NO_SPAN)
     mir_predecessor_assert(v4_mir_diag_count(mir) == start and v4_mir_body_block_reads - reads == 2 * count and v4_mir_block_edge_reads - edges == 2 * (count - 1) and mir_predecessor_available_handles() == capacity, "actual validation record and edge reads grow linearly")
 
+    reads = v4_mir_body_block_reads
+    v4_mir_build_close_check_join(mir, body, count - 1)
+    mir_predecessor_assert(v4_mir_body_block_reads - reads == 2, "recent incoming edge stops construction search")
+
     -- Execute the unchanged old scanner as a negative control over this same
     -- graph. A work check based only on new helper entries cannot pass this.
     reads = v4_mir_body_block_reads
@@ -197,6 +203,35 @@ task mir_predecessor_scale(mir: int, body: int, count: int) -> void {
     mir_predecessor_assert(v4_mir_body_block_reads - reads > 2 * count and v4_mir_block_edge_reads - edges > 2 * (count - 1), "old scanner rejected by actual getter work limits")
 }
 
+-- Construction needs existence, including edges from physical slots whose
+-- stored block ID has drifted. A dispatch also requires a reachable path.
+task mir_predecessor_join() -> void {
+    pilot mir = v4_mir_file_new(96, -1)
+    pilot body = v4_mir_add_body(mir, "join", "join", "")
+    pilot other = v4_mir_add_block(mir, body, v4_mir_term_return, -1, -1, "")
+    pilot join = v4_mir_add_block(mir, body, v4_mir_term_return, -1, -1, "")
+    pilot blocks = v4_mir_body_blocks_handle(mir, body)
+    pilot original = v4_mir_body_block(mir, body, join)
+    array_set(blocks, 0, v4_mir_block_new_full(0, v4_mir_term_if, other, join, "test"))
+    v4_mir_build_close_check_join(mir, body, join)
+    mir_predecessor_assert(v4_mir_body_block(mir, body, join) == original, "earliest slot else edge")
+    array_set(blocks, 0, v4_mir_block_new(0, v4_mir_term_return, -1))
+    array_set(blocks, other, v4_mir_block_new(91, v4_mir_term_goto, join))
+    v4_mir_build_close_check_join(mir, body, join)
+    mir_predecessor_assert(v4_mir_body_block(mir, body, join) == original, "physical goto edge")
+    array_set(blocks, other, v4_mir_block_new(other, v4_mir_term_goto, join))
+    v4_mir_build_close_dispatch_join(mir, body, 0, join)
+    mir_predecessor_assert(v4_mir_block_terminator(v4_mir_body_block(mir, body, join)) == v4_mir_term_unreachable, "detached goto cannot keep dispatch live")
+    array_set(blocks, join, original)
+    array_set(blocks, 0, v4_mir_block_new(0, v4_mir_term_return, join))
+    array_set(blocks, other, v4_mir_block_new(other, v4_mir_term_goto, 0))
+    pilot edges = v4_mir_block_edge_reads
+    v4_mir_build_close_dispatch_join(mir, body, 0, join)
+    mir_predecessor_assert(v4_mir_block_edge_reads - edges == 1, "missing dispatch edge checked only once")
+    mir_predecessor_assert(v4_mir_block_part(v4_mir_body_block(mir, body, join), 4) == "$closed-check-continuation", "return target is not an edge")
+}
+
+mir_predecessor_join()
 mir_predecessor_small()
 mir_predecessor_adverse()
 pilot mir_predecessor_scale_mir = v4_mir_file_new(95, -1)
