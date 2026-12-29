@@ -7734,18 +7734,22 @@ task v4_ty_const_integer_text_from_expr_seen(ty_id: int, expr_text: word, seen_c
         give back literal
     }
 
-    pilot additive_split = v4_ty_const_expr_last_top_level_operator(expr, "+", "-")
-    if additive_split >= 0 {
-        pilot left = v4_ty_const_integer_text_from_expr_seen(ty_id, expr.substring(0, additive_split), seen_consts)
-        pilot right = v4_ty_const_integer_text_from_expr_seen(ty_id, expr.substring(additive_split + 1, expr.length()), seen_consts)
-        give back v4_ty_const_integer_apply_binary(expr.char_at(additive_split), left, right)
+    pilot split = v4_ty_const_expr_last_top_level_operator(expr, "+", "-")
+    if split < 0 {
+        split = v4_ty_const_expr_last_top_level_mul_operator(expr)
     }
-
-    pilot multiplicative_split = v4_ty_const_expr_last_top_level_mul_operator(expr)
-    if multiplicative_split >= 0 {
-        pilot left = v4_ty_const_integer_text_from_expr_seen(ty_id, expr.substring(0, multiplicative_split), seen_consts)
-        pilot right = v4_ty_const_integer_text_from_expr_seen(ty_id, expr.substring(multiplicative_split + 1, expr.length()), seen_consts)
-        give back v4_ty_const_integer_apply_binary(expr.char_at(multiplicative_split), left, right)
+    if split >= 0 {
+        pilot lhs = expr.substring(0, split)
+        pilot left = v4_ty_const_integer_text_from_expr_seen(ty_id, lhs, seen_consts)
+        pilot rhs = expr.substring(split + 1, expr.length())
+        -- Both operands see the same signatures and cycle path. Reuse a
+        -- successful fold only within this split, then apply the original
+        -- operator even for equal inputs (including division by zero).
+        pilot right = left
+        if left == v4_ty_unknown or lhs != rhs {
+            right = v4_ty_const_integer_text_from_expr_seen(ty_id, rhs, seen_consts)
+        }
+        give back v4_ty_const_integer_apply_binary(expr.char_at(split), left, right)
     }
 
     if expr.char_at(0) == "+" and expr.length() > 1 {

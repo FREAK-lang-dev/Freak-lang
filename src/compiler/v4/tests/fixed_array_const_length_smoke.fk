@@ -95,3 +95,28 @@ pilot v4_fixed_array_const_bad_repeat_mir = v4_mir_lower_ty(2, v4_fixed_array_co
 say "array-const-bad-repeat-diagnostics=" + word_from_int(v4_mir_diag_count(v4_fixed_array_const_bad_repeat_mir))
 say "array-const-bad-repeat-message=" + v4_diag_message(v4_mir_diag(v4_fixed_array_const_bad_repeat_mir, 0))
 say "array-const-bad-repeat-help=" + v4_diag_help(v4_mir_diag(v4_fixed_array_const_bad_repeat_mir, 0))
+
+-- Folding identical inputs must still apply the operator and respect the
+-- active cycle path. Use existing constants so both operators follow names.
+task v4_fixed_array_const_operands(ty_id: int) -> void {
+    pilot before = v4_ty_signature_index_lookup_probes
+    if v4_ty_const_integer_text_from_expr(ty_id, "CELLS") != "8" { panic("single input") }
+    pilot single = v4_ty_signature_index_lookup_probes - before
+    before = v4_ty_signature_index_lookup_probes
+    if v4_ty_const_integer_text_from_expr(ty_id, "CELLS + CELLS") != "16" { panic("sum") }
+    if single <= 0 or v4_ty_signature_index_lookup_probes - before != single { panic("repeated sum lookup") }
+    before = v4_ty_signature_index_lookup_probes
+    if v4_ty_const_integer_text_from_expr(ty_id, "CELLS * CELLS") != "64" { panic("square") }
+    if v4_ty_signature_index_lookup_probes - before != single { panic("repeated product lookup") }
+    if v4_ty_const_integer_text_from_expr(ty_id, "(CELLS + BASE) * (CELLS + BASE)") != "100" { panic("product") }
+    if v4_ty_const_integer_text_from_expr(ty_id, "CELLS - CELLS") != "0" { panic("difference") }
+    if v4_ty_const_integer_text_from_expr(ty_id, "CELLS / CELLS") != "1" { panic("quotient") }
+    if v4_ty_const_integer_text_from_expr(ty_id, "CELLS % CELLS") != "0" { panic("remainder") }
+    if v4_ty_const_integer_text_from_expr(ty_id, "0 / 0") != v4_ty_unknown { panic("zero divisor") }
+    if v4_ty_const_integer_text_from_expr(ty_id, "0 % 0") != v4_ty_unknown { panic("zero modulus") }
+    if v4_ty_const_integer_text_from_expr(ty_id, "CELLS - BASE * BASE") != "4" { panic("precedence") }
+    pilot seen = v4_ty_const_cycle_seen_append("", "BASE")
+    if v4_ty_const_integer_text_from_expr_seen(ty_id, "BASE + BASE", seen) != v4_ty_unknown { panic("cycle prefix") }
+}
+
+v4_fixed_array_const_operands(v4_fixed_array_const_good_ty)
