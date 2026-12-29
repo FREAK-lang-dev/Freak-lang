@@ -1,0 +1,38 @@
+-- push stores after its argument is a finished value, so the argument may
+-- read the list it goes into.
+-- bible: 4.2
+-- expect: run
+-- stdout: 55
+-- stdout: 11
+-- stdout: aab
+-- stdout: 2
+-- stdout: 6
+
+shape Row { cells: List<int>, step: int }
+
+task total(lend xs: List<int>) -> int {
+    pilot mut sum = 0
+    for each x in xs { sum += x }
+    give back sum
+}
+task grow(lend mut xs: List<int>) -> void { xs.push(xs[xs.length() - 1] + total(lend xs)) }
+
+task main() -> int {
+    pilot mut fib = [1, 1]
+    for each i in 2..10 { fib.push(fib[i - 1] + fib[i - 2]) }
+    say fib[9]
+    fib.push(fib.length() + 1)
+    say fib[10]
+    pilot mut names = ["a", "ab"]
+    names.push(names[0] + names[1])
+    names.push(names[0].clone())
+    say names[2]
+    pilot mut grid = [[1], [2]]
+    grid[grid.length() - 1].push(grid.length())
+    say grid[1][1]
+    pilot mut row = Row { cells: [1], step: 2 }
+    row.cells.push(row.cells[0] + row.step)
+    grow(lend mut row.cells)
+    say row.cells[2] - 1
+    give back 0
+}

@@ -1,0 +1,11 @@
+-- Reading an owned element moves it out, which push does not allow.
+-- bible: 4.2
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+task main() -> int {
+    pilot mut xs = ["a" + "b"]
+    xs.push(xs[0])
+    say xs.length()
+    give back 0
+}

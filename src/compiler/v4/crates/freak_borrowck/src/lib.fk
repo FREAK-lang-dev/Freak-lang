@@ -8147,6 +8147,97 @@ task v4_borrowck_exclusive_loan_message(active_block: int, new_block: int) -> wo
     give back "Meiya carries an exclusive lend across another loan boundary"
 }
 
+-- `fib.push(fib[i - 1] + fib[i - 2])` and `seen.set(k, seen.length())`: the
+-- collection is lent `mut` only for the store itself, which runs after every
+-- argument is a finished value. The exclusive loan and the arguments' reads
+-- of the same collection then never overlap. This holds only for a statement
+-- that is exactly one builtin push, set or add, when every argument
+--   * has a type with no room for a loan or a capturing closure, and
+--   * only reads: no `lend mut`, closure, raw pointer or unknown value in it.
+-- A task the argument calls could still grow a global, so a call beyond the
+-- word, list and map builtins also needs a collection whose own header no
+-- list or map growth can move: a local or a field of one, not an element.
+-- Moves out of the collection are a separate check and stay refused.
+task v4_borrowck_stmt_stores_finished_reads(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    if stmt_id < 0 or stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) or v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_expr { give back false }
+    pilot call = v4_mir_stmt_rvalue(mir_id, body_id, stmt_id)
+    pilot kind = v4_mir_list_intrinsic_kind(mir_id, body_id, call)
+    if kind != "push" {
+        kind = v4_mir_map_intrinsic_kind(mir_id, body_id, call)
+        if kind != "map_set" and kind != "set_add" { give back false }
+    }
+    pilot place = v4_mir_rvalue_call_arg(mir_id, body_id, call, 0)
+    if v4_mir_rvalue_kind(mir_id, body_id, place) == v4_mir_rvalue_lend_mut { place = v4_mir_rvalue_lhs(mir_id, body_id, place) }
+    pilot place_kind = v4_mir_rvalue_kind(mir_id, body_id, place)
+    pilot fixed_header: bool = place_kind == v4_mir_rvalue_use_local
+    if place_kind == v4_mir_rvalue_use_place {
+        pilot target = v4_mir_rvalue_lhs(mir_id, body_id, place)
+        if not v4_borrowck_place_only_reads(mir_id, body_id, target, false, 0) { give back false }
+        fixed_header = v4_borrowck_place_has_no_index(mir_id, body_id, target)
+    } else if not fixed_header { give back false }
+    pilot arg = 1
+    pilot count = v4_mir_rvalue_call_arg_count(mir_id, body_id, call)
+    repeat until arg >= count {
+        if not v4_borrowck_value_only_reads(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, call, arg), fixed_header, 0) { give back false }
+        if not v4_borrowck_value_is_loan_free(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, call, arg)) { give back false }
+        arg += 1
+    }
+    give back true
+}
+
+task v4_borrowck_place_has_no_index(mir_id: int, body_id: int, place_id: int) -> bool {
+    pilot place = place_id
+    pilot depth = 0
+    repeat until place < 0 or depth > 256 {
+        pilot kind = v4_mir_place_kind(mir_id, body_id, place)
+        if kind == v4_mir_place_local { give back true }
+        if kind != v4_mir_place_field { give back false }
+        place = v4_mir_place_base(mir_id, body_id, place)
+        depth += 1
+    }
+    give back false
+}
+
+task v4_borrowck_place_only_reads(mir_id: int, body_id: int, place: int, calls_ok: bool, depth: int) -> bool {
+    if depth > 64 or place < 0 or place >= v4_mir_body_place_count(mir_id, body_id) { give back false }
+    pilot kind = v4_mir_place_kind(mir_id, body_id, place)
+    if kind == v4_mir_place_local or kind == v4_mir_place_global { give back true }
+    if kind != v4_mir_place_field and kind != v4_mir_place_index { give back false }
+    if kind == v4_mir_place_index and not v4_borrowck_value_only_reads(mir_id, body_id, v4_mir_place_index(mir_id, body_id, place), calls_ok, depth + 1) { give back false }
+    give back v4_borrowck_place_only_reads(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place), calls_ok, depth + 1)
+}
+
+-- An allow-list: a kind it does not name is not proven to only read.
+task v4_borrowck_value_only_reads(mir_id: int, body_id: int, value: int, calls_ok: bool, depth: int) -> bool {
+    if depth > 64 or value < 0 or value >= v4_mir_body_rvalue_count(mir_id, body_id) { give back false }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+    pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, value)
+    if not v4_ty_is_known(value_ty) or v4_ty_type_may_store_mut_lend(v4_mir_ty_id(mir_id), value_ty) or v4_ty_is_raw_pointer_type(value_ty) { give back false }
+    if kind == v4_mir_rvalue_const_int or kind == v4_mir_rvalue_const_float or kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_const_bool or kind == v4_mir_rvalue_const_char or kind == v4_mir_rvalue_use_local { give back true }
+    if kind == v4_mir_rvalue_use_place { give back v4_borrowck_place_only_reads(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value), calls_ok, depth + 1) }
+    if kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_unary or kind == v4_mir_rvalue_some or kind == v4_mir_rvalue_ok or kind == v4_mir_rvalue_err { give back v4_borrowck_value_only_reads(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value), calls_ok, depth + 1) }
+    if kind == v4_mir_rvalue_binary or kind == v4_mir_rvalue_or_else {
+        if not v4_borrowck_value_only_reads(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value), calls_ok, depth + 1) { give back false }
+        give back v4_borrowck_value_only_reads(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, value), calls_ok, depth + 1)
+    }
+    pilot child = 0
+    if kind == v4_mir_rvalue_call {
+        if v4_borrowck_call_callee_rvalue(mir_id, body_id, value) >= 0 { give back false }
+        if not calls_ok and not v4_mir_rvalue_is_builtin_word(mir_id, body_id, value) and not v4_mir_rvalue_is_builtin_list(mir_id, body_id, value) and not v4_mir_rvalue_is_builtin_map(mir_id, body_id, value) { give back false }
+        repeat until child >= v4_mir_rvalue_call_arg_count(mir_id, body_id, value) {
+            if not v4_borrowck_value_only_reads(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, value, child), calls_ok, depth + 1) { give back false }
+            child += 1
+        }
+        give back true
+    }
+    if kind == v4_mir_rvalue_closure or not v4_mir_rvalue_is_aggregate_kind(kind) { give back false }
+    repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+        if not v4_borrowck_value_only_reads(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child), calls_ok, depth + 1) { give back false }
+        child += 1
+    }
+    give back true
+}
+
 task v4_borrowck_explicit_loan_reaches_access(mir_id: int, body_id: int, active_stmt: int, active_block: int, active_text: word, new_stmt: int, new_block: int, new_text: word) -> bool {
     if active_stmt < 0 or new_stmt < 0 or not v4_borrowck_paths_overlap(active_text, new_text) {
         give back false
@@ -8156,7 +8247,7 @@ task v4_borrowck_explicit_loan_reaches_access(mir_id: int, body_id: int, active_
     }
     if active_block == new_block {
         if active_stmt == new_stmt {
-            give back true
+            give back not v4_borrowck_stmt_stores_finished_reads(mir_id, body_id, active_stmt)
         }
         if active_stmt < new_stmt or v4_borrowck_block_can_cycle(mir_id, body_id, active_block) {
             give back v4_borrowck_explicit_loan_live_at_write(mir_id, body_id, active_stmt, active_text, new_stmt, new_block)
