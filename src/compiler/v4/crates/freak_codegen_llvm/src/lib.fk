@@ -4748,7 +4748,11 @@ task v4_codegen_llvm_record_index(records: word) -> int {
 -- No extra array handle: this replaces the memo's second copy of names.
 task v4_codegen_llvm_layout_index(names: int) -> int {
     pilot count = array_len(names)
-    if count < 8 { give back -1 }
+    -- With four lookups per name, setup broke even at six rows and
+    -- paid off at eight on the V3.5 host. Retune if the lookup mix
+    -- or the cost of word comparisons or array storage changes.
+    pilot minimum_index_rows = 8
+    if count < minimum_index_rows { give back -1 }
     pilot index = array_new()
     if index < 0 { give back -1 }
     repeat until array_len(index) >= count * 2 {
