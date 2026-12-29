@@ -1,0 +1,15 @@
+-- A literal that stores a loan still holds its owner.
+-- bible: 4.2
+-- expect: reject borrowck
+-- error: Meiya refuses this rewrite while the value is borrowed
+
+shape P { x: int }
+task see(lend p: P) -> int { give back p.x }
+
+task main() -> int {
+    pilot mut a = P { x: 4 }
+    pilot t = (lend a, a.x)
+    a = P { x: 5 }
+    say see(t.0)
+    give back 0
+}

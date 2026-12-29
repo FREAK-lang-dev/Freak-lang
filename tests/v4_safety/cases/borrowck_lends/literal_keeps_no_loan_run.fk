@@ -1,0 +1,23 @@
+-- A shape, tuple or list literal built from finished values keeps no loan of
+-- what its fields read, so the owner can change again.
+-- bible: 4.2
+-- expect: run
+-- stdout: abz
+-- stdout: 2
+-- stdout: true
+-- stdout: abxz
+
+shape P { n: word, k: int }
+
+task main() -> int {
+    pilot mut a = "a" + "b"
+    pilot p = P { n: a.clone(), k: a.length() }
+    pilot t = (a.length() < 3, 4)
+    pilot l = [a + "x", "c"]
+    a = "z"
+    say p.n + a
+    say p.k
+    say t.0
+    say l[0] + a
+    give back 0
+}

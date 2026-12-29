@@ -5809,6 +5809,22 @@ task v4_borrowck_rvalue_is_fresh_binary(mir_id: int, body_id: int, rvalue_id: in
     give back v4_ty_is_known(result_ty) and not v4_ty_is_lend_type(result_ty)
 }
 
+-- A shape, tuple, list or array literal whose type has no room for a loan or
+-- a capturing closure (`P { n: "x", k: v.length() }`) is built from finished
+-- values, so what its fields read is free again when the statement ends.
+task v4_borrowck_rvalue_is_loan_free_aggregate(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 or not v4_mir_rvalue_is_aggregate_kind(v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)) { give back false }
+    give back v4_borrowck_value_is_loan_free(mir_id, body_id, rvalue_id)
+}
+
+-- The value's type has no room for a loan or a capturing closure.
+task v4_borrowck_value_is_loan_free(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    if not v4_ty_is_known(value_ty) or v4_ty_is_lend_type(value_ty) { give back false }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    give back not v4_ty_type_may_store_lend(ty_id, value_ty) and not v4_ty_type_retains_closure_storage(ty_id, value_ty)
+}
+
 task v4_borrowck_rvalue_uses_holder(mir_id: int, body_id: int, rvalue_id: int, holder: word) -> bool {
     if rvalue_id < 0 {
         give back false
@@ -7107,7 +7123,7 @@ task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stm
     }
     pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
     if holder == "" {
-        give back not v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt))
+        give back not v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, loan_rvalue) and not v4_borrowck_rvalue_is_loan_free_aggregate(mir_id, body_id, loan_rvalue)
     }
     if holder == "@temporary" {
         give back false
