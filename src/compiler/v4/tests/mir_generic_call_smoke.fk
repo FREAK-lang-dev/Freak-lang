@@ -21,6 +21,30 @@ task v4_mir_generic_call_bad_source() -> word {
     give back src
 }
 
+task v4_mir_generic_check_parts(def: word, base: word, env: word) -> void {
+    if v4_mir_generic_def_base(def) != base or v4_mir_generic_def_env(def) != env {
+        panic("wrong generic definition parts")
+    }
+    pilot source = def
+    if base != "" {
+        source = base
+        if not v4_mir_def_is_generic_instance(def) { panic("missing instance") }
+    } else if v4_mir_def_is_generic_instance(def) { panic("unexpected instance") }
+    if v4_mir_callable_def_base(def) != source {
+        panic("wrong generic callable definition")
+    }
+}
+
+v4_mir_generic_check_parts("ordinary", "", "")
+v4_mir_generic_check_parts("generic:Box<T>::get with T=int", "Box<T>::get", "T=int")
+v4_mir_generic_check_parts("generic:f with ", "f", "")
+v4_mir_generic_check_parts("generic: with T=int", "", "")
+v4_mir_generic_check_parts("generic:f with", "", "")
+v4_mir_generic_check_parts("generic:data x with T=int with U=word", "data x", "T=int with U=word")
+if v4_mir_body_generic_def(0 - 1, 0) != "" or v4_mir_body_generic_env(0 - 1, 0) != "" {
+    panic("missing MIR should have no generic definition")
+}
+
 pilot v4_mir_generic_good_text = v4_mir_generic_call_good_source()
 pilot v4_mir_generic_good_stream = v4_lex_text(0, v4_mir_generic_good_text)
 pilot v4_mir_generic_good_tree = v4_parse_stream(0, v4_mir_generic_good_stream)
