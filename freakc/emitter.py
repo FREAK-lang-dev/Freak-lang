@@ -1886,7 +1886,10 @@ class CEmitter:
                         f"method '{expr.method}' argument {index} expects "
                         f"{expected}, got {_word_builder_freak_type(actual_c_type)}"
                     )
-            raise EmitError(PYTHON_OWNED_WORD_UNSUPPORTED)
+            if word_method_signature.returns_owned:
+                raise EmitError(PYTHON_OWNED_WORD_UNSUPPORTED)
+            all_args = obj_c if not args_c else f"{obj_c}, {args_c}"
+            return f"{word_method_signature.c_name}({all_args})"
 
         WORD_METHODS = {
             "length": ("freak_word_length", 0, False),
@@ -2452,6 +2455,11 @@ class CEmitter:
 
             if obj_type == "freak_byte_buffer_handle":
                 signature = BYTE_BUFFER_METHOD_SIGNATURES.get(expr.method)
+                if signature is not None:
+                    return _word_builder_c_type(signature.return_type.name)
+
+            if obj_type == "freak_word":
+                signature = WORD_METHOD_SIGNATURES.get(expr.method)
                 if signature is not None:
                     return _word_builder_c_type(signature.return_type.name)
 
