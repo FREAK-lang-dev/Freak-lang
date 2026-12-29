@@ -70,6 +70,10 @@ PROGRAM = '''task main() {
     say fs::result_mode(stat)
     say fs::result_count(directory)
     pilot entry: word = fs::result_entry(directory, 0)
+    pilot watch: int = fs::watch_ticket("folder", true)
+    pilot changes: int = fs::watch_poll(watch)
+    pilot change_kind: int = fs::watch_kind(watch, 0)
+    fs::result_release(watch)
     pilot digest: word = fs::sha256_bytes(bytes)
     raw.release()
     bytes.release()
@@ -111,6 +115,7 @@ OPERATIONS = (
     "stat_checked", "list_dir_checked", "result_ok", "result_word",
     "result_error", "result_bytes", "result_kind", "result_size", "result_mode",
     "result_count", "result_entry", "result_release", "sha256_bytes",
+    "watch_ticket", "watch_poll", "watch_kind",
 )
 
 NEGATIVE = {
@@ -221,6 +226,23 @@ NEGATIVE = {
     ),
     "digest_input_type": (
         'fs::sha256_bytes(1)', "argument 1 expects ByteBuffer, got int", False,
+    ),
+    "watch_path_type": (
+        'fs::watch_ticket(1, true)', "argument 1 expects word, got int", False,
+    ),
+    "watch_recursive_type": (
+        'fs::watch_ticket("folder", 1)', "argument 2 expects bool, got int", False,
+    ),
+    "watch_poll_type": (
+        'fs::watch_poll("folder")', "argument 1 expects int, got word", False,
+    ),
+    "watch_kind_arity": (
+        'fs::watch_kind(1)', "expects 2 argument(s), got 1", False,
+    ),
+    "released_watch": (
+        'pilot watch: int = fs::watch_ticket("folder", false)\n'
+        'fs::result_release(watch)\nfs::watch_poll(watch)',
+        "You gave this away", True,
     ),
     "temporary_arity": (
         'fs::temp_dir("parent")', "expects 2 argument(s), got 1", False,
