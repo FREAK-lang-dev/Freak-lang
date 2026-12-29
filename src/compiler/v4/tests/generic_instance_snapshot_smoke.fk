@@ -81,6 +81,17 @@ task v4_generic_snapshot_run() -> void {
     v4_generic_snapshot_assert(v4_lex_diag_count(stream) == 0 and v4_parse_diag_count(tree) == 0 and v4_hir_diag_count(hir) == 0 and v4_resolve_diag_count(resolve) == 0 and v4_ty_diag_count(ty) == 0 and v4_mir_diag_count(mir) == 0 and v4_borrowck_diag_count(borrowck) == 0, "clean frontend")
     pilot codegen = v4_codegen_llvm_lower_owned_mir_with_borrow(0, mir, "abort", borrowck)
     v4_generic_snapshot_assert(v4_codegen_llvm_diag_count(codegen) == 0 and v4_codegen_llvm_native_module_error(codegen) == "", "native generic instance seal: " + v4_codegen_llvm_native_module_error(codegen))
+    -- Compare the sealed order against the original per-body predicate.
+    pilot slot = 0
+    pilot emitted = 0
+    repeat until slot >= v4_mir_body_count(mir) {
+        if not v4_mir_body_is_generic_template(mir, slot) {
+            v4_generic_snapshot_assert(v4_codegen_llvm_body_name(codegen, emitted) == v4_mir_body_name(mir, slot), "instance order")
+            emitted += 1
+        }
+        slot += 1
+    }
+    v4_generic_snapshot_assert(emitted > 0 and emitted < slot and v4_codegen_llvm_body_count(codegen) == emitted, "only concrete bodies")
     pilot target = v4_target_spec_new(process::arg(2))
     pilot before = v4_codegen_llvm_module_text(codegen, target)
     v4_generic_snapshot_assert(before != "", "nonempty native module")

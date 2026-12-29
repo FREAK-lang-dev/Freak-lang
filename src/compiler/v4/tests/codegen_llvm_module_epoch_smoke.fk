@@ -34,7 +34,7 @@ task v4_llvm_epoch_edit(payload: word, nul: bool) -> word {
 }
 
 task v4_llvm_epoch_run() -> void {
-    pilot source = "task main() -> int {" + "\n say \"before\"\n give back 41\n" + "}\n"
+    pilot source = "task helper() -> int {" + "\n give back 7\n" + "}\ntask main() -> int {" + "\n say \"before\"\n give back 41\n" + "}\n"
     pilot stream = v4_lex_text(0, source)
     pilot tree = v4_parse_stream(0, stream)
     pilot hir = v4_hir_lower_tree(0, tree)
@@ -46,6 +46,8 @@ task v4_llvm_epoch_run() -> void {
     pilot total = v4_lex_diag_count(stream) + v4_parse_diag_count(tree) + v4_hir_diag_count(hir) + v4_resolve_diag_count(resolve) + v4_ty_diag_count(ty) + v4_mir_diag_count(mir) + v4_borrowck_diag_count(borrow) + v4_codegen_llvm_diag_count(old)
     v4_llvm_epoch_assert(total == 0, "clean input")
     pilot target = v4_target_spec_new("x86_64-unknown-linux-gnu")
+    v4_llvm_epoch_assert(v4_codegen_llvm_body_count(old) == 2, "both ordinary bodies sealed")
+    v4_llvm_epoch_assert(v4_codegen_llvm_body_name(old, 0) == "helper" and v4_codegen_llvm_body_name(old, 1) == "main", "ordinary body order")
     pilot before = v4_codegen_llvm_module_text(old, target)
     pilot original = v4_mir_snapshot()
     pilot edited = v4_llvm_epoch_edit(original, false)
