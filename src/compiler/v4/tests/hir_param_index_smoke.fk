@@ -35,6 +35,8 @@ task v4_hir_param_index_construction() -> void {
     v4_hir_param_index_assert(v4_hir_finalize_lookup_indexes(hir), "construction finalization")
     v4_hir_param_index_assert(v4_hir_task_param_owner_record_id(hir, 0) == 1 and v4_hir_task_param_count(hir, 0) == 2 and v4_hir_task_param_record_id(hir, 0, 0) == 1 and v4_hir_task_param_name(hir, 0, 0) == "first", "duplicate first physical record")
     v4_hir_param_index_assert(v4_hir_task_param_owner_record_id(hir, 999999) == 3 and v4_hir_task_param_record_id(hir, 999999, 999999) == 3 and array_len(v4_hir_task_param_index_handle(hir)) == 11, "observed capacity")
+    v4_hir_param_index_assert(v4_hir_task_param_owner_record_id(hir, 2) < 0 and v4_hir_task_param_record_id(hir, 1, 0) < 0, "missing owner and empty task between keys")
+    v4_hir_param_index_assert(v4_hir_task_param_record_id(hir, 0, 2) < 0 and v4_hir_task_param_record_id(hir, 999999, 1) < 0, "ordinals cannot cross task boundaries")
     v4_hir_param_index_add(hir, 0, 2, "third")
     v4_hir_param_index_assert(not v4_hir_task_param_index_is_ready(hir) and v4_hir_task_param_name(hir, 0, 2) == "third", "append is immediately visible")
     v4_hir_param_index_assert(v4_hir_local_annotation_count(hir, 0) == 1 and v4_hir_task_return_type(hir, 0) == "int", "unrelated indexes remain published")
