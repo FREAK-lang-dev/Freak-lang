@@ -16,7 +16,7 @@ section 3: the corpus counts, 3.2 to 3.6 and section 5 describe that state.
 **No memory error that V4 accepts in safe code is known.** Safe code is code
 outside `trust me` and outside C itself.
 
-- V4's checker (Meiya) and runtime checks cover the safe language: 867 safety
+- V4's checker (Meiya) and runtime checks cover the safe language: 868 safety
   cases with no failure, run again under AddressSanitizer, LeakSanitizer and
   UBSan in CI. The review found memory errors that every V4 stage accepted (a
   dangling loan, a double transfer, loans and moves hidden by a shadowed name,
@@ -73,7 +73,7 @@ second time with `--sanitize`):
 
 ```
 python3 -u tests/v4_safety/run_safety.py --compiler build/v4_smoke/v35_seed/freak_v4_compiler/freak_v4_compiler
-V4 safety: cases=867 pass=861 known=6 fail=0 xpass=0 known-issues=#251
+V4 safety: cases=868 pass=862 known=6 fail=0 xpass=0 known-issues=#251
 ```
 
 | Area | Cases | Pass | Known (issue) |
@@ -94,9 +94,9 @@ V4 safety: cases=867 pass=861 known=6 fail=0 xpass=0 known-issues=#251
 | `numeric` | 37 | 37 |  |
 | `option_result` | 46 | 46 |  |
 | `shared` | 62 | 62 |  |
-| `types` | 69 | 69 |  |
+| `types` | 70 | 70 |  |
 | `unsafe` | 48 | 48 |  |
-| **Total** | **867** | **861** | **6** |
+| **Total** | **868** | **862** | **6** |
 
 A known case states the correct behaviour for an open bug; if it starts
 passing, the run fails (XPASS) so the fix removes the marker. The six left are

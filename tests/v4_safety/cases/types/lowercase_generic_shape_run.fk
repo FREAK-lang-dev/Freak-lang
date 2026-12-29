@@ -1,0 +1,40 @@
+-- A generic shape with a lowercase name keeps its type list together in call
+-- arguments, shape fields and list literals, next to real comparisons.
+-- bible: 2.1
+-- expect: run
+-- stdout: 7
+-- stdout: 6
+-- stdout: 1
+-- stdout: 2
+-- stdout: 9
+-- stdout: 4
+
+shape pair<A, B> { first: A, second: B }
+shape Two<A, B> { a: A, b: B }
+shape holder { p: pair<int, int>, k: int }
+
+task read(p: pair<int, int>) -> int { give back p.first + p.second }
+task score(t: Two<pair<int, int>, int>, bonus: int) -> int { give back t.b + bonus }
+task pick(a: bool, b: int) -> int {
+    if a { give back b }
+    give back 0
+}
+task both(a: bool, b: bool) -> int {
+    if a and b { give back 9 }
+    give back 0
+}
+
+task main() -> int {
+    say read(pair<int, int> { first: 3, second: 4 })
+    say score(Two<pair<int, int>, int> { a: pair<int, int> { first: 3, second: 4 }, b: 5 }, 1)
+    pilot h = holder { p: pair<int, int> { first: 3, second: 4 }, k: 1 }
+    say h.k
+    pilot ps = [pair<int, int> { first: 3, second: 4 }, pair<int, int> { first: 5, second: 6 }]
+    say ps.length()
+    pilot a = 1
+    pilot b = 2
+    pilot c = 8
+    say both(a < b, c > (b))
+    say pick(a < b, c >> 1)
+    give back 0
+}
