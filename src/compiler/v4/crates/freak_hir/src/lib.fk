@@ -4146,42 +4146,49 @@ task v4_hir_finalize_task_param_lookup_index(hir_id: int) -> bool {
     give back true
 }
 
+-- Remember exact hits during the lower-bound search. Keep searching left
+-- on equality so duplicate keys still select the first physical row.
 task v4_hir_task_param_index_owner_record_id(hir_id: int, item_id: int) -> int {
     pilot packed = v4_hir_task_param_index_handle(hir_id)
     pilot count = word_to_int(array_get(packed, 1))
+    pilot items = v4_hir_task_param_owner_items_handle(hir_id)
+    pilot matched = 0 - 1
     pilot lower = 0
     pilot upper = count
     repeat until lower >= upper {
         pilot middle = lower + (upper - lower) / 2
         pilot record = word_to_int(array_get(packed, 3 + middle))
-        pilot item = word_to_int(array_get(v4_hir_task_param_owner_items_handle(hir_id), record))
+        pilot item = word_to_int(array_get(items, record))
         v4_hir_task_param_owner_lookup_probes += 1
+        if item == item_id { matched = record }
         if item < item_id { lower = middle + 1 } else { upper = middle }
     }
-    if lower >= count { give back 0 - 1 }
-    pilot record = word_to_int(array_get(packed, 3 + lower))
-    if word_to_int(array_get(v4_hir_task_param_owner_items_handle(hir_id), record)) != item_id { give back 0 - 1 }
-    give back record
+    give back matched
 }
 
 task v4_hir_task_param_index_record_id(hir_id: int, item_id: int, param_id: int) -> int {
     pilot packed = v4_hir_task_param_index_handle(hir_id)
     pilot base = 3 + word_to_int(array_get(packed, 1))
     pilot count = word_to_int(array_get(packed, 2))
+    pilot items = v4_hir_task_param_items_handle(hir_id)
+    pilot ordinals = v4_hir_task_param_ordinals_handle(hir_id)
+    pilot matched = 0 - 1
     pilot lower = 0
     pilot upper = count
     repeat until lower >= upper {
         pilot middle = lower + (upper - lower) / 2
         pilot record = word_to_int(array_get(packed, base + middle))
-        pilot item = word_to_int(array_get(v4_hir_task_param_items_handle(hir_id), record))
-        pilot ordinal = word_to_int(array_get(v4_hir_task_param_ordinals_handle(hir_id), record))
+        pilot item = word_to_int(array_get(items, record))
         v4_hir_task_param_lookup_probes += 1
-        if item < item_id or (item == item_id and ordinal < param_id) { lower = middle + 1 } else { upper = middle }
+        pilot precedes = item < item_id
+        if item == item_id {
+            pilot ordinal = word_to_int(array_get(ordinals, record))
+            if ordinal == param_id { matched = record }
+            precedes = ordinal < param_id
+        }
+        if precedes { lower = middle + 1 } else { upper = middle }
     }
-    if lower >= count { give back 0 - 1 }
-    pilot record = word_to_int(array_get(packed, base + lower))
-    if word_to_int(array_get(v4_hir_task_param_items_handle(hir_id), record)) != item_id or word_to_int(array_get(v4_hir_task_param_ordinals_handle(hir_id), record)) != param_id { give back 0 - 1 }
-    give back record
+    give back matched
 }
 
 task v4_hir_task_param_owner_items_handle(hir_id: int) -> int {
