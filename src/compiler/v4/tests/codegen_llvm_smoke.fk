@@ -98,3 +98,21 @@ say "codegen-llvm-double-body-symbol=" + v4_codegen_llvm_body_symbol(v4_codegen_
 say "codegen-llvm-double-body-line=" + v4_codegen_llvm_body_line(v4_codegen_llvm_ir, v4_codegen_llvm_double_body)
 say "codegen-llvm-main-body-symbol=" + v4_codegen_llvm_body_symbol(v4_codegen_llvm_ir, v4_codegen_llvm_main_body)
 say "codegen-llvm-main-body-line=" + v4_codegen_llvm_body_line(v4_codegen_llvm_ir, v4_codegen_llvm_main_body)
+
+-- A name with no fields, ordinary members, and more than one union case.
+-- The unterminated record must stay outside the module.
+task v4_codegen_llvm_check_record_members() -> void {
+    pilot target = v4_target_spec_new("x86_64-unknown-linux-gnu")
+    pilot records = "%Empty\n%Pair\ti8\ti64\n%Choice\ti8\t|i32\t|%Pair\n%Ignored\ti8"
+    pilot expected = "%Empty = type " + "{" + "  }\n; freak.layout %Empty size=0 align=1 offsets=\n"
+    expected = expected + "%Pair = type " + "{" + " i8, i64 }\n; freak.layout %Pair size=16 align=8 offsets=0,8\n"
+    expected = expected + "%Choice = type " + "{" + " i8, [2 x i64] }\n; freak.layout %Choice size=24 align=8 offsets=0,8\n"
+    expected = expected + "; freak.payload %Choice size=16 align=8 cases=i32 | %Pair\n\n"
+    pilot emitted = v4_codegen_llvm_shape_module_lines(records, target)
+    if emitted != expected { panic("record output: " + emitted) }
+    if v4_codegen_llvm_shape_layout_error("%Trailing\ti64\t\n", target) == "" { panic("missing last member") }
+    if v4_codegen_llvm_shape_layout_error("%Middle\ti8\t\ti64\n", target) == "" { panic("missing middle member") }
+    if v4_codegen_llvm_shape_layout_error("%Broken\ti8\t|i16\t|%Absent\n", target) == "" { panic("unknown case") }
+}
+
+v4_codegen_llvm_check_record_members()

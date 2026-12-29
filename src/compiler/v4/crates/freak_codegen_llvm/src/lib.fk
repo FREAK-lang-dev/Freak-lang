@@ -4734,7 +4734,7 @@ task v4_codegen_llvm_record_index(records: word) -> int {
         if stop < 0 { start = records.length() } else {
             pilot line = v4_slice(records, start, stop)
             array_push(v4_codegen_llvm_record_index_lines, line)
-            array_push(v4_codegen_llvm_record_index_names, v4_codegen_llvm_record_part(line, 0))
+            array_push(v4_codegen_llvm_record_index_names, v4_slice(line, 0, v4_codegen_llvm_record_part_end(line, 0)))
             start = stop + 1
         }
     }
@@ -4755,31 +4755,12 @@ task v4_codegen_llvm_record_named(records: word, name: word) -> word {
     give back ""
 }
 
--- Tab-separated part of a record: 0 is the name, then one per member.
-task v4_codegen_llvm_record_part(line: word, wanted: int) -> word {
-    pilot part = 0
-    pilot start = 0
-    repeat until part >= wanted {
-        pilot tab = v4_index_of_from(line, "\t", start)
-        if tab < 0 { give back "" }
-        start = tab + 1
-        part += 1
-    }
-    pilot stop = v4_index_of_from(line, "\t", start)
-    if stop < 0 { stop = line.length() }
-    give back v4_slice(line, start, stop)
-}
-
-task v4_codegen_llvm_record_part_count(line: word) -> int {
-    pilot count = 1
-    pilot start = 0
-    repeat until start >= line.length() {
-        pilot tab = v4_index_of_from(line, "\t", start)
-        if tab < 0 { give back count }
-        count += 1
-        start = tab + 1
-    }
-    give back count
+-- A tab ends the current part and starts another, even at the end of
+-- the line. A cursor at length reads that empty part. Only > length is EOF.
+task v4_codegen_llvm_record_part_end(line: word, start: int) -> int {
+    pilot tab = v4_index_of_from(line, "\t", start)
+    if tab < 0 { give back line.length() }
+    give back tab
 }
 
 task v4_codegen_llvm_layout_entry(layout: word) -> word {
@@ -4793,16 +4774,17 @@ task v4_codegen_llvm_layout_entry(layout: word) -> word {
 -- case has no layout or the union alignment has no integer carrier.
 task v4_codegen_llvm_record_union_layout(records: word, line: word, target_spec: word, depth: int) -> word {
     pilot entries = ""
-    pilot member = 1
-    repeat until member >= v4_codegen_llvm_record_part_count(line) {
-        pilot part = v4_codegen_llvm_record_part(line, member)
+    pilot start = v4_codegen_llvm_record_part_end(line, 0) + 1
+    repeat until start > line.length() {
+        pilot stop = v4_codegen_llvm_record_part_end(line, start)
+        pilot part = v4_slice(line, start, stop)
         if part.starts_with("|") {
             pilot entry = v4_codegen_llvm_layout_entry(v4_codegen_llvm_llvm_type_layout(records, v4_slice(part, 1, part.length()), target_spec, depth + 1))
             if entry == "" { give back "-" }
             if entries != "" { entries = entries + "," }
             entries = entries + entry
         }
-        member += 1
+        start = stop + 1
     }
     if entries == "" { give back "" }
     pilot layout = v4_target_union_layout(target_spec, entries)
@@ -4857,18 +4839,22 @@ task v4_codegen_llvm_llvm_type_layout_uncached(records: word, text: word, target
         pilot line = v4_codegen_llvm_record_named(records, text)
         if line != "" {
             pilot entries = ""
-            pilot member = 1
-            repeat until member >= v4_codegen_llvm_record_part_count(line) {
-                pilot part = v4_codegen_llvm_record_part(line, member)
-                if part.starts_with("|") { member = v4_codegen_llvm_record_part_count(line) } else {
+            pilot payload = ""
+            pilot start = v4_codegen_llvm_record_part_end(line, 0) + 1
+            repeat until start > line.length() {
+                pilot stop = v4_codegen_llvm_record_part_end(line, start)
+                pilot part = v4_slice(line, start, stop)
+                if part.starts_with("|") {
+                    payload = v4_codegen_llvm_record_union_layout(records, line, target_spec, depth)
+                    start = line.length() + 1
+                } else {
                     pilot entry = v4_codegen_llvm_layout_entry(v4_codegen_llvm_llvm_type_layout(records, part, target_spec, depth + 1))
                     if entry == "" { give back "" }
-                    if member > 1 { entries = entries + "," }
+                    if entries != "" { entries = entries + "," }
                     entries = entries + entry
-                    member += 1
+                    start = stop + 1
                 }
             }
-            pilot payload = v4_codegen_llvm_record_union_layout(records, line, target_spec, depth)
             if payload == "-" { give back "" }
             if payload != "" { entries = entries + "," + v4_codegen_llvm_layout_entry(payload) }
             give back v4_target_struct_layout(target_spec, entries)
@@ -4941,20 +4927,22 @@ task v4_codegen_llvm_shape_module_lines(records: word, target_spec: word) -> wor
     repeat until line_id >= array_len(lines) {
         pilot line: word = array_get(lines, line_id)
         pilot out = ""
-        pilot name = v4_codegen_llvm_record_part(line, 0)
+        pilot name_end = v4_codegen_llvm_record_part_end(line, 0)
+        pilot name = v4_slice(line, 0, name_end)
         pilot spaced = ""
         pilot cases = ""
-        pilot member = 1
-        repeat until member >= v4_codegen_llvm_record_part_count(line) {
-            pilot part = v4_codegen_llvm_record_part(line, member)
+        pilot start = name_end + 1
+        repeat until start > line.length() {
+            pilot stop = v4_codegen_llvm_record_part_end(line, start)
+            pilot part = v4_slice(line, start, stop)
             if part.starts_with("|") {
                 if cases != "" { cases = cases + " | " }
                 cases = cases + v4_slice(part, 1, part.length())
             } else {
-                if member > 1 { spaced = spaced + ", " }
+                if start > name_end + 1 { spaced = spaced + ", " }
                 spaced = spaced + part
             }
-            member += 1
+            start = stop + 1
         }
         pilot payload = ""
         if cases != "" {
