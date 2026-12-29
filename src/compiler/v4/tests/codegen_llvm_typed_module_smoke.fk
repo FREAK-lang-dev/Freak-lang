@@ -134,3 +134,35 @@ task v4_typed_module_run() -> void {
 }
 
 v4_typed_module_run()
+
+-- Exercise named layouts separately from the module text round trip.
+task v4_typed_module_layouts() -> void {
+    pilot host = v4_target_spec_new("x86_64-unknown-linux-gnu")
+    pilot wasm = v4_target_spec_new("wasm32-unknown-wasip1")
+    pilot records = "%Outer\t%Inner\n%Inner\tptr\n%Inner\ti8\n"
+    pilot rows = 3
+    repeat until rows >= 96 {
+        records = records + "%Item" + word_from_int(rows) + "\ti16\n"
+        rows += 1
+    }
+    -- The final record lacks a newline and must stay invisible.
+    records = records + "%Tail\ti64"
+    if v4_target_layout_size(v4_codegen_llvm_llvm_type_layout(records, "%Outer", host, 0)) != 8 { panic("first inner record") }
+    if v4_target_layout_size(v4_codegen_llvm_llvm_type_layout(records, "%Outer", wasm, 0)) != 4 { panic("layout target switch") }
+    if v4_codegen_llvm_llvm_type_layout(records, "%Tail", wasm, 0) != "" { panic("unterminated record") }
+    if v4_codegen_llvm_llvm_type_layout(records, "%Missing", wasm, 0) != "" { panic("missing record") }
+    if v4_codegen_llvm_llvm_type_layout(records, "%Inner", wasm, 65) != "" { panic("depth limit before cached layout") }
+    rows = 96
+    repeat until rows <= 3 {
+        rows -= 1
+        pilot name = "%Item" + word_from_int(rows)
+        if v4_target_layout_size(v4_codegen_llvm_llvm_type_layout(records, name, wasm, 0)) != 2 { panic("record lookup " + name) }
+    }
+    if v4_codegen_llvm_shape_layout_error("%Broken\t%Missing\n%Other\t%Absent\n", host) != "native shape layout is not available for this target: %Broken" { panic("first bad record") }
+    if v4_target_layout_size(v4_codegen_llvm_llvm_type_layout("%Inner\ti8\n", "%Inner", host, 0)) != 1 { panic("record text switch") }
+    if v4_target_layout_size(v4_codegen_llvm_llvm_type_layout("", "%freak_maybe_int", host, 0)) != 16 { panic("closed carrier") }
+    if v4_target_layout_size(v4_codegen_llvm_llvm_type_layout("%freak_maybe_int\ti8\n", "%freak_maybe_int", host, 0)) != 1 { panic("explicit carrier record") }
+    if v4_codegen_llvm_llvm_type_layout("%Cycle\t%Cycle\n", "%Cycle", host, 0) != "" { panic("cyclic layout") }
+}
+
+v4_typed_module_layouts()
