@@ -200,3 +200,30 @@ say "decl-method-param-shadow-diagnostics=" + word_from_int(v4_mir_diag_count(v4
 say "decl-method-param-shadow-message=" + v4_diag_message(v4_mir_diag(v4_mir_method_param_shadow_local_decl_mir, 0))
 say "decl-method-param-shadow-help=" + v4_diag_help(v4_mir_diag(v4_mir_method_param_shadow_local_decl_mir, 0))
 say "decl-method-param-shadow-bonus-locals=" + word_from_int(v4_mir_local_decl_count_named(v4_mir_method_param_shadow_local_decl_mir, v4_mir_method_param_shadow_local_decl_body, "bonus"))
+
+-- Both declarations survive in the same body, with disjoint scopes.
+task v4_mir_local_decl_check_search(mir: int, body: int) -> void {
+    pilot first = v4_mir_find_local(mir, body, "x")
+    pilot last = v4_mir_body_local_count(mir, body) - 1
+    if first < 0 or first >= last or v4_mir_local_name(mir, body, last) != "x" { panic("expected two x bindings") }
+    pilot inner = v4_span_start(v4_mir_local_span(mir, body, first))
+    pilot outer = v4_span_start(v4_mir_local_span(mir, body, last))
+    if v4_mir_find_local_visible_at(mir, body, "x", inner) != first { panic("inner x") }
+    if v4_mir_find_local_visible_at(mir, body, "x", outer) != last { panic("outer x") }
+    if v4_mir_find_local_visible_at(mir, body, "missing", outer) >= 0 { panic("absent name") }
+    if v4_mir_find_local_hidden_by_isekai(mir, body, "x", outer) >= 0 { panic("inactive isekai") }
+    v4_mir_set_isekai_window(last, outer, outer + 1)
+    if v4_mir_find_local_hidden_by_isekai(mir, body, "x", outer) >= 0 { panic("binding at floor") }
+    v4_mir_set_isekai_window(last + 1, outer, outer + 1)
+    if v4_mir_find_local_visible_at(mir, body, "x", outer) >= 0 { panic("visible through isekai") }
+    if v4_mir_find_local_hidden_by_isekai(mir, body, "x", outer) != last { panic("hidden x") }
+    if v4_mir_find_local_hidden_by_isekai(mir, body, "x", inner) >= 0 { panic("outside isekai") }
+    if v4_mir_find_local_hidden_by_isekai(mir, body, "x", outer + 1) >= 0 { panic("isekai end") }
+    v4_mir_set_isekai_window(0 - 1, 0, 0)
+    v4_mir_set_relower_window(last + 1, outer, outer + 1)
+    if v4_mir_find_local_visible_at(mir, body, "x", outer) >= 0 { panic("earlier copy") }
+    v4_mir_set_relower_window(0 - 1, 0, 0)
+    if v4_mir_find_local_visible_at(mir, body, "x", outer) != last { panic("restored x") }
+}
+
+v4_mir_local_decl_check_search(v4_mir_reuse_after_block_local_decl_mir, v4_mir_reuse_after_block_local_decl_body)

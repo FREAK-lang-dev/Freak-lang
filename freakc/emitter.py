@@ -2303,6 +2303,10 @@ class CEmitter:
                 ret = self.func_sigs.get(expr.func.name)
                 if ret:
                     return ret
+                # The runtime returns a word. Keep declared task signatures
+                # authoritative in both full and incremental emission.
+                if expr.func.name == "array_get":
+                    return "freak_word"
             if isinstance(expr.func, PathIdent):
                 fq = "::".join(expr.func.parts)
                 system_signature = SYSTEM_RUNTIME_SIGNATURES.get(fq) or UI_CLIP_SIGNATURES.get(fq)

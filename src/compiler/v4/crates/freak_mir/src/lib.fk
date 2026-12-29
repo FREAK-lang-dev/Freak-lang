@@ -2055,11 +2055,14 @@ task v4_mir_validate_body_cfg(mir_id: int, body_id: int, item_span: word) -> voi
     array_release(predecessor_counts)
 }
 
+-- Compare the array entry directly in these read-only scans. Binding
+-- it to a word first makes the bootstrap clone every candidate.
 task v4_mir_find_local(mir_id: int, body_id: int, local_name: word) -> int {
+    pilot names = v4_mir_body_local_names_handle(mir_id, body_id)
     pilot local_idx = 0
-    pilot local_count = v4_mir_body_local_count(mir_id, body_id)
+    pilot local_count = array_len(names)
     repeat until local_idx >= local_count {
-        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name {
+        if array_get(names, local_idx) == local_name {
             give back local_idx
         }
         local_idx += 1
@@ -2132,10 +2135,15 @@ task v4_mir_local_hidden_by_isekai(local_id: int, offset: int) -> bool {
 
 -- The name of a local an isekai body would see but for its fresh world.
 task v4_mir_find_local_hidden_by_isekai(mir_id: int, body_id: int, local_name: word, offset: int) -> int {
-    pilot local_idx = v4_mir_body_local_count(mir_id, body_id)
+    -- Hidden IDs are exactly the prefix below the floor while the
+    -- window is active. No prefix exists if even ID zero is outside it.
+    if not v4_mir_local_hidden_by_isekai(0, offset) { give back 0 - 1 }
+    pilot names = v4_mir_body_local_names_handle(mir_id, body_id)
+    pilot local_idx = array_len(names)
+    if local_idx > v4_mir_isekai_local_floor { local_idx = v4_mir_isekai_local_floor }
     repeat until local_idx <= 0 {
         local_idx -= 1
-        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and v4_mir_local_hidden_by_isekai(local_idx, offset) {
+        if array_get(names, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) {
             give back local_idx
         }
     }
@@ -2143,10 +2151,11 @@ task v4_mir_find_local_hidden_by_isekai(mir_id: int, body_id: int, local_name: w
 }
 
 task v4_mir_find_local_visible_at(mir_id: int, body_id: int, local_name: word, offset: int) -> int {
-    pilot local_idx = v4_mir_body_local_count(mir_id, body_id)
+    pilot names = v4_mir_body_local_names_handle(mir_id, body_id)
+    pilot local_idx = array_len(names)
     repeat until local_idx <= 0 {
         local_idx -= 1
-        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and not v4_mir_local_hidden_by_relower(mir_id, body_id, local_idx) and not v4_mir_local_hidden_by_isekai(local_idx, offset) {
+        if array_get(names, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and not v4_mir_local_hidden_by_relower(mir_id, body_id, local_idx) and not v4_mir_local_hidden_by_isekai(local_idx, offset) {
             give back local_idx
         }
     }

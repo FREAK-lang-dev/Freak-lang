@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from freakc.__main__ import prepare_incremental_base, transpile_extension
+from freakc.__main__ import prepare_incremental_base, transpile, transpile_extension
 
 
 BASE_SOURCE = """
@@ -18,6 +18,29 @@ task base_add(x: int) -> int {
 
 
 class IncrementalTranspileTests(unittest.TestCase):
+    def test_compare_array_word_without_integer_conversion(self) -> None:
+        source = """
+task matches(names: int, name: word) -> bool {
+    give back array_get(names, 0) == name
+}
+"""
+        full, diagnostics, _ = transpile(source, Path("find.fk"))
+        self.assertEqual(diagnostics, [])
+        base = prepare_incremental_base(source, Path("find.fk"))
+        assert full is not None and base is not None
+        for generated in (full, base.emit_result.impl_c):
+            self.assertIn("freak_word_eq(freak_array_get(", generated)
+
+    def test_array_get_task_signature_precedes_runtime_fallback(self) -> None:
+        source = """
+task array_get(a: int, b: int) -> int { give back a + b }
+task matches(name: word) -> bool { give back array_get(1, 2) == name }
+"""
+        full, diagnostics, _ = transpile(source, Path("task.fk"))
+        self.assertEqual(diagnostics, [])
+        assert full is not None
+        self.assertIn("freak_word_eq(freak_word_from_int(freak_array_get(", full)
+
     def test_prepare_and_extend_happy_path_and_global_init(self) -> None:
         base = prepare_incremental_base(BASE_SOURCE, Path("base.fk"))
         self.assertIsNotNone(base)
