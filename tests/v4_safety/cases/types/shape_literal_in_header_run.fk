@@ -1,0 +1,20 @@
+-- A shape literal inside a call in an `if`, `while` or `when` header is part
+-- of the condition; the body starts at the first `{` outside the brackets.
+-- bible: 2.1
+-- expect: run
+-- stdout: 1
+-- stdout: 2
+-- stdout: 3
+
+shape S { a: bool, b: int }
+
+task size(s: S) -> int { give back s.b }
+
+task main() -> int {
+    pilot mut n = 0
+    if size(S { a: true, b: 2 }) > 1 { say 1 }
+    if (size(S { a: n < 1, b: 2 }) > 1) { say 2 }
+    while n < size(S { a: true, b: 3 }) { n += 1 }
+    say n
+    give back 0
+}
