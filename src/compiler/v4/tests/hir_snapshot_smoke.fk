@@ -34,3 +34,23 @@ pilot v4_hir_fingerprint = v4_source_fingerprint(v4_hir_file)
 pilot v4_hir_restored_id = word_to_int(v4_query_get(v4_hir_query_key("hir-snapshot.fk"), v4_hir_fingerprint))
 say v4_hir_summary(v4_hir_restored_id)
 say v4_driver_confirm_restored_document_text("hir-snapshot.fk", "task changed() => 7\n")
+
+-- Pin raw fields independently of the shared snapshot decoder.
+task v4_hir_check_raw_field(line: word, field: int, expected: word) {
+    if v4_hir_snapshot_field_raw(line, field) != expected { panic("wrong raw HIR snapshot field") }
+}
+
+pilot v4_hir_raw_zero = chr(0)
+pilot v4_hir_raw_record = "hir-item|7|" + v4_hir_raw_zero + "|a" + v4_hir_raw_zero + "b||%7C|end"
+v4_hir_check_raw_field(v4_hir_raw_record, 0 - 1, "")
+v4_hir_check_raw_field(v4_hir_raw_record, 0, "hir-item")
+v4_hir_check_raw_field(v4_hir_raw_record, 1, "7")
+v4_hir_check_raw_field(v4_hir_raw_record, 2, v4_hir_raw_zero)
+v4_hir_check_raw_field(v4_hir_raw_record, 3, "a" + v4_hir_raw_zero + "b")
+v4_hir_check_raw_field(v4_hir_raw_record, 4, "")
+v4_hir_check_raw_field(v4_hir_raw_record, 5, "%7C")
+v4_hir_check_raw_field(v4_hir_raw_record, 6, "end")
+v4_hir_check_raw_field(v4_hir_raw_record, 7, "")
+v4_hir_check_raw_field("hir-item-extra|7", 0, "hir-item-extra")
+v4_hir_check_raw_field("x|", 1, "")
+v4_hir_check_raw_field("x|y", 1, "y")
