@@ -1222,6 +1222,7 @@ EXECUTABLE_SMOKES = [
             'ty-bounds-owner-zero-one-many=true',
             'ty-bounds-raw-equivalence=true',
             'ty-bounds-duplicate-identity-order=true',
+            'ty-bounds-checked-method-row=true',
             'ty-bounds-generic-alias-returns=true',
             'ty-bounds-warm-no-walk-or-allocation=true',
             'ty-bounds-parent-identities-cold=true',
