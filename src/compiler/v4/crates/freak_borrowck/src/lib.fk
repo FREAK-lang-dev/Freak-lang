@@ -9005,21 +9005,66 @@ task v4_borrowck_handle_digest(handle: int) -> word {
     give back word_from_int(count) + ":" + word_from_int(encoded.length()) + ":" + word_from_int(encoded.checksum()) + ":" + word_from_int(("#" + encoded).checksum())
 }
 
+-- An empty digest signals a failed long-column join. Never cache or
+-- compare a partial shape, even if the same failure occurs twice.
+task v4_borrowck_push_column(parts: int, separator: word, handle: int) -> bool {
+    pilot digest = v4_borrowck_handle_digest(handle)
+    if digest == "" { give back false }
+    array_push(parts, separator + digest)
+    give back true
+}
+
+task v4_borrowck_push_body_columns(parts: int, mir_id: int, body: int) -> bool {
+    if not v4_borrowck_push_column(parts, ";", v4_mir_body_blocks_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_kinds_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_blocks_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_places_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_rvalues_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_lhs_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_rhs_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_scope_spans_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_stmt_spans_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_place_kinds_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_place_bases_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_place_fields_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_place_indices_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_place_tys_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_place_texts_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_place_spans_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_kinds_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_ops_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_lhs_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_rhs_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_tys_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_args_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_builtin_methods_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_texts_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_spans_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_rvalue_abis_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_local_tys_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_local_modes_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_local_scope_spans_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_local_names_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_local_spans_handle(mir_id, body)) { give back false }
+    if not v4_borrowck_push_column(parts, ",", v4_mir_body_local_binding_prefixes_handle(mir_id, body)) { give back false }
+    give back true
+}
+
 task v4_borrowck_mir_shape(mir_id: int) -> word {
     pilot parts = array_new()
     if parts < 0 { give back "" }
     array_push(parts, word_from_int(mir_id) + ":" + word_from_int(v4_mir_body_count(mir_id)))
     pilot body = 0
     repeat until body >= v4_mir_body_count(mir_id) {
-        array_push(parts, ";" + v4_borrowck_handle_digest(v4_mir_body_blocks_handle(mir_id, body)))
-        array_push(parts, "," + v4_borrowck_handle_digest(v4_mir_body_stmt_kinds_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_stmt_blocks_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_stmt_places_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_stmt_rvalues_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_stmt_lhs_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_stmt_rhs_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_stmt_scope_spans_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_stmt_spans_handle(mir_id, body)))
-        array_push(parts, "," + v4_borrowck_handle_digest(v4_mir_body_place_kinds_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_place_bases_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_place_fields_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_place_indices_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_place_tys_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_place_texts_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_place_spans_handle(mir_id, body)))
-        array_push(parts, "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_kinds_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_ops_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_lhs_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_rhs_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_tys_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_args_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_builtin_methods_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_texts_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_spans_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_rvalue_abis_handle(mir_id, body)))
-        array_push(parts, "," + v4_borrowck_handle_digest(v4_mir_body_local_tys_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_local_modes_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_local_scope_spans_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_local_names_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_local_spans_handle(mir_id, body)) + "," + v4_borrowck_handle_digest(v4_mir_body_local_binding_prefixes_handle(mir_id, body)))
+        if not v4_borrowck_push_body_columns(parts, mir_id, body) {
+            array_release(parts)
+            give back ""
+        }
         body += 1
     }
     -- Sealed dyn erasure and call facts are part of what Meiya checked.
-    array_push(parts, ";dyn:" + v4_mir_dyn_facts_digest(mir_id))
+    array_push(parts, ";dyn:")
+    v4_mir_dyn_append_facts(mir_id, parts)
     pilot out = word_join(parts)
     array_release(parts)
     give back out

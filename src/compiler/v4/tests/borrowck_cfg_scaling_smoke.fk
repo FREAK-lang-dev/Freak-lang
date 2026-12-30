@@ -267,3 +267,36 @@ task borrow_cfg_digest_encoding() -> void {
 }
 
 borrow_cfg_digest_encoding()
+
+-- Only the outer shape has a spare handle. Failure to collect the new dyn
+-- record must never look like the originally empty set of facts.
+task borrow_cfg_dyn_pressure() -> void {
+    pilot checked = borrow_cfg_check(73, "task main() -> int " + chr(123) + " give back 0 " + chr(125) + "\n")
+    if checked < 0 { panic("small MIR check") }
+    pilot mir = v4_borrowck_mir_id(checked)
+    if not v4_borrowck_result_is_current(checked, mir) { panic("small MIR reuse") }
+    if not v4_mir_dyn_add_call(mir, 0, 0, 0) { panic("dyn mutation") }
+    if v4_borrowck_result_is_current(checked, mir) { panic("missed dyn edit") }
+    pilot held = array_new()
+    -- This smoke runs with the capped runtime. Stop at twice its 1024
+    -- handles if the runner ever drops the cap.
+    pilot next = array_new()
+    repeat until next < 0 or array_len(held) >= 2048 {
+        array_push(held, word_from_int(next))
+        next = array_new()
+    }
+    if next >= 0 or array_len(held) == 0 { panic("expected handle exhaustion") }
+    pilot last = array_len(held) - 1
+    array_release(word_to_int(array_get(held, last)))
+    if v4_borrowck_result_is_current(checked, mir) { panic("missed dyn edit with one free handle") }
+    pilot index = 0
+    repeat until index >= last {
+        array_release(word_to_int(array_get(held, index)))
+        index += 1
+    }
+    array_release(held)
+    v4_mir_dyn_facts_clear(mir)
+    if not v4_borrowck_result_is_current(checked, mir) { panic("dyn reuse after recovery") }
+}
+
+borrow_cfg_dyn_pressure()
