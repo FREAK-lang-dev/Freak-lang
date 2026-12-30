@@ -61,7 +61,8 @@ class Freak < Formula
 
   test do
     system "#{bin}/freak", "version"
-    system "#{bin}/hangar", "version"
+    # `hangar version` needs a project; `help` runs anywhere.
+    system "#{bin}/hangar", "help"
 
     # Write and compile a minimal hello-world program.
     (testpath/"hello.fk").write <<~FK
