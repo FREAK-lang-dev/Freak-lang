@@ -2969,12 +2969,18 @@ task v4_ty_lend_storage_class_seen(ty_id: int, type_text: word, seen_types: word
         }
         pilot shape_seen = v4_ty_alias_cycle_seen_append(seen_types, shape_key)
         pilot shape_kind = v4_ty_lend_storage_none
+        pilot previous_type = ""
         pilot field_id = 0
         pilot field_count = v4_ty_shape_field_count(ty_id, shape_sig)
         repeat until field_id >= field_count {
             pilot field_type = v4_ty_shape_field_surface_type(ty_id, shape_sig, field_id)
             field_type = v4_ty_apply_signature_generics(ty_id, shape_sig, storage_type, field_type)
-            shape_kind = v4_ty_lend_storage_class_merge(shape_kind, v4_ty_lend_storage_class_seen(ty_id, field_type, shape_seen, depth + 1, named_only, mutable_only))
+            -- Equal sibling types have the same path, depth and filters. Merging
+            -- the same class twice changes nothing. Leaf enumeration stays separate.
+            if field_id == 0 or field_type != previous_type {
+                shape_kind = v4_ty_lend_storage_class_merge(shape_kind, v4_ty_lend_storage_class_seen(ty_id, field_type, shape_seen, depth + 1, named_only, mutable_only))
+                previous_type = field_type
+            }
             field_id += 1
         }
         give back shape_kind
