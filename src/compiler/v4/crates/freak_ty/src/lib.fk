@@ -11128,7 +11128,93 @@ task v4_ty_validate_variadic_signature_contract(ty_id: int, sig_id: int) -> void
     }
 }
 
-task v4_ty_validate_shape_signature_lifetimes(ty_id: int, sig_id: int) -> void {
+-- Scratch for one pair of validation passes over finalized signatures. Each
+-- row holds height, parent, next field and maximum height so far. Empty height
+-- means unseen, -1 means active or unproved. Only completed proofs can be used.
+pilot v4_ty_plain_shape_width = 4
+
+task v4_ty_plain_shape_table(ty_id: int) -> int {
+    pilot count = v4_ty_signature_count(ty_id)
+    pilot sig_id = 0
+    repeat until sig_id >= count {
+        if v4_ty_signature_kind(ty_id, sig_id) == v4_ty_shape_sig {
+            pilot table = array_new()
+            if table < 0 { give back 0 - 1 }
+            if v4_ty_child_handle_ensure_slot(table, count * v4_ty_plain_shape_width - 1, "") {
+                give back table
+            }
+            array_release(table)
+            give back 0 - 1
+        }
+        sig_id += 1
+    }
+    give back 0 - 1
+}
+
+-- Prove both that a shape cannot contain a lend or a by-value cycle and
+-- how deep the storage walk would go. Use an explicit stack for forward
+-- references. Abandon the active chain on any uncertain edge. This leaves
+-- completed siblings reusable and the original walks own all complex cases.
+task v4_ty_plain_shape_height(ty_id: int, table: int, root: int) -> int {
+    if table < 0 { give back 0 - 1 }
+    pilot sig_id = root
+    pilot width = v4_ty_plain_shape_width
+    pilot known: word = array_get(table, root * width)
+    if known != "" { give back word_to_int(known) }
+    repeat until sig_id < 0 {
+        pilot row = sig_id * width
+        pilot state: word = array_get(table, row)
+        if state == "" {
+            array_set(table, row, "-1")
+            pilot name = v4_ty_signature_name(ty_id, sig_id)
+            if name == "" or v4_ty_signature_generic_count(ty_id, sig_id) != 0 or v4_ty_shape_signature_id_for_name(ty_id, name) != sig_id {
+                give back 0 - 1
+            }
+            array_set(table, row + 2, "0")
+            array_set(table, row + 3, "0")
+        }
+
+        pilot field_id = word_to_int(array_get(table, row + 2))
+        pilot height = word_to_int(array_get(table, row + 3))
+        if field_id >= v4_ty_shape_field_count(ty_id, sig_id) {
+            array_set(table, row, word_from_int(height))
+            if sig_id == root { give back height }
+            sig_id = word_to_int(array_get(table, row + 1))
+        } else {
+            pilot field = v4_ty_shape_field_surface_type(ty_id, sig_id, field_id)
+            if field == "" or field == v4_ty_unknown or v4_ty_type_recursion_expand_import_type(ty_id, field) != field or v4_ty_alias_lookup_type_from_surface_type(ty_id, field) != "" or v4_ty_canonical_type(ty_id, field) != field {
+                give back 0 - 1
+            }
+            pilot child = v4_ty_shape_signature_id_for_name(ty_id, field)
+            pilot child_height = 0
+            pilot descend = false
+            if child >= 0 {
+                if v4_ty_signature_name(ty_id, child) != field { give back 0 - 1 }
+                pilot saved: word = array_get(table, child * width)
+                if saved == "" {
+                    array_set(table, child * width + 1, word_from_int(sig_id))
+                    sig_id = child
+                    descend = true
+                } else {
+                    child_height = word_to_int(saved)
+                    if child_height < 0 { give back 0 - 1 }
+                }
+            } else if not v4_ty_is_primitive_type(field) or v4_ty_route_signature_id_for_name(ty_id, field) >= 0 {
+                give back 0 - 1
+            }
+            if not descend {
+                if child_height + 1 > height {
+                    array_set(table, row + 3, word_from_int(child_height + 1))
+                }
+                array_set(table, row + 2, word_from_int(field_id + 1))
+            }
+        }
+    }
+    give back 0 - 1
+}
+
+task v4_ty_validate_shape_signature_lifetimes(ty_id: int, sig_id: int, table: int) -> void {
+    pilot height = v4_ty_plain_shape_height(ty_id, table, sig_id)
     pilot field_id = 0
     pilot field_count = v4_ty_shape_field_count(ty_id, sig_id)
     repeat until field_id >= field_count {
@@ -11137,7 +11223,16 @@ task v4_ty_validate_shape_signature_lifetimes(ty_id: int, sig_id: int) -> void {
         pilot field_context = "field " + v4_ty_shape_field_name(ty_id, sig_id, field_id) + " of " + v4_ty_signature_name(ty_id, sig_id)
         pilot field_span = v4_ty_shape_field_type_span(ty_id, sig_id, field_id)
         v4_ty_validate_signature_type_lifetimes(ty_id, sig_id, field_type, field_context, field_span)
-        v4_ty_validate_fixed_lend_storage(ty_id, field_surface, field_context, field_span)
+        if height < 0 {
+            v4_ty_validate_fixed_lend_storage(ty_id, field_surface, field_context, field_span)
+        } else if height > v4_ty_lend_storage_depth_limit + 1 {
+            -- Each field starts at depth zero. Report only offending fields,
+            -- preserving the original order, spans and lifetime diagnostics.
+            pilot child = v4_ty_shape_signature_id_for_name(ty_id, field_surface)
+            if child >= 0 and v4_ty_plain_shape_height(ty_id, table, child) > v4_ty_lend_storage_depth_limit {
+                v4_ty_add_lend_storage_exhausted_diag(ty_id, field_surface, field_context, field_span)
+            }
+        }
         field_id += 1
     }
 }
@@ -11535,13 +11630,15 @@ task v4_ty_validate_route_direct_recursion(ty_id: int, sig_id: int) -> void {
     }
 }
 
-task v4_ty_validate_direct_type_recursion(ty_id: int) -> void {
+task v4_ty_validate_direct_type_recursion(ty_id: int, table: int) -> void {
     pilot sig_id = 0
     pilot sig_count = v4_ty_signature_count(ty_id)
     repeat until sig_id >= sig_count {
         pilot sig_kind = v4_ty_signature_kind(ty_id, sig_id)
         if sig_kind == v4_ty_shape_sig {
-            v4_ty_validate_shape_direct_recursion(ty_id, sig_id)
+            if v4_ty_plain_shape_height(ty_id, table, sig_id) < 0 {
+                v4_ty_validate_shape_direct_recursion(ty_id, sig_id)
+            }
         } else if sig_kind == v4_ty_route_sig {
             v4_ty_validate_route_direct_recursion(ty_id, sig_id)
         }
@@ -11554,7 +11651,7 @@ task v4_ty_validate_direct_type_recursion(ty_id: int) -> void {
     }
 }
 
-task v4_ty_validate_signature_lifetimes(ty_id: int, sig_id: int) -> void {
+task v4_ty_validate_signature_lifetimes(ty_id: int, sig_id: int, table: int) -> void {
     v4_ty_validate_signature_generic_names(ty_id, sig_id)
     v4_ty_validate_variadic_signature_contract(ty_id, sig_id)
     v4_ty_validate_signature_generic_bounds(ty_id, sig_id)
@@ -11563,7 +11660,7 @@ task v4_ty_validate_signature_lifetimes(ty_id: int, sig_id: int) -> void {
     if sig_kind == v4_ty_task_sig or sig_kind == v4_ty_extern_sig {
         v4_ty_validate_task_signature_lifetimes(ty_id, sig_id)
     } else if sig_kind == v4_ty_shape_sig {
-        v4_ty_validate_shape_signature_lifetimes(ty_id, sig_id)
+        v4_ty_validate_shape_signature_lifetimes(ty_id, sig_id, table)
     } else if sig_kind == v4_ty_route_sig {
         v4_ty_validate_route_signature_lifetimes(ty_id, sig_id)
     } else if sig_kind == v4_ty_doctrine_sig {
@@ -11573,11 +11670,11 @@ task v4_ty_validate_signature_lifetimes(ty_id: int, sig_id: int) -> void {
     }
 }
 
-task v4_ty_validate_lifetime_contracts(ty_id: int) -> void {
+task v4_ty_validate_lifetime_contracts(ty_id: int, table: int) -> void {
     pilot sig_id = 0
     pilot sig_count = v4_ty_signature_count(ty_id)
     repeat until sig_id >= sig_count {
-        v4_ty_validate_signature_lifetimes(ty_id, sig_id)
+        v4_ty_validate_signature_lifetimes(ty_id, sig_id, table)
         sig_id += 1
     }
 }
@@ -13163,14 +13260,16 @@ task v4_ty_lower_resolve(file_id: int, resolve_id: int) -> int {
 
     v4_ty_signature_index_finalize(ty_id)
     v4_ty_validate_closure_params(ty_id)
-    v4_ty_validate_lifetime_contracts(ty_id)
+    pilot table = v4_ty_plain_shape_table(ty_id)
+    v4_ty_validate_lifetime_contracts(ty_id, table)
     v4_ty_validate_repr_contracts(ty_id)
     v4_ty_validate_layout_contracts(ty_id)
     v4_ty_validate_extern_ffi_contracts(ty_id)
     v4_ty_validate_extern_callback_export_contracts(ty_id)
     v4_ty_validate_alias_cycles(ty_id)
     v4_ty_validate_alias_nominality(ty_id)
-    v4_ty_validate_direct_type_recursion(ty_id)
+    v4_ty_validate_direct_type_recursion(ty_id, table)
+    if table >= 0 { array_release(table) }
     v4_ty_validate_const_cycles(ty_id)
     v4_ty_validate_const_initializers(ty_id)
     give back ty_id
