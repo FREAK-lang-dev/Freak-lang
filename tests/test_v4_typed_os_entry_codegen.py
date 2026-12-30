@@ -38,7 +38,7 @@ def bootstrap_fixture_types():
     pins = {
         "lexer": "de70a25c8130b58574572c2e2ec27856dbfffd901cfc84ea59f684a6ea4f6f8c",
         "parser": "64fb824507b14a92fdb99d69707b2828ef01879f1f430c6fae67ba3149b9b821",
-        "type_checker": "5313c0d32d5099f512d58386efdd52282e59c6ac35f0f9fa19b994cfce21aa2f",
+        "type_checker": "d9db699123d077856677d1f9316c0a0e8d928a07300f7f8bba63534f78a1eb25",
     }
     try:
         namespace = types.ModuleType(package)
