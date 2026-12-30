@@ -172,6 +172,7 @@ WORD_BUILDER_SIGNATURES: Dict[str, BuiltinSignature] = {
 }
 
 WORD_METHOD_SIGNATURES: Dict[str, BuiltinSignature] = {
+    "byte_at": BuiltinSignature("freak_word_byte_at", (T_INT,), T_INT),
     "repeated": BuiltinSignature(
         "freak_word_repeated", (T_INT,), T_WORD, returns_owned=True
     ),
@@ -791,7 +792,8 @@ class TypeChecker:
                                 f"method '{expr.method}' argument {index} expects "
                                 f"{expected}, got {actual}"
                             )
-                self._error(PYTHON_OWNED_WORD_UNSUPPORTED)
+                if signature.returns_owned:
+                    self._error(PYTHON_OWNED_WORD_UNSUPPORTED)
                 return signature.return_type
             return T_UNKNOWN
         if isinstance(expr, FieldAccess):

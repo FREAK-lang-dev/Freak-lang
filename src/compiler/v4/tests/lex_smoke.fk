@@ -10,3 +10,25 @@ say "first-token=" + v4_lex_token_type(v4_smoke_stream, 0)
 say "first-value=" + v4_lex_token_value(v4_smoke_stream, 0)
 say "token-at-12=" + v4_lex_token_type(v4_smoke_stream, v4_lex_token_at(v4_smoke_stream, 12))
 
+
+-- The shared search matches one character, including a zero byte, and
+-- returns a character index on hosts with scalar-indexed words.
+task v4_lex_check_search(text: word, needle: word, start: int) -> void {
+    pilot i = start
+    repeat until i >= text.length() or text.char_at(i) == needle { i += 1 }
+    if i >= text.length() { i = 0 - 1 }
+    if v4_index_of_from(text, needle, start) != i { panic("single character search") }
+}
+
+v4_lex_check_search("aba", "a", 0)
+v4_lex_check_search("aba", "a", 1)
+v4_lex_check_search("aba", "a", 3)
+v4_lex_check_search("aba", "a", 4)
+v4_lex_check_search("aba", "ab", 0)
+v4_lex_check_search("aba", "", 0)
+v4_lex_check_search("", "a", 0)
+v4_lex_check_search("aba", "z", 0)
+v4_lex_check_search("a" + chr(0) + "b", chr(0), 0)
+v4_lex_check_search("a" + chr(0) + "b", "b", 0)
+v4_lex_check_search(chr(233) + ":x", ":", 0)
+v4_lex_check_search("x" + chr(233), chr(233), 0)
