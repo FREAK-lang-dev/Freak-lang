@@ -5147,6 +5147,7 @@ EXECUTABLE_SMOKES = [
             "aggregate-budget-fanout-opaque=true",
             "aggregate-budget-leaf-diagnostic=true",
             "aggregate-budget-source-cutoff-atomic=true",
+            "aggregate-budget-shared-depth=true",
         ],
     },
     {

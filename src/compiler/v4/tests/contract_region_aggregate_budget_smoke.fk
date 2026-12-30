@@ -50,3 +50,44 @@ say "aggregate-budget-fanout-sources=" + word_from_int(v4_ty_return_lend_source_
 say "aggregate-budget-fanout-opaque=" + v4_aggregate_budget_bool(v4_aggregate_budget_payload == v4_ty_return_lend_source_opaque)
 say "aggregate-budget-leaf-diagnostic=" + v4_aggregate_budget_bool(v4_aggregate_budget_diag_contains(v4_aggregate_budget_ty, "cannot enumerate fixed-layout"))
 say "aggregate-budget-source-cutoff-atomic=" + v4_aggregate_budget_bool(v4_aggregate_budget_payload == v4_ty_return_lend_source_opaque and v4_ty_return_lend_source_payload_count(v4_aggregate_budget_payload) == 0 - 1)
+-- The owner is declared first. Its middle field reaches exactly the budget
+-- and both neighbours exceed it by one. Keep the chain linear so a missed
+-- optimization still makes a bounded diagnostic test.
+task v4_aggregate_budget_shared() -> bool {
+    pilot limit = v4_ty_lend_storage_depth_limit
+    pilot at_limit = "Level" + word_from_int(limit)
+    pilot beyond = "Level" + word_from_int(limit + 1)
+    pilot src = "shape Owner " + v4_aggregate_budget_braces(" first: " + beyond + ", middle: " + at_limit + ", last: " + beyond) + "\n"
+    pilot level = limit + 1
+    repeat until level <= 0 {
+        pilot child = "int"
+        if level > 1 { child = "Level" + word_from_int(level - 1) }
+        src = src + "shape Level" + word_from_int(level) + " " + v4_aggregate_budget_braces(" child: " + child) + "\n"
+        level -= 1
+    }
+    src = src + "shape Diamond " + v4_aggregate_budget_braces(" a: Left, b: Right ") + "\n"
+    src = src + "shape Left " + v4_aggregate_budget_braces(" a: Level1, b: Level2 ") + "\n"
+    src = src + "shape Right " + v4_aggregate_budget_braces(" a: Level1, b: Level2 ") + "\n"
+    pilot ty_id = v4_ty_text_cached("aggregate-forward.fk", src)
+    if v4_ty_diag_count(ty_id) != 2 { give back false }
+    pilot owner = v4_ty_shape_signature_id_for_name(ty_id, "Owner")
+    pilot diamond = v4_ty_shape_signature_id_for_name(ty_id, "Diamond")
+    if owner < 0 or diamond < 0 { give back false }
+    pilot first = v4_ty_diag(ty_id, 0)
+    pilot last = v4_ty_diag(ty_id, 1)
+    if not v4_diag_message(first).contains("exhausted its depth budget") or v4_diag_message(last) != v4_diag_message(first) { give back false }
+    if v4_diag_span(first) != v4_ty_shape_field_type_span(ty_id, owner, 0) or v4_diag_span(last) != v4_ty_shape_field_type_span(ty_id, owner, 2) { give back false }
+    if not v4_diag_help(first).contains("field first of Owner") or not v4_diag_help(last).contains("field last of Owner") { give back false }
+    pilot table = v4_ty_plain_shape_table(ty_id)
+    if table < 0 { give back false }
+    pilot depth = v4_ty_plain_shape_height(ty_id, table, diamond)
+    pilot owner_depth = v4_ty_plain_shape_height(ty_id, table, owner)
+    array_release(table)
+    if depth != 4 or owner_depth != limit + 2 { give back false }
+    -- Force the unavailable-scratch path and compare the complete diagnostics.
+    v4_ty_validate_lifetime_contracts(ty_id, 0 - 1)
+    v4_ty_validate_direct_type_recursion(ty_id, 0 - 1)
+    give back v4_ty_diag_count(ty_id) == 4 and v4_ty_diag(ty_id, 2) == first and v4_ty_diag(ty_id, 3) == last
+}
+
+say "aggregate-budget-shared-depth=" + v4_aggregate_budget_bool(v4_aggregate_budget_shared())
