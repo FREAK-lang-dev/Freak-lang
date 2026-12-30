@@ -124,6 +124,18 @@ task v4_ty_bounds_run() -> void {
     pilot duplicate: bool = v4_ty_impl_method_name(ty, owner, 1) == "echo" and v4_ty_impl_method_name(ty, owner, 2) == "echo" and v4_ty_impl_method_start_token(ty, owner, 1) < last
     pilot identity: bool = v4_ty_impl_method_index_for_def(ty, method_def, 0) == owner and v4_ty_impl_method_index_for_def(ty, method_def, 1) == 1 and v4_ty_impl_method_index_for_def(ty, "file999::Method::Box<T>.echo#2:1", 0) == 0 - 1
     say "ty-bounds-duplicate-identity-order=" + word_from_bool(duplicate and identity)
+    -- Each exact definition reads one validated owner row. Parameter count
+    -- reads the start/end pair once and the end once more for the close.
+    pilot previous_hits = v4_ty_item_method_cache_hits
+    pilot exact: bool = v4_ty_impl_method_index_for_def(ty, method_def, 1) == 1 and v4_ty_item_method_cache_hits == previous_hits + 1
+    previous_hits = v4_ty_item_method_cache_hits
+    pilot params: bool = v4_ty_impl_method_param_count(ty, owner, 1) == 2 and v4_ty_item_method_cache_hits == previous_hits + 2
+    pilot prefix = "file" + word_from_int(file) + "::Method::"
+    exact = exact and method_def == prefix + "Box<T>.echo#2:1"
+    pilot forged: bool = v4_ty_impl_method_index_for_def(ty, prefix + "Box<T>.take#2:1", 1) < 0 and v4_ty_impl_method_index_for_def(ty, prefix + "Crate<T>.echo#2:1", 0) < 0
+    forged = forged and v4_ty_impl_method_index_for_def(ty, prefix + "Box<T>.echo#2:01", 1) < 0 and v4_ty_impl_method_index_for_def(ty, prefix + "Box<T>.echo#2:3", 1) < 0
+    pilot invalid_params: bool = v4_ty_impl_method_param_open_token(ty, owner, 0 - 1) < 0 and v4_ty_impl_method_param_open_token(ty, owner, 3) < 0 and v4_ty_impl_method_param_open_token(ty, empty, 0) < 0
+    say "ty-bounds-checked-method-row=" + word_from_bool(exact and params and forged and invalid_params)
     say "ty-bounds-generic-alias-returns=" + word_from_bool(v4_ty_impl_method_return_type_for_owner(ty, owner, 0, "Crate<int>") == "int" and v4_ty_impl_method_return_type(ty, once, 0) == "int" and v4_ty_impl_method_param_type_for_owner(ty, owner, 1, 1, "Crate<int>") == "int")
     pilot cold = v4_ty_impl_method_cold_scans
     pilot builds = v4_ty_item_method_cache_builds
@@ -188,6 +200,8 @@ task v4_ty_bounds_run() -> void {
     pilot changed_span = v4_span_new(word_from_int(file), v4_span_start(v4_lex_token_span(stream, first)), v4_span_end(node_span))
     v4_parse_restore_node_slot(tree, node, node_kind, node_value, changed_span, parent)
     pilot parse_cold: bool = v4_parse_tree_revision(tree) > old_revision and not v4_ty_item_method_cache_is_ready(hir) and v4_ty_hir_item_start_token(hir, owner) == first and v4_ty_item_method_cache_builds == builds
+    -- A changed owner range must invalidate the formerly valid definition.
+    parse_cold = parse_cold and v4_ty_impl_method_index_for_def(ty, method_def, 1) < 0
     v4_parse_restore_node_slot(tree, node, node_kind, node_value, node_span, parent)
     pilot parse_publish: bool = v4_ty_item_method_cache_finalize(ty)
     say "ty-bounds-parse-overwrite-cold-recover=" + word_from_bool(parse_cold and parse_publish and v4_ty_hir_item_start_token(hir, owner) == original_start)
@@ -293,6 +307,8 @@ task v4_ty_bounds_run() -> void {
     builds = v4_ty_item_method_cache_builds
     pilot denied: bool = not v4_ty_item_method_cache_finalize(ty)
     pilot cold_ok: bool = v4_ty_impl_method_count(ty, owner) == 3 and v4_ty_impl_method_start_token(ty, owner, 0) == first and v4_ty_impl_method_start_token(ty, owner, 2) == last and v4_ty_hir_item_end_token(hir, owner) == original_end
+    cold_ok = cold_ok and v4_ty_impl_method_index_for_def(ty, method_def, 0) == owner and v4_ty_impl_method_param_count(ty, owner, 1) == 2
+    cold_ok = cold_ok and v4_ty_impl_method_param_name(ty, owner, 1, 1) == "value" and v4_ty_impl_method_param_type_for_owner(ty, owner, 1, 1, "Crate<int>") == "int"
     say "ty-bounds-exhaustion-cold-readonly=" + word_from_bool(exhausted and denied and cold_ok and v4_ty_item_method_cache_handle(hir) < 0 and v4_ty_item_method_cache_builds == builds)
     idx = 0
     repeat until idx >= array_len(holders) {
