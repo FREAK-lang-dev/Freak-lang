@@ -8313,8 +8313,20 @@ task v4_ty_impl_method_param_open_token(ty_id: int, hir_item: int, method_id: in
         give back 0 - 1
     }
     pilot stream_id = v4_hir_source_stream(hir_id)
-    pilot start_token = v4_ty_impl_method_start_token(ty_id, hir_item, method_id)
-    pilot end_token = v4_ty_impl_method_end_token(ty_id, hir_item, method_id)
+    pilot row = v4_ty_item_method_cache_impl_row(hir_id, hir_item)
+    pilot start_token = 0 - 1
+    pilot end_token = 0 - 1
+    if row >= 0 {
+        v4_ty_item_method_cache_hits += 1
+        pilot packed = v4_ty_item_method_cache_handle(hir_id)
+        pilot method = v4_ty_cached_method_row(packed, row, method_id)
+        if method < 0 { give back 0 - 1 }
+        start_token = word_to_int(array_get(packed, method))
+        end_token = word_to_int(array_get(packed, method + 1))
+    } else {
+        start_token = v4_ty_impl_method_start_token(ty_id, hir_item, method_id)
+        end_token = v4_ty_impl_method_end_token(ty_id, hir_item, method_id)
+    }
     if start_token < 0 or end_token <= start_token {
         give back 0 - 1
     }
@@ -8328,6 +8340,10 @@ task v4_ty_impl_method_param_close_token(ty_id: int, hir_item: int, method_id: i
     }
     pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
+    give back v4_ty_impl_method_param_close_from_open(ty_id, hir_item, method_id, stream_id, open_token)
+}
+
+task v4_ty_impl_method_param_close_from_open(ty_id: int, hir_item: int, method_id: int, stream_id: int, open_token: int) -> int {
     pilot end_token = v4_ty_impl_method_end_token(ty_id, hir_item, method_id)
     if open_token < 0 or end_token <= open_token {
         give back 0 - 1
@@ -8341,7 +8357,9 @@ task v4_ty_impl_method_param_count(ty_id: int, hir_item: int, method_id: int) ->
         give back 0
     }
     pilot stream_id = v4_hir_source_stream(hir_id)
-    give back v4_hir_form_param_count(stream_id, v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id), v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id))
+    pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
+    pilot close_token = v4_ty_impl_method_param_close_from_open(ty_id, hir_item, method_id, stream_id, open_token)
+    give back v4_hir_form_param_count(stream_id, open_token, close_token)
 }
 
 task v4_ty_impl_method_param_name(ty_id: int, hir_item: int, method_id: int, param_id: int) -> word {
@@ -8351,7 +8369,7 @@ task v4_ty_impl_method_param_name(ty_id: int, hir_item: int, method_id: int, par
     }
     pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
-    pilot close_token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
+    pilot close_token = v4_ty_impl_method_param_close_from_open(ty_id, hir_item, method_id, stream_id, open_token)
     pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
     pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
     give back v4_hir_form_param_name(stream_id, start_token, end_token)
@@ -8364,7 +8382,7 @@ task v4_ty_impl_method_param_mode(ty_id: int, hir_item: int, method_id: int, par
     }
     pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
-    pilot close_token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
+    pilot close_token = v4_ty_impl_method_param_close_from_open(ty_id, hir_item, method_id, stream_id, open_token)
     pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
     pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
     pilot mode = v4_hir_form_param_mode(stream_id, start_token, end_token)
@@ -8425,7 +8443,7 @@ task v4_ty_impl_method_param_type_read(ty_id: int, hir_item: int, method_id: int
     }
     pilot stream_id = v4_hir_source_stream(hir_id)
     pilot open_token = v4_ty_impl_method_param_open_token(ty_id, hir_item, method_id)
-    pilot close_token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
+    pilot close_token = v4_ty_impl_method_param_close_from_open(ty_id, hir_item, method_id, stream_id, open_token)
     pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id)
     pilot end_token = v4_hir_form_param_end(stream_id, start_token, close_token)
     pilot param_name = v4_hir_form_param_name(stream_id, start_token, end_token)
