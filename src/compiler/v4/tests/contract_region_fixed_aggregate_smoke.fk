@@ -754,6 +754,10 @@ say "fixed-aggregate-route-pattern-live-loan-diagnostics=" + word_from_int(v4_fi
 
 -- Equal field types share a storage class, but each field still owns a leaf.
 task v4_fixed_aggregate_repeated_fields(ty_id: int) {
+    pilot pair_sig = v4_ty_shape_signature_id_for_name(ty_id, "Pair")
+    if v4_ty_type_recursion_path_in_nominal(ty_id, "Ship", pair_sig, "Pair<int,int>", "seed") != "" { panic("invented recursive field") }
+    if v4_ty_type_recursion_path_in_nominal(ty_id, "Ship", pair_sig, "Pair<int,Ship>", "seed") != "seed|Ship" { panic("lost second field path") }
+    if v4_ty_type_recursion_path_in_nominal(ty_id, "Ship", pair_sig, "Pair<Ship,Ship>", "seed") != "seed|Ship" { panic("lost repeated field path") }
     pilot pair = "Pair<lend int,lend int>"
     if v4_ty_type_lend_storage_class(ty_id, pair) != v4_ty_lend_storage_fixed { panic("lost repeated lend") }
     if v4_ty_fixed_lend_leaf_count(ty_id, pair) != 2 { panic("merged distinct lend leaves") }

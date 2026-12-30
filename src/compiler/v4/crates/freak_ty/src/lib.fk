@@ -11352,14 +11352,20 @@ task v4_ty_type_recursion_path_in_nominal(ty_id: int, owner_name: word, sig_id: 
 
     pilot sig_kind = v4_ty_signature_kind(ty_id, sig_id)
     if sig_kind == v4_ty_shape_sig {
+        pilot previous_type = ""
         pilot field_id = 0
         pilot field_count = v4_ty_shape_field_count(ty_id, sig_id)
         repeat until field_id >= field_count {
             pilot field_ty = v4_ty_shape_field_surface_type(ty_id, sig_id, field_id)
             field_ty = v4_ty_apply_signature_generics(ty_id, sig_id, instance_ty, field_ty)
-            pilot field_path = v4_ty_type_recursion_path_in_type(ty_id, owner_name, field_ty, seen_types)
-            if field_path != "" {
-                give back field_path
+            -- A matching sibling already failed to reach this owner along
+            -- the same path. A successful search always returns immediately.
+            if field_id == 0 or field_ty != previous_type {
+                pilot field_path = v4_ty_type_recursion_path_in_type(ty_id, owner_name, field_ty, seen_types)
+                if field_path != "" {
+                    give back field_path
+                }
+                previous_type = field_ty
             }
             field_id += 1
         }
