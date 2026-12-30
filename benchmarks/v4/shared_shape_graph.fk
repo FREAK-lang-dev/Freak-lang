@@ -1,0 +1,53 @@
+shape Root { a: int }
+shape Left1 { a: Root, b: Root }
+shape Right1 { a: Root, b: Root }
+shape Left2 { a: Left1, b: Right1 }
+shape Right2 { a: Left1, b: Right1 }
+shape Left3 { a: Left2, b: Right2 }
+shape Right3 { a: Left2, b: Right2 }
+shape Left4 { a: Left3, b: Right3 }
+shape Right4 { a: Left3, b: Right3 }
+shape Left5 { a: Left4, b: Right4 }
+shape Right5 { a: Left4, b: Right4 }
+shape Left6 { a: Left5, b: Right5 }
+shape Right6 { a: Left5, b: Right5 }
+shape Left7 { a: Left6, b: Right6 }
+shape Right7 { a: Left6, b: Right6 }
+shape Left8 { a: Left7, b: Right7 }
+shape Right8 { a: Left7, b: Right7 }
+shape Left9 { a: Left8, b: Right8 }
+shape Right9 { a: Left8, b: Right8 }
+shape Left10 { a: Left9, b: Right9 }
+shape Right10 { a: Left9, b: Right9 }
+shape Left11 { a: Left10, b: Right10 }
+shape Right11 { a: Left10, b: Right10 }
+shape Left12 { a: Left11, b: Right11 }
+shape Right12 { a: Left11, b: Right11 }
+shape Left13 { a: Left12, b: Right12 }
+shape Right13 { a: Left12, b: Right12 }
+shape Left14 { a: Left13, b: Right13 }
+shape Right14 { a: Left13, b: Right13 }
+shape Left15 { a: Left14, b: Right14 }
+shape Right15 { a: Left14, b: Right14 }
+shape Left16 { a: Left15, b: Right15 }
+shape Right16 { a: Left15, b: Right15 }
+shape Left17 { a: Left16, b: Right16 }
+shape Right17 { a: Left16, b: Right16 }
+shape Left18 { a: Left17, b: Right17 }
+shape Right18 { a: Left17, b: Right17 }
+shape Left19 { a: Left18, b: Right18 }
+shape Right19 { a: Left18, b: Right18 }
+shape Left20 { a: Left19, b: Right19 }
+shape Right20 { a: Left19, b: Right19 }
+shape Left21 { a: Left20, b: Right20 }
+shape Right21 { a: Left20, b: Right20 }
+shape Left22 { a: Left21, b: Right21 }
+shape Right22 { a: Left21, b: Right21 }
+shape Left23 { a: Left22, b: Right22 }
+shape Right23 { a: Left22, b: Right22 }
+shape Left24 { a: Left23, b: Right23 }
+shape Right24 { a: Left23, b: Right23 }
+task main() -> int {
+    pilot r = Root { a: 7 }
+    give back r.a
+}
