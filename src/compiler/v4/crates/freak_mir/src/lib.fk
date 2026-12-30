@@ -2990,12 +2990,10 @@ task v4_mir_dyn_add_doctrine(mir_id: int, doctrine_name: word, slots: int) -> in
     give back count
 }
 
--- Every fact of one MIR id, for borrow-check result digests: a cached result
--- must not survive a change of the sealed dyn facts.
-task v4_mir_dyn_facts_digest(mir_id: int) -> word {
-    if v4_mir_dyn_facts < 0 { give back "" }
-    pilot parts = array_new()
-    if parts < 0 { give back "" }
+-- Collect directly into the caller's parts so a failed nested allocation
+-- cannot make a MIR with dyn facts look like one without them.
+task v4_mir_dyn_append_facts(mir_id: int, parts: int) -> void {
+    if v4_mir_dyn_facts < 0 { give back }
     pilot key = "\t" + word_from_int(mir_id) + "\t"
     pilot idx = 0
     repeat until idx >= array_len(v4_mir_dyn_facts) {
@@ -3003,6 +3001,15 @@ task v4_mir_dyn_facts_digest(mir_id: int) -> word {
         if v4_slice(record, 1, 1 + key.length()) == key { array_push(parts, record + "\n") }
         idx += 1
     }
+}
+
+-- Every fact of one MIR id, for borrow-check result digests: a cached result
+-- must not survive a change of the sealed dyn facts.
+task v4_mir_dyn_facts_digest(mir_id: int) -> word {
+    if v4_mir_dyn_facts < 0 { give back "" }
+    pilot parts = array_new()
+    if parts < 0 { give back "" }
+    v4_mir_dyn_append_facts(mir_id, parts)
     pilot out = word_join(parts)
     array_release(parts)
     give back out

@@ -240,3 +240,63 @@ task borrow_cfg_run() -> void {
 }
 
 borrow_cfg_run()
+
+-- Pin Meiya's column bytes independently of the encoder. Empty items and
+-- separators inside items must survive, even when a length takes two digits.
+task borrow_cfg_digest_encoding() -> void {
+    pilot column = array_new()
+    if column < 0 { panic("missing digest column") }
+    if v4_borrowck_handle_digest(0 - 1) != "x" { panic("missing column marker") }
+    pilot empty = "0:0:" + word_from_int("".checksum()) + ":" + word_from_int("#".checksum())
+    if v4_borrowck_handle_digest(column) != empty { panic("empty column digest") }
+    array_push(column, "")
+    array_push(column, "a|")
+    array_push(column, ":")
+    array_push(column, "0123456789")
+    pilot encoded = "0:2:a|1::10:0123456789"
+    pilot expected = "4:22:" + word_from_int(encoded.checksum()) + ":" + word_from_int(("#" + encoded).checksum())
+    if v4_borrowck_handle_digest(column) != expected { panic("length-prefixed digest") }
+    pilot second: word = array_get(column, 1)
+    if array_len(column) != 4 or second != "a|" { panic("digest consumed input") }
+    -- One more item crosses to the joined encoding.
+    array_push(column, "z")
+    pilot longer = "0:2:a|1::10:01234567891:z"
+    pilot joined = "5:25:" + word_from_int(longer.checksum()) + ":" + word_from_int(("#" + longer).checksum())
+    if v4_borrowck_handle_digest(column) != joined { panic("joined column digest") }
+    array_release(column)
+}
+
+borrow_cfg_digest_encoding()
+
+-- Only the outer shape has a spare handle. Failure to collect the new dyn
+-- record must never look like the originally empty set of facts.
+task borrow_cfg_dyn_pressure() -> void {
+    pilot checked = borrow_cfg_check(73, "task main() -> int " + chr(123) + " give back 0 " + chr(125) + "\n")
+    if checked < 0 { panic("small MIR check") }
+    pilot mir = v4_borrowck_mir_id(checked)
+    if not v4_borrowck_result_is_current(checked, mir) { panic("small MIR reuse") }
+    if not v4_mir_dyn_add_call(mir, 0, 0, 0) { panic("dyn mutation") }
+    if v4_borrowck_result_is_current(checked, mir) { panic("missed dyn edit") }
+    pilot held = array_new()
+    -- This smoke runs with the capped runtime. Stop at twice its 1024
+    -- handles if the runner ever drops the cap.
+    pilot next = array_new()
+    repeat until next < 0 or array_len(held) >= 2048 {
+        array_push(held, word_from_int(next))
+        next = array_new()
+    }
+    if next >= 0 or array_len(held) == 0 { panic("expected handle exhaustion") }
+    pilot last = array_len(held) - 1
+    array_release(word_to_int(array_get(held, last)))
+    if v4_borrowck_result_is_current(checked, mir) { panic("missed dyn edit with one free handle") }
+    pilot index = 0
+    repeat until index >= last {
+        array_release(word_to_int(array_get(held, index)))
+        index += 1
+    }
+    array_release(held)
+    v4_mir_dyn_facts_clear(mir)
+    if not v4_borrowck_result_is_current(checked, mir) { panic("dyn reuse after recovery") }
+}
+
+borrow_cfg_dyn_pressure()
