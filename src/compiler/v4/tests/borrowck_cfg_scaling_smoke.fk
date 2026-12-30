@@ -258,6 +258,11 @@ task borrow_cfg_digest_encoding() -> void {
     if v4_borrowck_handle_digest(column) != expected { panic("length-prefixed digest") }
     pilot second: word = array_get(column, 1)
     if array_len(column) != 4 or second != "a|" { panic("digest consumed input") }
+    -- One more item crosses to the joined encoding.
+    array_push(column, "z")
+    pilot longer = "0:2:a|1::10:01234567891:z"
+    pilot joined = "5:25:" + word_from_int(longer.checksum()) + ":" + word_from_int(("#" + longer).checksum())
+    if v4_borrowck_handle_digest(column) != joined { panic("joined column digest") }
     array_release(column)
 }
 
