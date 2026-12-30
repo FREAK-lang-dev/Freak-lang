@@ -751,3 +751,21 @@ say "fixed-aggregate-route-pattern-parent-mode=" + v4_borrowck_lend_holder_mode_
 say "fixed-aggregate-route-pattern-leaf-mode=" + v4_borrowck_lend_holder_mode_for_projection(v4_fixed_aggregate_mir, v4_fixed_aggregate_route_pattern_body, "stored.left", false)
 say "fixed-aggregate-route-pattern-capture-move-diagnostics=" + word_from_int(v4_fixed_aggregate_diag_at_span_count(v4_fixed_aggregate_borrow, v4_mir_stmt_span(v4_fixed_aggregate_mir, v4_fixed_aggregate_route_pattern_body, v4_fixed_aggregate_capture_stmt), "Meiya refuses to move out through a lend holder"))
 say "fixed-aggregate-route-pattern-live-loan-diagnostics=" + word_from_int(v4_fixed_aggregate_diag_at_span_count(v4_fixed_aggregate_borrow, v4_borrowck_write_diag_span(v4_fixed_aggregate_mir, v4_fixed_aggregate_route_pattern_body, v4_fixed_aggregate_capture_write_stmt), "Meiya tracks this loan into a later block"))
+
+-- Equal field types share a storage class, but each field still owns a leaf.
+task v4_fixed_aggregate_repeated_fields(ty_id: int) {
+    pilot pair_sig = v4_ty_shape_signature_id_for_name(ty_id, "Pair")
+    if v4_ty_type_recursion_path_in_nominal(ty_id, "Ship", pair_sig, "Pair<int,int>", "seed") != "" { panic("invented recursive field") }
+    if v4_ty_type_recursion_path_in_nominal(ty_id, "Ship", pair_sig, "Pair<int,Ship>", "seed") != "seed|Ship" { panic("lost second field path") }
+    if v4_ty_type_recursion_path_in_nominal(ty_id, "Ship", pair_sig, "Pair<Ship,Ship>", "seed") != "seed|Ship" { panic("lost repeated field path") }
+    pilot pair = "Pair<lend int,lend int>"
+    if v4_ty_type_lend_storage_class(ty_id, pair) != v4_ty_lend_storage_fixed { panic("lost repeated lend") }
+    if v4_ty_fixed_lend_leaf_count(ty_id, pair) != 2 { panic("merged distinct lend leaves") }
+    if v4_ty_lend_storage_class_seen(ty_id, pair, "", 0, true, false) != v4_ty_lend_storage_none { panic("anonymous lend classified as named") }
+    if v4_ty_lend_storage_class_seen(ty_id, pair, "", 0, false, true) != v4_ty_lend_storage_none { panic("shared lend classified as mutable") }
+    if v4_ty_type_lend_storage_class(ty_id, "Pair<int,lend int>") != v4_ty_lend_storage_fixed { panic("skipped different second field") }
+    if v4_ty_lend_storage_class_seen(ty_id, pair, "", v4_ty_lend_storage_depth_limit, false, false) != v4_ty_lend_storage_exhausted { panic("lost storage depth guard") }
+    if v4_ty_type_lend_storage_class(ty_id, "Pair<List<lend int>,List<lend int>>") != v4_ty_lend_storage_unsupported { panic("lost unsupported storage") }
+}
+
+v4_fixed_aggregate_repeated_fields(v4_fixed_aggregate_ty)
