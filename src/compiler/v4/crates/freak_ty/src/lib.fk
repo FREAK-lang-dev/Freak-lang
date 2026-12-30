@@ -8012,6 +8012,10 @@ task v4_ty_impl_target_type_from_hir(ty_id: int, hir_item: int) -> word {
     pilot start_token = v4_ty_hir_item_start_token(hir_id, hir_item)
     pilot end_token = v4_ty_hir_item_end_token(hir_id, hir_item)
     pilot open_token = v4_hir_form_body_open(stream_id, start_token, end_token)
+    give back v4_ty_impl_target_from_bounds(stream_id, start_token, open_token)
+}
+
+task v4_ty_impl_target_from_bounds(stream_id: int, start_token: int, open_token: int) -> word {
     if open_token < 0 {
         give back ""
     }
@@ -8650,8 +8654,40 @@ task v4_ty_impl_method_def(ty_id: int, hir_item: int, method_id: int) -> word {
     }
     pilot owner_ty = v4_ty_impl_target_type_from_hir(ty_id, hir_item)
     pilot method_name = v4_ty_impl_method_name(ty_id, hir_item, method_id)
+    give back v4_ty_impl_method_def_text(hir_id, hir_item, method_id, owner_ty, method_name)
+}
+
+task v4_ty_impl_method_def_text(hir_id: int, hir_item: int, method_id: int, owner_ty: word, method_name: word) -> word {
     pilot file_id = v4_hir_file_id(hir_id)
     give back "file" + word_from_int(file_id) + "::Method::" + owner_ty + "." + method_name + "#" + word_from_int(hir_item) + ":" + word_from_int(method_id)
+}
+
+-- Use only within the query that validated the Impl row and its revisions.
+-- A method row is the start/end pair relative to this owner's method base.
+task v4_ty_cached_method_row(packed: int, row: int, method_id: int) -> int {
+    if method_id < 0 or method_id >= word_to_int(array_get(packed, row + 5)) { give back 0 - 1 }
+    give back word_to_int(array_get(packed, row + 4)) + 2 * method_id
+}
+
+-- A parsed suffix is only a candidate. Compare the entire definition with
+-- the live HIR name and the exact surface owner, including doctrine targets.
+task v4_ty_impl_method_def_matches(ty_id: int, hir_id: int, hir_item: int, method_id: int, method_def: word) -> bool {
+    pilot row = v4_ty_item_method_cache_impl_row(hir_id, hir_item)
+    if row < 0 {
+        give back method_id < v4_ty_impl_method_count(ty_id, hir_item) and v4_ty_impl_method_def(ty_id, hir_item, method_id) == method_def
+    }
+    v4_ty_item_method_cache_hits += 1
+    pilot packed = v4_ty_item_method_cache_handle(hir_id)
+    pilot method = v4_ty_cached_method_row(packed, row, method_id)
+    if method < 0 { give back false }
+    pilot start_token = word_to_int(array_get(packed, row))
+    pilot open_token = word_to_int(array_get(packed, row + 2))
+    pilot owner_ty = v4_ty_impl_target_from_bounds(v4_hir_source_stream(hir_id), start_token, open_token)
+    pilot method_name = ""
+    if word_to_int(array_get(packed, method)) >= 0 {
+        method_name = v4_hir_method_name(hir_id, hir_item, method_id)
+    }
+    give back v4_ty_impl_method_def_text(hir_id, hir_item, method_id, owner_ty, method_name) == method_def
 }
 
 -- Resolve method identity in TY, which owns access to HIR declarations.
@@ -8671,10 +8707,7 @@ task v4_ty_impl_method_index_for_def(ty_id: int, method_def: word, part: int) ->
     if v4_hir_item_kind(hir_id, hir_item) != v4_hir_impl {
         give back 0 - 1
     }
-    if method_id >= v4_ty_impl_method_count(ty_id, hir_item) {
-        give back 0 - 1
-    }
-    if v4_ty_impl_method_def(ty_id, hir_item, method_id) != method_def {
+    if not v4_ty_impl_method_def_matches(ty_id, hir_id, hir_item, method_id, method_def) {
         give back 0 - 1
     }
     if part == 0 { give back hir_item }
