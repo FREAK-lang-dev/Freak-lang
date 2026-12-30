@@ -1,0 +1,30 @@
+shape S0 { a: int }
+shape S1 { l: S0, r: S0 }
+shape S2 { l: S1, r: S1 }
+shape S3 { l: S2, r: S2 }
+shape S4 { l: S3, r: S3 }
+shape S5 { l: S4, r: S4 }
+shape S6 { l: S5, r: S5 }
+shape S7 { l: S6, r: S6 }
+shape S8 { l: S7, r: S7 }
+shape S9 { l: S8, r: S8 }
+shape S10 { l: S9, r: S9 }
+shape S11 { l: S10, r: S10 }
+shape S12 { l: S11, r: S11 }
+shape S13 { l: S12, r: S12 }
+shape S14 { l: S13, r: S13 }
+shape S15 { l: S14, r: S14 }
+shape S16 { l: S15, r: S15 }
+shape S17 { l: S16, r: S16 }
+shape S18 { l: S17, r: S17 }
+shape S19 { l: S18, r: S18 }
+shape S20 { l: S19, r: S19 }
+shape S21 { l: S20, r: S20 }
+shape S22 { l: S21, r: S21 }
+shape S23 { l: S22, r: S22 }
+shape S24 { l: S23, r: S23 }
+task main() -> int {
+    pilot x = S0 { a: 7 }
+    pilot y = S1 { l: x, r: S0 { a: 9 } }
+    give back y.l.a
+}
