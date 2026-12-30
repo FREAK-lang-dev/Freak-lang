@@ -240,3 +240,25 @@ task borrow_cfg_run() -> void {
 }
 
 borrow_cfg_run()
+
+-- Pin Meiya's column bytes independently of the encoder. Empty items and
+-- separators inside items must survive, even when a length takes two digits.
+task borrow_cfg_digest_encoding() -> void {
+    pilot column = array_new()
+    if column < 0 { panic("missing digest column") }
+    if v4_borrowck_handle_digest(0 - 1) != "x" { panic("missing column marker") }
+    pilot empty = "0:0:" + word_from_int("".checksum()) + ":" + word_from_int("#".checksum())
+    if v4_borrowck_handle_digest(column) != empty { panic("empty column digest") }
+    array_push(column, "")
+    array_push(column, "a|")
+    array_push(column, ":")
+    array_push(column, "0123456789")
+    pilot encoded = "0:2:a|1::10:0123456789"
+    pilot expected = "4:22:" + word_from_int(encoded.checksum()) + ":" + word_from_int(("#" + encoded).checksum())
+    if v4_borrowck_handle_digest(column) != expected { panic("length-prefixed digest") }
+    pilot second: word = array_get(column, 1)
+    if array_len(column) != 4 or second != "a|" { panic("digest consumed input") }
+    array_release(column)
+}
+
+borrow_cfg_digest_encoding()
