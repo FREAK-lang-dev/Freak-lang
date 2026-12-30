@@ -131,6 +131,7 @@ task v4_ty_bounds_run() -> void {
     previous_hits = v4_ty_item_method_cache_hits
     pilot params: bool = v4_ty_impl_method_param_count(ty, owner, 1) == 2 and v4_ty_item_method_cache_hits == previous_hits + 2
     pilot prefix = "file" + word_from_int(file) + "::Method::"
+    exact = exact and method_def == prefix + "Box<T>.echo#2:1"
     pilot forged: bool = v4_ty_impl_method_index_for_def(ty, prefix + "Box<T>.take#2:1", 1) < 0 and v4_ty_impl_method_index_for_def(ty, prefix + "Crate<T>.echo#2:1", 0) < 0
     forged = forged and v4_ty_impl_method_index_for_def(ty, prefix + "Box<T>.echo#2:01", 1) < 0 and v4_ty_impl_method_index_for_def(ty, prefix + "Box<T>.echo#2:3", 1) < 0
     pilot invalid_params: bool = v4_ty_impl_method_param_open_token(ty, owner, 0 - 1) < 0 and v4_ty_impl_method_param_open_token(ty, owner, 3) < 0 and v4_ty_impl_method_param_open_token(ty, empty, 0) < 0
