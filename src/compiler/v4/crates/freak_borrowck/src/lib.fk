@@ -8973,20 +8973,36 @@ task v4_borrowck_name_is_one_shot_closure(mir_id: int, body_id: int, name: word,
 -- force a fresh check_mir. The cost is linear in the MIR.
 task v4_borrowck_handle_digest(handle: int) -> word {
     if handle < 0 { give back "x" }
-    pilot parts = array_new()
-    if parts < 0 { give back "" }
+    -- Four items cover the short block and statement columns in the
+    -- task and shape fixtures. Bound prefix copies on bootstraps where
+    -- concatenation cannot grow the left word in place.
+    pilot direct_limit = 4
+    pilot count = array_len(handle)
+    pilot parts = 0 - 1
+    if count > direct_limit {
+        parts = array_new()
+        if parts < 0 { give back "" }
+    }
+    pilot encoded = ""
     pilot index = 0
-    repeat until index >= array_len(handle) {
+    repeat until index >= count {
         pilot item: word = array_get(handle, index)
-        array_push(parts, word_from_int(item.length()) + ":" + item)
+        -- Keep length prefixes even for empty items and embedded separators.
+        if parts < 0 {
+            encoded = encoded + word_from_int(item.length())
+            encoded = encoded + ":"
+            encoded = encoded + item
+        } else {
+            array_push(parts, word_from_int(item.length()) + ":" + item)
+        }
         index += 1
     }
-    -- Each item carries its byte length, so item boundaries are part of the encoding.
+    if parts >= 0 {
+        encoded = word_join(parts)
+        array_release(parts)
+    }
     -- Two checksums over different starting states keep a false match negligible.
-    pilot encoded = word_join(parts)
-    pilot out = word_from_int(array_len(handle)) + ":" + word_from_int(encoded.length()) + ":" + word_from_int(encoded.checksum()) + ":" + word_from_int(("#" + encoded).checksum())
-    array_release(parts)
-    give back out
+    give back word_from_int(count) + ":" + word_from_int(encoded.length()) + ":" + word_from_int(encoded.checksum()) + ":" + word_from_int(("#" + encoded).checksum())
 }
 
 task v4_borrowck_mir_shape(mir_id: int) -> word {

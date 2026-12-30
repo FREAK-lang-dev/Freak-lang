@@ -289,6 +289,9 @@ task borrow_candidate_resource_case(mir: int, borrow: int, body: int) -> void {
         borrow_candidate_assert(v4_borrowck_check_mutable_exclusivity(borrow, result_id, mir, body) == 0 and borrow_candidate_available_handles() == available, "scratch released after request")
         round += 1
     }
+    pilot blocks = v4_mir_body_blocks_handle(mir, body)
+    pilot digest = v4_borrowck_handle_digest(blocks)
+    borrow_candidate_assert(digest != "" and digest != "x", "block column digest")
     pilot holders = array_new()
     pilot held = 0
     pilot exhausted = false
@@ -297,6 +300,7 @@ task borrow_candidate_resource_case(mir: int, borrow: int, body: int) -> void {
         if handle < 0 { exhausted = true } else { array_push(holders, word_from_int(handle)); held += 1 }
     }
     borrow_candidate_assert(exhausted, "real capped-runtime exhaustion")
+    borrow_candidate_assert(v4_borrowck_handle_digest(blocks) == digest, "column digest needs no scratch handle")
     pilot fallbacks = v4_borrowck_mutable_exclusivity_candidate_fallbacks
     pilot builds = v4_borrowck_mutable_exclusivity_candidate_builds
     pilot reads = v4_borrowck_path_kind_reads
