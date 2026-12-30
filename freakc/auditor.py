@@ -4764,6 +4764,9 @@ def audit_conformance(paths: List[Path]) -> int:
                 "v4_ty_return_lend_source_payload_append_bounded(",
                 "aggregate-budget-fanout-opaque=",
                 "aggregate-budget-source-cutoff-atomic=",
+                "aggregate-budget-shared-depth=",
+                "v4_ty_plain_shape_height(",
+                "v4_ty_validate_lifetime_contracts(ty_id, 0 - 1)",
             ),
         ),
         (
@@ -5732,6 +5735,7 @@ def audit_conformance(paths: List[Path]) -> int:
             "aggregate-budget-fanout-opaque=true",
             "aggregate-budget-leaf-diagnostic=true",
             "aggregate-budget-source-cutoff-atomic=true",
+            "aggregate-budget-shared-depth=true",
         ),
         "contract_region_aggregate_negative_smoke.fk": (
             "aggregate-negative-upgrade-source-count=0",
