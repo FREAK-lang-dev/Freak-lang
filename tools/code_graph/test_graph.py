@@ -398,7 +398,9 @@ task quiet() {}
 
     def test_offline_refresh_before_first_query(self):
         output = self.repo / "build/code_graph"
-        build.install(output, self.binary, self.workers)
+        # Downloaded tools keep their own stamp, whatever this checkout holds.
+        build.install(output, self.binary, self.workers, "f" * 64)
+        self.assertEqual((output / "indexer.sha256").read_text(encoding="ascii"), "f" * 64 + "\n")
         self.graph = output / "graph.txt"
         self.refresh()
         (self.repo / "b.fk").write_text("task offline_change() {}\n", encoding="utf-8")

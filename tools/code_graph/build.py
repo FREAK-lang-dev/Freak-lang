@@ -20,8 +20,11 @@ GRAPH = OUTPUT / "graph.txt"
 
 
 def build() -> tuple[Path, dict[str, Path]]:
+    import baseline
     import frontends
 
+    # Stamp the sources the tools are built from, even if an edit lands later.
+    indexer = baseline.indexer_digest()
     clang = shutil.which("clang")
     if not clang:
         raise SystemExit("clang is required")
@@ -32,10 +35,13 @@ def build() -> tuple[Path, dict[str, Path]]:
     source = "\n".join(p.read_text(encoding="utf-8") for p in sources)
     binary = frontends.compile_tool(clang, entry, "freak-graph", source, opt=2)
     workers = {"v35": frontends.build_v35(clang), "v4": frontends.build_v4(clang)}
-    return install(OUTPUT, binary, workers)
+    return install(OUTPUT, binary, workers, indexer)
 
 
-def install(output, binary, workers):
+def install(output, binary, workers, indexer=None):
+    # The installed copy of this file has no baseline.py beside it.
+    import baseline
+
     # Codex starts a copy made at build time. Never compile or import the
     # working tree's compiler or Python sources during a watched refresh.
     output.mkdir(parents=True, exist_ok=True)
@@ -50,6 +56,8 @@ def install(output, binary, workers):
             staged = Path(tmp) / source.name
             shutil.copy2(source, staged)
             staged.replace(target)
+    # Published with the tools, so a checkout can tell whether they match it.
+    (output / baseline.INDEXER).write_text((indexer or baseline.indexer_digest()) + "\n", encoding="ascii")
     return output / binary.name, {key: output / worker.name for key, worker in workers.items()}
 
 
@@ -148,13 +156,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--download-cache", action="store_true",
                         help="try a verified GitHub Actions baseline on first build")
+    parser.add_argument("--prebuilt", type=Path, metavar="FOLDER",
+                        help="install tools downloaded by ensure.py, and fail instead of indexing from scratch")
     args = parser.parse_args()
-    executable, workers = build()
+    import baseline
+    if args.prebuilt:
+        # The sources may have been edited while the dependencies installed.
+        indexer = (args.prebuilt / baseline.INDEXER).read_text(encoding="ascii").strip()
+        if indexer != baseline.indexer_digest():
+            raise SystemExit("The indexer changed during setup")
+        binary, v35, v4 = (args.prebuilt / name for name in baseline.BINARIES)
+        executable, workers = install(OUTPUT, binary, {"v35": v35, "v4": v4}, indexer)
+    else:
+        executable, workers = build()
     counts = {}
     restored = None
-    if args.download_cache:
-        import baseline
+    if args.download_cache or args.prebuilt:
         restored = baseline.restore(executable, ROOT, GRAPH, workers, refresh, counts)
+    if args.prebuilt and restored is None:
+        raise SystemExit("The published graph could not be restored")
     total, rebuilt = restored or refresh(executable, ROOT, GRAPH, workers, counts=counts)
     print(f"{counts['checked']} compiler units checked, {counts['reused']} reused")
     print(f"{total} files ({rebuilt} lexical scans, {total - rebuilt} lexical records reused)")

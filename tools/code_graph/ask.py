@@ -1,8 +1,9 @@
 """Answer one code graph question from the command line.
 
 Works in any session without MCP registration or a restart. A checkout with no
-graph copies one from another worktree of the same repository, or starts the
-first build in the background and answers with a text search until it is ready.
+graph copies one from another worktree of the same repository, or downloads the
+one main publishes. If neither works, the first build starts in the background
+and a text search answers until it is ready.
 """
 import argparse
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 from subprocess import Popen
 import sys
+import time
 
 import ensure
 from watch import acquire
@@ -27,6 +29,11 @@ GENERATED = (":(exclude)build/", ":(exclude)self_hosted/")
 DECLARATION = r"^[[:space:]]*(launch )?(task|shape|doctrine|route|impl|def|class) "
 # What the server answers when no compiler record has the name.
 NO_TARGET = "No compiler target."
+# How long a question waits for the graph to download and refresh before it
+# falls back to text search. That normally takes 10 seconds, or about 35 if the
+# branch changes the standard library. Keep it well under the two minutes that
+# agent shells allow a command.
+DOWNLOAD_WAIT_SECONDS = 60
 SEARCHED = ("*.fk", "*.py", "*.c", "*.h", "*.inc")
 
 
@@ -39,6 +46,12 @@ def other_graphs():
                              capture_output=True, text=True, encoding="utf-8")
     roots = [Path(line[9:]) for line in listing.stdout.splitlines() if line.startswith("worktree ")]
     return [root / "build/code_graph" for root in roots if root.resolve() != ensure.ROOT]
+
+
+def same_indexer(donor):
+    # Installations from before the stamp existed are still worth copying.
+    stamp = donor / ensure.baseline.INDEXER
+    return not stamp.is_file() or stamp.read_text(encoding="ascii").strip() == ensure.baseline.indexer_digest()
 
 
 def seed(donor, output):
@@ -58,24 +71,54 @@ def ready():
     graphs = [output, *other_graphs()]
     python = next((interpreter(path) for path in graphs if interpreter(path).is_file()), None)
     if python and not (output / "graph.txt").is_file():
-        donors = [path for path in graphs[1:] if (path / "graph.txt").is_file()]
+        donors = [path for path in graphs[1:] if (path / "graph.txt").is_file() and same_indexer(path)]
         if donors:
             seed(max(donors, key=lambda path: (path / "graph.txt").stat().st_mtime), output)
     return python if (output / "graph.txt").is_file() else None
 
 
-def build_in_background():
+def set_up():
+    """Start setup unless it is running, and wait for it only while it may be downloading.
+
+    Setup is its own process, so it goes on if this question stops waiting.
+    Return the Python that can refresh the graph, or None.
+    """
     ensure.OUTPUT.mkdir(parents=True, exist_ok=True)
-    log = ensure.OUTPUT / "setup.log"
-    with (ensure.OUTPUT / "setup.lock").open("a+b") as lock:
-        if not acquire(lock):
-            return log
+    setup = None
+    lock = ensure.OUTPUT / "setup.lock"
+    compiling = ensure.OUTPUT / ensure.COMPILING
+    deadline = time.monotonic() + DOWNLOAD_WAIT_SECONDS
+    while True:
+        stopped = setup is not None and setup.poll() is not None
+        # The lock is also free for a moment while another question starts
+        # setup. Starting a second one is harmless: it waits for the first.
+        idle = setup is None and claim(lock, compiling)
+        # Check after the lock, because setup may just have finished.
+        if python := ready():
+            return python
+        if idle:
+            setup = start_setup()
+        if (stopped or compiling.exists() or not ensure.baseline.tools_available()
+                or time.monotonic() >= deadline):
+            return None
+        time.sleep(0.2)
+
+
+def start_setup():
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
                if os.name == "nt" else {"start_new_session": True})
-    with log.open("wb") as out:
-        Popen([sys.executable, "-u", ensure.HERE / "ensure.py", "local"], cwd=ensure.ROOT,
-              stdin=subprocess.DEVNULL, stdout=out, stderr=out, **options)
-    return log
+    with (ensure.OUTPUT / "setup.log").open("ab") as out:
+        return Popen([sys.executable, "-u", ensure.HERE / "ensure.py", "local"], cwd=ensure.ROOT,
+                     stdin=subprocess.DEVNULL, stdout=out, stderr=out, **options)
+
+
+def claim(path, compiling):
+    """Return whether no setup is running, clearing the marker of one that was killed."""
+    with path.open("a+b") as lock:
+        if not acquire(lock):
+            return False
+        compiling.unlink(missing_ok=True)
+        return True
 
 
 def text_search(arguments):
@@ -114,9 +157,9 @@ def main():
               "compiler": None if compiler == "none" else compiler, "limit": args.limit, "offset": args.offset}
     arguments = {key: value for key, value in values.items() if value is not None}
 
-    python = ready()
+    python = ready() or set_up()
     if not python:
-        log = build_in_background()
+        log = ensure.OUTPUT / "setup.log"
         print(f"The code graph is being built (a few minutes, log: {log}). Text search until then:")
         print(text_search(arguments))
         return 0

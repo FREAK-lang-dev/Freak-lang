@@ -12,8 +12,9 @@ python3 tools/code_graph/ask.py callers parse_program   # or definition, callees
 
 Use this checkout's path to the script when you start elsewhere, such as
 `python3 Freak-lang/tools/code_graph/ask.py`. The first call in a new checkout
-starts a background build and answers with a text search until it is done. See
-the [shared graph workflow](AGENTS.md#use-the-code-graph-first).
+downloads the graph main publishes (about 10 seconds), or builds one in the
+background and answers with a text search until it is done. See the
+[shared graph workflow](AGENTS.md#use-the-code-graph-first).
 
 ---
 

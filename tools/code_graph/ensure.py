@@ -1,5 +1,6 @@
 """First-use setup for the current agent. Requires only the Python standard library."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -10,12 +11,16 @@ import tempfile
 import time
 import venv
 
+import baseline
 from watch import SNAPSHOT_LOAD_TIMEOUT_SECONDS, acquire
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUTPUT = ROOT / "build/code_graph"
 NAME = "freak_graph"
+# Exists while setup compiles the tools, which takes minutes. Without it, the
+# setup lock means a download that is worth waiting for.
+COMPILING = "setup.compiling"
 # `claude mcp get` starts the registered server to report its health, which
 # may belong to another checkout. Bound that check so a broken registration
 # cannot hold the setup lock. Raise it if a healthy server takes longer to connect.
@@ -61,7 +66,28 @@ def query(command, arguments):
     return response["result"]["content"][0]["text"]
 
 
+def restore():
+    """Set up from main's published tools and graph in seconds. Hold the setup lock."""
+    if (OUTPUT / "graph.txt").exists() or not baseline.tools_available():
+        return False
+    try:
+        with tempfile.TemporaryDirectory(dir=OUTPUT) as tmp, ThreadPoolExecutor(1) as pool:
+            tools = pool.submit(baseline.fetch_tools, Path(tmp))
+            python = prepare()[0]
+            tools.result()
+            subprocess.run([python, "-E", "-s", "-u", HERE / "build.py", "--prebuilt", tmp], cwd=ROOT,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
+        return True
+    except Exception as exc:
+        # Optional acceleration. The local build needs none of this.
+        print(f"Published graph unavailable ({exc}).", file=sys.stderr)
+        return False
+
+
 def ensure_build():
+    if restore():
+        command = prepare()
+        return command, query(command, {"mode": "stats"})
     command = prepare()
     if (OUTPUT / "watch.py").is_file() and (OUTPUT / "graph.txt").is_file():
         refresh = subprocess.run([command[0], "-E", "-s", HERE / "watch.py", "--refresh"],
@@ -76,8 +102,13 @@ def ensure_build():
     if not shutil.which("clang"):
         raise RuntimeError("Clang is required for the initial code graph build")
     print("Building the FREAK graph for this checkout.", file=sys.stderr)
-    subprocess.run([command[0], "-E", "-s", "-u", HERE / "build.py", "--download-cache"], cwd=ROOT,
-                   stdout=sys.stderr, check=True)
+    compiling = OUTPUT / COMPILING
+    compiling.touch()
+    try:
+        subprocess.run([command[0], "-E", "-s", "-u", HERE / "build.py", "--download-cache"], cwd=ROOT,
+                       stdout=sys.stderr, check=True)
+    finally:
+        compiling.unlink(missing_ok=True)
     return command, query(command, {"mode": "stats"})
 
 
@@ -151,6 +182,8 @@ def main():
     with (OUTPUT / "setup.lock").open("a+b") as lock:
         while not acquire(lock):
             time.sleep(0.5)
+        # A setup that was killed leaves its marker behind.
+        (OUTPUT / COMPILING).unlink(missing_ok=True)
         command, stats = ensure_build()
         try:
             print(register(args.client, command), file=sys.stderr)

@@ -1,4 +1,6 @@
 """First-use tests. All writes and client configuration stay in temporary homes."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -28,6 +30,7 @@ class SetupTest(unittest.TestCase):
     def test_graph_built_only_if_missing_or_unusable(self):
         with patch.object(ensure, "prepare", return_value=self.command), \
              patch.object(ensure, "query", return_value="ready") as query, \
+             patch.object(ensure, "restore", return_value=False), \
              patch.object(subprocess, "run") as run:
             run.return_value = subprocess.CompletedProcess([], 0)
             ensure.ensure_build()
@@ -41,6 +44,30 @@ class SetupTest(unittest.TestCase):
             query.side_effect = [RuntimeError("damaged"), "rebuilt"]
             self.assertEqual(ensure.ensure_build(), (self.command, "rebuilt"))
             self.assertIn(ensure.HERE / "build.py", run.call_args.args[0])
+
+    def test_published_tools_replace_the_local_build(self):
+        with patch.object(ensure, "prepare", return_value=self.command), \
+             patch.object(ensure, "query", return_value="ready"), \
+             patch.object(ensure.baseline, "tools_available", return_value=True), \
+             patch.object(ensure.baseline, "fetch_tools") as fetch, \
+             patch.object(subprocess, "run") as run:
+            self.assertEqual(ensure.ensure_build(), (self.command, "ready"))
+            folder = fetch.call_args.args[0]
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][-2:], ["--prebuilt", str(folder)])
+            self.assertFalse(folder.exists())
+            # Any failure leaves the local build to do the work.
+            fetch.side_effect = RuntimeError("offline")
+            run.reset_mock()
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ensure.ensure_build(), (self.command, "ready"))
+            self.assertIn("--download-cache", run.call_args.args[0])
+            self.assertFalse((self.output / ensure.COMPILING).exists())
+            # A graph that is already here is never replaced.
+            (self.output / "graph.txt").touch()
+            fetch.reset_mock()
+            self.assertFalse(ensure.restore())
+            fetch.assert_not_called()
 
     def test_codex_preserves_existing_entries(self):
         with patch.object(subprocess, "check_output") as listing, patch.object(subprocess, "run") as run:
